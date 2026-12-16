@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "quality-delivery",
+  "name": "产品体验与验证",
+  "version": "1.6.1",
+  "publisher": "SelfMe",
+  "skills": [
+    "../../skills/product-experience",
+    "../../skills/interface-review",
+    "../../skills/bug-diagnosis",
+    "../../skills/test-design",
+    "../../skills/agent-behavior-evaluation",
+    "../../skills/code-review",
+    "../../skills/performance-review",
+    "../../skills/security-review",
+    "../../skills/release-review",
+    "../../skills/local-delivery"
+  ],
+  "tools": [
+    "browser-tools",
+    "desktop-tools"
+  ],
+  "resources": [
+    "../../templates/task-check.md",
+    "../../templates/delivery-check.md",
+    "references/verification.md",
+    "assets/checks.csv",
+    "scripts/file_manifest.mjs",
+    "scripts/observe-agent.mjs"
+  ]
+}

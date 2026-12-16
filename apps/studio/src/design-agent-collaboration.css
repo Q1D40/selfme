@@ -1,0 +1,318 @@
+.agent-collaboration {
+  min-width: 0;
+  margin: 14px 0 8px;
+}
+.activity-origin {
+  flex: none;
+  color: var(--color-subtle);
+  font-size: 10px;
+}
+.activity-origin::after {
+  content: "·";
+  margin-left: 6px;
+}
+.activity-summary-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.activity-summary-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  color: var(--color-subtle);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.native-collaboration-body {
+  min-width: 0;
+  padding: 8px 0 4px 16px;
+}
+.native-task {
+  position: relative;
+  min-width: 0;
+  border-radius: 8px;
+}
+.native-task-source {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 28px;
+  pointer-events: none;
+}
+.native-task-disclosure > summary {
+  width: 100%;
+  min-height: 34px;
+  padding: 5px 7px 5px 0;
+  gap: 7px;
+  border-radius: 7px;
+}
+.native-task-disclosure > summary:hover {
+  background: var(--color-hover);
+}
+.native-task-disclosure > summary > .ui-icon,
+.native-task-disclosure > summary > .ui-spinner {
+  flex: 0 0 12px;
+}
+.native-task-disclosure > summary .activity-summary-label {
+  color: var(--color-text);
+  font-size: 12px;
+  line-height: 1.8;
+}
+.native-task[data-status="completed"]
+  .native-task-disclosure
+  > summary
+  > .ui-icon:nth-child(2) {
+  color: var(--color-accent);
+}
+.native-task[data-status="failed"] .activity-summary-meta {
+  color: var(--color-danger);
+}
+.native-task-body {
+  min-width: 0;
+  padding: 1px 7px 9px 38px;
+}
+.native-task-prompt,
+.native-task-result,
+.native-task-empty {
+  margin: 4px 0 8px;
+  font-size: 11px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.native-task-prompt,
+.native-task-empty {
+  color: var(--color-subtle);
+}
+.native-task-result {
+  color: var(--color-text);
+}
+.native-task-receipts {
+  min-width: 0;
+}
+.native-coordination {
+  margin-top: 5px;
+}
+@media (max-width: 700px) {
+  .native-collaboration-body {
+    padding-left: 6px;
+  }
+  .native-task-disclosure > summary {
+    flex-wrap: wrap;
+  }
+  .native-task-disclosure .activity-summary-meta {
+    margin-left: 38px;
+  }
+}
+.agent-task-list {
+  display: grid;
+  gap: 18px;
+  padding: 12px 0 8px 16px;
+}
+.agent-task {
+  min-width: 0;
+}
+.agent-task-heading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+.agent-task-heading > .ui-icon,
+.agent-task-heading > .ui-spinner {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  color: var(--color-muted);
+}
+.agent-task[data-state="completed"] .agent-task-heading > .ui-icon {
+  color: var(--color-accent);
+}
+.agent-task-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.agent-task-role {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 9px;
+  overflow-wrap: anywhere;
+}
+.agent-task-role span:first-child,
+.agent-peer-message strong {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.agent-peer-message {
+  display: grid;
+  gap: 2px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agent-result-source {
+  margin-inline-start: 8px;
+}
+.agent-task-status {
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+.agent-task-controls {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+}
+.agent-task-controls .icon-button {
+  width: 26px;
+  height: 26px;
+}
+.agent-task-controls .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+.agent-task-context,
+.agent-task-result,
+.agent-task-receipt {
+  margin: 5px 0 0 22px;
+  font-size: 11px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.agent-task-context,
+.agent-task-receipt {
+  color: var(--color-muted);
+}
+.agent-task-result {
+  color: var(--color-text);
+}
+.agent-task-receipt {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.agent-task-receipt .ui-icon {
+  width: 11px;
+  height: 11px;
+}
+.agent-task > .activity-disclosure {
+  margin-left: 22px;
+}
+.agent-task-execution {
+  padding: 6px 0 4px;
+}
+.agent-task-execution .conversation-activity-message {
+  margin-top: 2px;
+}
+.agent-task-input {
+  margin: 10px 0 8px 22px;
+}
+.agent-task-input label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+.agent-task-input > div {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  padding: 8px;
+  background: var(--color-surface);
+}
+.agent-task-input textarea {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  max-height: 180px;
+  border: 0;
+  outline: 0;
+  padding: 3px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.8;
+}
+.agent-task-input > div:focus-within {
+  border-color: var(--color-accent);
+}
+.agent-task-request {
+  margin-top: 15px;
+}
+.approval-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  margin: 4px 0 6px;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.approval-pagination span {
+  margin-inline-end: 4px;
+}
+.approval-pagination .icon-button {
+  width: 26px;
+  height: 26px;
+}
+.agent-task-request-origin {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--color-muted);
+  font-size: 11px;
+  margin: 0 0 7px;
+}
+.agent-task-request-origin .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+.agent-task-error {
+  color: var(--color-text);
+  font-size: 12px;
+  line-height: 1.8;
+}
+@media (max-width: 700px) {
+  .agent-task-heading {
+    flex-wrap: wrap;
+    gap: 5px 7px;
+  }
+  .agent-task-title {
+    flex: 1 1 50%;
+  }
+  .agent-task-status {
+    margin-left: 22px;
+  }
+  .agent-task-controls {
+    margin-left: auto;
+  }
+  .agent-task-list {
+    padding-left: 6px;
+  }
+}
+
+.agent-task-instruction {
+  margin: 4px 0 12px;
+}
+.agent-task-instruction > span {
+  font-size: 10px;
+  color: var(--color-muted);
+}
+.agent-task-instruction > p {
+  white-space: pre-wrap;
+  margin: 4px 0 0;
+  color: var(--color-text);
+  line-height: 1.8;
+}

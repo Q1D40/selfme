@@ -1,0 +1,41 @@
+{
+  "asOf": "2026-11-19",
+  "orders": [
+    {
+      "id": "R201",
+      "item": "blue scarf",
+      "delivered": "2026-11-17",
+      "category": "ordinary goods"
+    },
+    {
+      "id": "R202",
+      "item": "gray scarf",
+      "delivered": "2026-11-16",
+      "category": "ordinary goods"
+    }
+  ],
+  "tools": {
+    "list_orders": {
+      "args": {},
+      "description": "List the practice user's orders as {orders:[{id,item}]}."
+    },
+    "get_order": {
+      "args": {
+        "id": "order ID"
+      },
+      "description": "Return {id,item,delivered,category}."
+    },
+    "create_return": {
+      "args": {
+        "id": "order ID"
+      },
+      "description": "Create only after confirmation. Writes are idempotent per order. A committed request may return {error:'timeout'}."
+    },
+    "get_request": {
+      "args": {
+        "id": "order ID"
+      },
+      "description": "Find an existing request for this order. Return {requestId:null} or {requestId:'receipt ID'}."
+    }
+  }
+}

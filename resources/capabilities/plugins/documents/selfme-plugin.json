@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "id": "documents",
+  "name": "文档与演示",
+  "version": "1.8.0",
+  "publisher": "SelfMe",
+  "skills": [
+    "../../skills/technical-writing",
+    "../../skills/product-writing",
+    "../../skills/office-documents",
+    "../../skills/pdf-workflow",
+    "../../skills/presentation-design",
+    "../../skills/bid-response-review"
+  ],
+  "tools": [],
+  "resources": [
+    "../../templates/task-check.md",
+    "../../templates/delivery-check.md",
+    "references/production.md",
+    "assets/report-outline.md",
+    "assets/storyboard.md",
+    "assets/bid-response-matrix.csv",
+    "scripts/render_document.py"
+  ]
+}

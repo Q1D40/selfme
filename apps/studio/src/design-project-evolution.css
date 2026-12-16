@@ -1,0 +1,293 @@
+/* Shared product styles. */
+.evolution-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 25px;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.evolution-status:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.evolution-status > .ui-icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.evolution-status[data-status="checking"] {
+  color: var(--color-accent);
+}
+.evolution-status[data-status="review"],
+.evolution-status[data-status="blocked"],
+.evolution-status[data-status="limit"] {
+  color: var(--color-warning);
+}
+.evolution-round {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  margin: 15px 0 6px;
+  padding: 11px 13px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-control);
+  background: var(--color-hover);
+}
+.evolution-round > .ui-icon {
+  width: 15px;
+  height: 15px;
+  margin-top: 3px;
+  flex: none;
+  color: var(--color-accent);
+}
+.evolution-round-copy {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.evolution-round-copy strong {
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.evolution-round-copy > span,
+.evolution-round-mode {
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.evolution-round-mode {
+  padding-top: 1px;
+  white-space: nowrap;
+}
+.evolution-receipt {
+  margin: 10px 0 3px;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.85;
+}
+.evolution-receipt-summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.evolution-receipt-summary > .ui-icon {
+  width: 13px;
+  height: 13px;
+  color: var(--color-subtle);
+  flex: none;
+}
+.evolution-receipt > .experience-actions {
+  margin-top: 5px;
+  gap: 8px 15px;
+}
+.evolution-receipt .experience-link {
+  font-size: 11px;
+}
+.evolution-outcome .evolution-receipt-summary {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.evolution-outcome-detail {
+  margin: 3px 0 0 20px;
+}
+.evolution-suggestions {
+  margin-top: 10px;
+}
+.evolution-decision {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 13px;
+  margin: 4px 0 0 21px;
+  font-size: 11px;
+}
+.evolution-decision-label {
+  color: var(--color-subtle);
+}
+.evolution-dialog {
+  width: min(480px, calc(100vw - 40px));
+  padding: 0;
+}
+.evolution-dialog .ui-dialog-header {
+  padding-bottom: 12px;
+}
+.evolution-dialog-project {
+  margin: 0 0 9px;
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.evolution-dialog-body {
+  padding: 16px 24px 18px;
+}
+.evolution-dialog-scope {
+  margin: 0 0 17px;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.85;
+}
+.evolution-current {
+  display: flex;
+  align-items: start;
+  gap: 9px;
+  margin: 0 0 17px;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--color-hover);
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.8;
+}
+.evolution-current > .ui-icon {
+  width: 14px;
+  height: 14px;
+  margin-top: 4px;
+  flex: none;
+}
+.evolution-current-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+.evolution-current > .experience-link {
+  flex: none;
+  white-space: nowrap;
+}
+.evolution-current-copy strong {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.evolution-current-copy span {
+  font-size: 11px;
+  color: var(--color-subtle);
+}
+.evolution-options {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 5px;
+}
+.evolution-options legend {
+  margin-bottom: 9px;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+.evolution-option {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 16px;
+  gap: 10px;
+  align-items: start;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  padding: 11px 12px;
+  cursor: pointer;
+}
+.evolution-option:hover {
+  background: var(--color-hover);
+}
+.evolution-option:has(input:checked) {
+  background: var(--color-accent-soft);
+  border-color: color-mix(in srgb, var(--color-accent) 21%, transparent);
+}
+.evolution-option > .ui-icon {
+  width: 15px;
+  height: 15px;
+  margin-top: 3px;
+  color: var(--color-muted);
+}
+.evolution-option:has(input:checked) > .ui-icon {
+  color: var(--color-accent);
+}
+.evolution-option-copy {
+  display: grid;
+  gap: 3px;
+}
+.evolution-option-copy strong {
+  font-size: 12px;
+  color: var(--color-text);
+  font-weight: 500;
+}
+.evolution-option-copy small {
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.8;
+}
+.evolution-option input {
+  appearance: auto;
+  width: 13px;
+  height: 13px;
+  margin: 4px 0 0;
+  accent-color: var(--color-accent);
+}
+.evolution-mode-note {
+  margin: 9px 12px 0;
+  color: var(--color-subtle);
+  font-size: 11px;
+  line-height: 1.8;
+}
+.evolution-boundaries {
+  margin: 15px 0 0;
+  color: var(--color-subtle);
+  font-size: 11px;
+  line-height: 1.8;
+}
+.evolution-boundaries summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  list-style: none;
+  width: fit-content;
+  padding: 3px 0;
+}
+.evolution-boundaries summary::-webkit-details-marker {
+  display: none;
+}
+.evolution-boundaries summary > .ui-icon {
+  width: 11px;
+  height: 11px;
+}
+.evolution-boundaries[open] summary > .ui-icon {
+  transform: rotate(90deg);
+}
+.evolution-boundaries p {
+  margin: 6px 0 0 16px;
+}
+.evolution-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 24px 20px;
+}
+.evolution-dialog-footer .dialog-actions {
+  margin: 0 0 0 auto;
+  padding: 0;
+}
+.evolution-disable {
+  font-size: 11px;
+  color: var(--color-subtle);
+}
+@media (max-width: 640px) {
+  .evolution-dialog-body {
+    padding-inline: 18px;
+  }
+  .evolution-dialog-footer {
+    padding-inline: 18px;
+    flex-wrap: wrap;
+  }
+}

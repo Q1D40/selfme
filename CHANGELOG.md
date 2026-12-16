@@ -1,0 +1,51 @@
+# 更新记录 · Changelog
+
+[English](#english) · [GitHub Releases](https://github.com/Q1D40/selfme/releases)
+
+这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
+
+## 尚未发布
+
+### 系统要求与验证范围
+
+- 首版面向 macOS 14 及以上版本和 Windows 11 及以上版本。两个平台均提供 ARM64 和 x64 安装包。
+- 安装和启动测试使用 Apple 芯片 Mac 和 Windows 11 ARM64 虚拟机。Intel 版通过 Rosetta 运行，Windows x64 版通过系统兼容层运行。尚未在 Intel Mac、原生 x64 Windows 电脑或 macOS 14 上验证。
+
+### 首版功能
+
+- **对话与执行**　接入八款本机 AI 工具，支持排队、运行中补充要求、暂停和结束任务。可以查看操作、审批请求、文件变化和成果。运行中干预和接续能力随工具而异。
+- **项目与记忆**　跨对话保留有出处的约定。通过大纲回顾成果，跟进讨论和落实情况，在适用的项目中检查已有工作并评估改进建议。
+- **专家与工作台**　可以在同一段对话中提及多位专家，分别指定工具。工作台提供可查看的步骤、技能、专家和试用样例。可以从对话起草技能、插件、专家和工作台。
+- **资料与操作**　支持文件预览、浏览器和电脑操作、GitHub 与腾讯文档连接器，以及自定义 MCP 服务。实际访问范围取决于所用工具、账号和权限。
+- **桌面体验**　支持本机语音转写、浅色和深色主题，以及本地数据导出和恢复。[备份说明](./PRIVACY.md#删除与备份)列出了需要另外保管的材料。
+- **软件更新**　启动时检查稳定版，在设置中查看本语言的更新说明。点击下载后，由浏览器获取对应系统和架构的安装包，自行选择安装时间。
+
+### 语言与可用性
+
+- 内置技能、专家指令和工作台样例支持简体中文与英文。切换语言保留当前任务的指令、已选材料和个人副本。
+- 修正了英文界面的预览按钮和单项操作文案。窄窗口下，改进建议的依据标签有更多空间。
+
+## English
+
+This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### Unreleased
+
+#### System requirements and test coverage
+
+- The first release targets macOS 14 or later and Windows 11 or later. Both platforms have ARM64 and x64 installers.
+- Installation and startup checks ran on an Apple silicon Mac and a Windows 11 ARM64 virtual machine. The Intel build ran under Rosetta and the Windows x64 build under Windows emulation. Testing on an Intel Mac, native x64 Windows hardware, and macOS 14 is still open.
+
+#### Features
+
+- **Conversations and execution.** Work with eight local AI tools. Queue requests, steer, pause, and end tasks. Inspect actions, approval requests, file changes, and results. Live steering and resumption depend on tool support.
+- **Projects and memory.** Carry decisions and their sources across conversations. Revisit results in an outline, follow discussions through implementation, and review work and improvement suggestions in eligible projects.
+- **Experts and workbenches.** Mention multiple experts and assign their tools in one conversation. Inspect workflow stages, skills, experts, and samples. Draft skills, plugins, experts, and workbenches in chat.
+- **Materials and actions.** Preview files, use a browser or desktop app, and connect to GitHub, Tencent Docs, or a custom MCP service. Access depends on the tool, account, and permissions.
+- **Desktop experience.** Transcribe speech on the device, switch themes, and export and restore local data. See the [backup notes](./PRIVACY.md#deletion-and-backups) for items to preserve separately.
+- **Software updates.** SelfMe checks for stable releases at startup. Review the release notes in your language and download the installer for your system and architecture through your browser. Install it when ready.
+
+#### Language and usability
+
+- Built-in skills, expert instructions, and workbench samples support English and Simplified Chinese. Switching languages preserves active task instructions, selected materials, and personal copies.
+- English preview controls and single-action summaries now use the correct wording. Evidence labels in improvement suggestions have more room in narrow windows.

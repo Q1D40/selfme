@@ -1,0 +1,196 @@
+.voice-input-control,
+.voice-input-status,
+.voice-settings-meter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.voice-input-control .voice-input-button {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+}
+
+.voice-input-control .voice-input-button > .ui-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.voice-input-control[data-phase="listening"] .voice-input-button {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+
+.voice-input-control[data-phase="listening"] .voice-input-button > .ui-icon {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+
+.voice-input-control .voice-input-cancel,
+.voice-input-notice .voice-input-cancel {
+  width: 23px;
+  height: 23px;
+}
+
+.voice-input-cancel > .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.voice-input-status,
+.voice-settings-meter {
+  font-size: 11px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.voice-input-spinner {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--color-line);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  animation: voice-input-spin 900ms linear infinite;
+}
+
+@keyframes voice-input-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.voice-composer-text {
+  min-height: 24px;
+  max-height: 5.4em;
+  padding: 1px 4px 7px;
+  overflow: hidden;
+  color: var(--color-text);
+  font: 13px/1.8 var(--font-ui);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.composer-editor:has(textarea:placeholder-shown):has(.voice-composer-text)
+  textarea {
+  position: absolute;
+  inset: 0;
+  height: 100% !important;
+}
+
+.composer-editor:has(.voice-composer-text) textarea::placeholder {
+  color: transparent;
+}
+
+.composer-editor:has(textarea:placeholder-shown) .voice-composer-text {
+  min-height: 47px;
+}
+
+.voice-text-partial {
+  color: var(--color-subtle);
+}
+
+.voice-input-notice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  padding: 3px 4px 6px;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+.voice-input-notice > .ui-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  color: var(--color-warning);
+}
+
+.ui-setting-row.voice-setting-row {
+  display: block;
+  padding: 0;
+}
+
+.voice-settings-controls {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  min-height: 83px;
+  padding: 16px 0;
+}
+
+.voice-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+
+.voice-settings-actions .ui-select {
+  max-width: min(240px, 100%);
+}
+
+.voice-settings-actions > .ui-button {
+  min-width: 82px;
+  white-space: nowrap;
+}
+
+.voice-settings-feedback {
+  display: grid;
+  gap: 4px;
+  padding-bottom: 16px;
+}
+
+.voice-settings-feedback .voice-input-notice {
+  padding: 0;
+  font-size: 12px;
+}
+
+.voice-settings-sample {
+  margin: 0;
+  color: var(--color-text);
+  font: 13px/1.65 var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.voice-levels {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+  height: 17px;
+  color: var(--color-accent);
+}
+
+.voice-levels i {
+  display: block;
+  width: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  transition: height 80ms linear;
+}
+
+@container composer-footer (max-width: 360px) {
+  .voice-input-control[data-phase="listening"] .voice-input-status-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-input-spinner {
+    animation: none;
+  }
+  .voice-levels i {
+    transition: none;
+  }
+}

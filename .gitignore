@@ -1,0 +1,19 @@
+node_modules/
+dist/
+release/
+.cache/
+.review/
+*.log
+.DS_Store
+
+# Local credentials and signing material
+.env
+.env.*
+!.env.example
+.npmrc
+*.p12
+*.pfx
+*.key
+*.mobileprovision
+/apps/desktop/native/windows/bin/
+/apps/desktop/native/windows/obj/

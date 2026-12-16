@@ -1,0 +1,22 @@
+name: 改进建议 · Product proposal
+description: 描述希望改善的工作体验 · Suggest a workflow or product improvement.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        此处内容公开。请移除个人信息和凭据。请勿上传私人项目、会话、数据库或备份。发现安全风险请使用[安全反馈](https://github.com/Q1D40/selfme/security/policy)。
+
+        This form is public. Remove credentials and personal data. Keep private projects, conversations, databases and backups out of reports. For sensitive issues, see [Security](https://github.com/Q1D40/selfme/security/policy).
+  - type: textarea
+    id: goal
+    attributes:
+      label: 想完成的事 · What are you trying to do?
+      description: 哪些步骤让你难以理解结果或继续推进？ What makes it difficult to understand the result or move forward?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 理想结果 · Desired outcome
+      description: 你希望操作或结果如何变化？不需要事先设计方案。 What would make this easier? A detailed design is optional.

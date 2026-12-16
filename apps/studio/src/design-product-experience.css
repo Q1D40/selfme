@@ -1,0 +1,383 @@
+/* Shared product styles. */
+.product-experience {
+  min-width: 0;
+  margin-top: 11px;
+}
+.experience-summary {
+  margin: 0 0 10px;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.85;
+  white-space: pre-wrap;
+}
+.experience-entry,
+.experience-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 15px;
+  min-width: 0;
+  margin-top: 9px;
+}
+.experience-entry {
+  gap: 3px;
+}
+.experience-entry > .experience-link {
+  color: var(--color-muted);
+}
+.experience-entry > .experience-link:hover {
+  color: var(--color-accent);
+}
+.experience-mode-menu > .ui-icon-button {
+  width: 24px;
+  height: 24px;
+  color: var(--color-subtle);
+}
+.experience-mode-menu > .ui-icon-button > .ui-icon {
+  width: 11px;
+  height: 11px;
+}
+.experience-mode-menu .ui-popup {
+  min-width: 238px;
+  max-width: min(290px, calc(100vw - 24px));
+}
+.experience-mode-menu .ui-popup-item {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  align-items: start;
+  column-gap: 9px;
+}
+.experience-mode-menu .ui-popup-item > .ui-icon {
+  grid-row: 1 / 3;
+  margin-top: 3px;
+}
+.experience-mode-menu .ui-popup-item > small {
+  grid-column: 2;
+  color: var(--color-subtle);
+  font-size: 10px;
+  line-height: 1.7;
+  white-space: normal;
+}
+.experience-link {
+  max-width: 100%;
+  white-space: normal;
+}
+.experience-link > .ui-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.experience-findings {
+  display: grid;
+  gap: 17px;
+  min-width: 0;
+  margin: 7px 0 13px;
+}
+.experience-finding {
+  min-width: 0;
+}
+.experience-finding[data-highlighted] {
+  border-inline-start: 2px solid var(--color-accent);
+  padding-inline-start: 12px;
+  margin-block: 10px 13px;
+}
+.experience-finding[data-highlighted] .experience-finding-heading > .ui-icon {
+  color: var(--color-accent);
+}
+.experience-finding-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+  line-height: 1.8;
+}
+.experience-finding-heading > .ui-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  align-self: center;
+  color: var(--color-muted);
+}
+.experience-finding-heading:has(.experience-finding-select) {
+  cursor: pointer;
+}
+.experience-finding-select {
+  appearance: auto;
+  flex: 0 0 auto;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  align-self: center;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+.experience-finding-select:disabled,
+.experience-finding-heading:has(.experience-finding-select:disabled) {
+  cursor: default;
+}
+.experience-finding-heading > strong {
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+.experience-finding-state {
+  color: var(--color-subtle);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.experience-finding[data-state="resolved"] .experience-finding-state,
+.experience-finding[data-state="resolved"]
+  .experience-finding-heading
+  > .ui-icon {
+  color: var(--color-success);
+}
+.experience-finding[data-kind="suggestion"]
+  .experience-finding-heading
+  > .ui-icon {
+  color: var(--color-subtle);
+}
+.experience-finding-impact,
+.experience-finding-plan {
+  margin: 3px 0 0 21px;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.8;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.experience-finding-plan {
+  color: var(--color-subtle);
+  font-size: 11px;
+}
+.experience-details {
+  min-width: 0;
+  margin-top: 5px;
+}
+.experience-details > summary {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 25px;
+  padding: 1px 0;
+  border-radius: 3px;
+  color: var(--color-subtle);
+  font-size: 11px;
+  line-height: 1.75;
+  list-style: none;
+  cursor: pointer;
+}
+.experience-details > summary::-webkit-details-marker {
+  display: none;
+}
+.experience-details > summary:hover {
+  color: var(--color-text);
+}
+.experience-details > summary > .ui-icon {
+  width: 11px;
+  height: 11px;
+}
+.experience-details[open] > summary > .ui-icon {
+  transform: rotate(90deg);
+}
+.experience-finding > .experience-details {
+  margin-left: 21px;
+}
+.experience-evidence {
+  container: evidence / inline-size;
+  --evidence-label-width: 4.5em;
+  display: grid;
+  gap: 6px;
+  margin: 5px 0 4px 4px;
+  padding-left: 12px;
+  border-left: 1px solid var(--color-line);
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+.experience-evidence:lang(en) {
+  --evidence-label-width: 10em;
+}
+.experience-evidence ol {
+  padding-left: 17px;
+  margin: 0;
+}
+.experience-evidence p {
+  display: grid;
+  grid-template-columns: var(--evidence-label-width) minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+@container evidence (width < 320px) {
+  .experience-evidence p {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 0;
+  }
+}
+.experience-evidence-label {
+  color: var(--color-subtle);
+}
+.experience-evidence > .experience-link {
+  justify-self: start;
+}
+.experience-checks {
+  display: grid;
+  gap: 10px;
+  padding: 9px 0 7px 16px;
+}
+.experience-check {
+  display: grid;
+  grid-template-columns: 13px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+  min-width: 0;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.8;
+}
+.experience-check > .ui-icon,
+.experience-check > .ui-spinner {
+  width: 12px;
+  height: 12px;
+  margin-top: 4px;
+}
+.experience-check-copy {
+  display: grid;
+  gap: 1px;
+}
+.experience-check-copy > small,
+.experience-check-state {
+  color: var(--color-subtle);
+  font-size: 10px;
+}
+.experience-check-state {
+  white-space: nowrap;
+}
+.experience-check[data-status="passed"] > .ui-icon {
+  color: var(--color-success);
+}
+.experience-check[data-status="failed"] > .ui-icon,
+.experience-check[data-status="failed"] .experience-check-state {
+  color: var(--color-danger);
+}
+.experience-progress {
+  margin: 9px 0 12px;
+  padding-right: 12px;
+}
+.experience-progress > summary {
+  width: 100%;
+  color: var(--color-muted);
+  gap: 6px;
+}
+.experience-progress-count {
+  margin-left: auto;
+  padding-left: 12px;
+  color: var(--color-subtle);
+  font-size: 10px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.experience-progress .experience-checks {
+  gap: 12px;
+  padding: 10px 0 5px 16px;
+  border-left: 1px solid var(--color-line);
+  margin: 3px 0 0 5px;
+}
+.experience-progress .experience-check {
+  font-size: 12px;
+}
+.experience-progress .experience-check-copy > small {
+  line-height: 1.75;
+}
+.experience-progress
+  .experience-check[aria-current="step"]
+  .experience-check-copy
+  > span {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.experience-progress .experience-check > .ui-spinner {
+  color: var(--color-accent);
+}
+.experience-progress .experience-check[data-status="pending"] {
+  color: var(--color-subtle);
+}
+.experience-progress-updated {
+  margin: 5px 0 0 21px;
+  color: var(--color-subtle);
+  font-size: 10px;
+  line-height: 1.8;
+}
+.experience-scope {
+  margin: 8px 0;
+  color: var(--color-subtle);
+  font-size: 11px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.experience-unavailable {
+  display: flex;
+  align-items: start;
+  gap: 7px;
+  margin: 9px 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.8;
+}
+.experience-unavailable > .ui-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  margin-top: 4px;
+}
+.experience-changes {
+  margin-top: 10px;
+}
+.experience-changes > .activity-files {
+  margin-top: 7px;
+}
+.product-experience > .experience-link:last-child {
+  margin-top: 8px;
+  color: var(--color-subtle);
+  font-size: 11px;
+}
+@media (max-width: 640px) {
+  .experience-check {
+    grid-template-columns: 12px minmax(0, 1fr);
+  }
+  .experience-check-state {
+    grid-column: 2;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .experience-details > summary > .ui-icon {
+    transition: transform var(--duration-fast);
+  }
+}
+
+.experience-finding[data-verification="failed"] .experience-finding-state {
+  color: var(--color-danger);
+}
+.experience-related-functions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 5px 0 0 21px;
+  font-size: 11px;
+}
+.experience-related-functions > span {
+  color: var(--color-subtle);
+}
+.experience-related-functions .experience-link {
+  font-size: 11px;
+}
+.experience-finding > .experience-link {
+  margin: 5px 0 0 21px;
+  font-size: 11px;
+}

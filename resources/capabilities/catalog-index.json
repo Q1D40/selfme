@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "skills": 43,
+  "plugins": 6,
+  "connectors": 2,
+  "packages": [
+    {
+      "id": "product-methods",
+      "path": "plugins/product-methods/selfme-plugin.json"
+    },
+    {
+      "id": "design-studio",
+      "path": "plugins/design-studio/selfme-plugin.json"
+    },
+    {
+      "id": "software-engineering",
+      "path": "plugins/software-engineering/selfme-plugin.json"
+    },
+    {
+      "id": "quality-delivery",
+      "path": "plugins/quality-delivery/selfme-plugin.json"
+    },
+    {
+      "id": "documents",
+      "path": "plugins/documents/selfme-plugin.json"
+    },
+    {
+      "id": "data-analysis",
+      "path": "plugins/data-analysis/selfme-plugin.json"
+    }
+  ]
+}

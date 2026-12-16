@@ -1,0 +1,77 @@
+.catalog-usage {
+  flex: none;
+  min-width: 0;
+  margin: 4px clamp(16px, 4vw, 24px) 0;
+  border-top: 1px solid var(--color-line);
+  padding-block-start: 8px;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.catalog-usage-header,
+.catalog-usage-detail > button {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.catalog-usage-header {
+  min-height: 24px;
+}
+.catalog-usage-header > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.catalog-usage-header > button {
+  margin-inline-start: auto;
+  flex: none;
+  font-size: inherit;
+}
+.catalog-usage-error,
+.catalog-usage[data-blocked] .catalog-usage-header {
+  color: var(--color-danger);
+}
+.catalog-usage .ui-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.catalog-usage-detail {
+  max-height: min(172px, 23vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.catalog-usage-detail > p {
+  margin: 3px 0 6px;
+  font-size: inherit;
+  color: inherit;
+}
+.catalog-usage-detail > button {
+  width: 100%;
+  padding: 7px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  text-align: start;
+}
+.catalog-usage-detail > button:is(:hover, :focus-visible) {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.catalog-usage-detail > button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.catalog-usage-detail > button > span:first-of-type {
+  color: var(--color-text);
+  margin-inline-end: auto;
+}
+.catalog-usage-detail > button > span:last-of-type {
+  max-width: 48%;
+}

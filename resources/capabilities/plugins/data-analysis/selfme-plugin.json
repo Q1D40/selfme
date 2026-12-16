@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "data-analysis",
+  "name": "表格与数据分析",
+  "version": "1.2.1",
+  "publisher": "SelfMe",
+  "skills": [
+    "../../skills/spreadsheet-analysis",
+    "../../skills/data-cleaning",
+    "../../skills/data-query",
+    "../../skills/data-visualization",
+    "../../skills/data-validation"
+  ],
+  "tools": [],
+  "resources": [
+    "../../templates/task-check.md",
+    "../../templates/delivery-check.md",
+    "references/analysis.md",
+    "assets/orders.csv",
+    "scripts/table_profile.mjs"
+  ]
+}

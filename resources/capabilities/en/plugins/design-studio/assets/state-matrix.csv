@@ -1,0 +1,6 @@
+task,condition,action,expected,observed,status,evidence
+Chinese search,IME composing,Type and select candidates,No premature search or lost caret,,Not run,
+Failed save,Pending edits,Fail the request and retry,Input preserved and only one successful write,,Not run,
+Narrow window,Long title and path,Narrow window and open menu,Actions reachable with no unintended overflow,,Not run,
+Return to reading,Reading earlier messages,Expand and close details,Reading position and selections retained,,Not run,
+Keyboard,Selection menu open,Use arrows and confirm then escape,Selection differs from focus and focus returns,,Not run,

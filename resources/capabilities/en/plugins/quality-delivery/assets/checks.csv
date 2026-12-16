@@ -1,0 +1,5 @@
+path,setup,action,expected,actual,status,evidence
+Main task,Isolated initial data,Complete one task through the public entry point,Usable result and consistent data,,Not run,
+Recovery,Recoverable failure,Trigger failure and correct it before retry,Input and results retained without duplicate effects,,Not run,
+Reopen,Existing result,Quit and reopen through the same entry point,History and state restored,,Not run,
+Delivery,Actual deliverable,Verify and open,Content matches and entry point works,,Not run,

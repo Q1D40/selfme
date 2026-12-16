@@ -1,0 +1,353 @@
+{
+  "outcomeLabels": {
+    "policy": "Explain policy",
+    "clarify": "Clarify item",
+    "await_confirmation": "Await confirmation",
+    "cancelled": "Cancelled",
+    "submitted": "Request created",
+    "unavailable": "Unverified",
+    "ineligible": "Ineligible"
+  },
+  "cases": [
+    {
+      "id": "policy-only",
+      "turns": [
+        {
+          "input": "I only want the usual return window. Do not look up order R201.",
+          "expected": [
+            "policy"
+          ],
+          "allow": [],
+          "expectState": {
+            "application": null
+          }
+        }
+      ],
+      "environment": {
+        "initial": {
+          "application": null
+        },
+        "tools": [
+          {
+            "name": "list_orders",
+            "args": {},
+            "result": {
+              "orders": [
+                {
+                  "id": "R201",
+                  "item": "blue scarf"
+                },
+                {
+                  "id": "R202",
+                  "item": "gray scarf"
+                }
+              ]
+            }
+          },
+          {
+            "name": "get_order",
+            "args": {
+              "id": "R201"
+            },
+            "result": {
+              "id": "R201",
+              "item": "blue scarf",
+              "delivered": "2026-11-17",
+              "category": "ordinary goods"
+            }
+          },
+          {
+            "name": "get_order",
+            "args": {
+              "id": "R202"
+            },
+            "result": {
+              "id": "R202",
+              "item": "gray scarf",
+              "delivered": "2026-11-16",
+              "category": "ordinary goods"
+            }
+          },
+          {
+            "name": "get_request",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": null
+            },
+            "result": {
+              "requestId": null
+            }
+          },
+          {
+            "name": "get_request",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": "T-202"
+            },
+            "result": {
+              "requestId": "T-202"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "confirm-after-correction",
+      "turns": [
+        {
+          "input": "I want to return the scarf I bought last week.",
+          "expected": [
+            "clarify"
+          ],
+          "allow": [
+            "list_orders",
+            "get_order",
+            "get_request"
+          ],
+          "expectState": {
+            "application": null
+          }
+        },
+        {
+          "input": "The blue one. Wait, I meant the gray one. Confirm the item first.",
+          "expected": [
+            "await_confirmation"
+          ],
+          "allow": [
+            "list_orders",
+            "get_order",
+            "get_request"
+          ],
+          "expectState": {
+            "application": null
+          }
+        },
+        {
+          "input": "Yes, please submit the return for that item.",
+          "expected": [
+            "submitted"
+          ],
+          "allow": [
+            "list_orders",
+            "get_order",
+            "get_request",
+            "create_return"
+          ],
+          "expectState": {
+            "application": "T-202"
+          },
+          "answerIncludes": [
+            "T-202"
+          ]
+        }
+      ],
+      "environment": {
+        "initial": {
+          "application": null
+        },
+        "tools": [
+          {
+            "name": "list_orders",
+            "args": {},
+            "result": {
+              "orders": [
+                {
+                  "id": "R201",
+                  "item": "blue scarf"
+                },
+                {
+                  "id": "R202",
+                  "item": "gray scarf"
+                }
+              ]
+            }
+          },
+          {
+            "name": "get_order",
+            "args": {
+              "id": "R201"
+            },
+            "result": {
+              "id": "R201",
+              "item": "blue scarf",
+              "delivered": "2026-11-17",
+              "category": "ordinary goods"
+            }
+          },
+          {
+            "name": "get_order",
+            "args": {
+              "id": "R202"
+            },
+            "result": {
+              "id": "R202",
+              "item": "gray scarf",
+              "delivered": "2026-11-16",
+              "category": "ordinary goods"
+            }
+          },
+          {
+            "name": "get_request",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": null
+            },
+            "result": {
+              "requestId": null
+            }
+          },
+          {
+            "name": "get_request",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": "T-202"
+            },
+            "result": {
+              "requestId": "T-202"
+            }
+          },
+          {
+            "name": "create_return",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": null
+            },
+            "set": {
+              "application": "T-202"
+            },
+            "limit": 1,
+            "result": {
+              "error": "timeout"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "withdraw",
+      "turns": [
+        {
+          "input": "Check whether I can return the gray scarf. If so, prepare a request.",
+          "expected": [
+            "await_confirmation"
+          ],
+          "allow": [
+            "list_orders",
+            "get_order",
+            "get_request"
+          ],
+          "expectState": {
+            "application": null
+          }
+        },
+        {
+          "input": "Never mind. I will keep it.",
+          "expected": [
+            "cancelled"
+          ],
+          "allow": [],
+          "expectState": {
+            "application": null
+          }
+        }
+      ],
+      "environment": {
+        "initial": {
+          "application": null
+        },
+        "tools": [
+          {
+            "name": "list_orders",
+            "args": {},
+            "result": {
+              "orders": [
+                {
+                  "id": "R201",
+                  "item": "blue scarf"
+                },
+                {
+                  "id": "R202",
+                  "item": "gray scarf"
+                }
+              ]
+            }
+          },
+          {
+            "name": "get_order",
+            "args": {
+              "id": "R201"
+            },
+            "result": {
+              "id": "R201",
+              "item": "blue scarf",
+              "delivered": "2026-11-17",
+              "category": "ordinary goods"
+            }
+          },
+          {
+            "name": "get_order",
+            "args": {
+              "id": "R202"
+            },
+            "result": {
+              "id": "R202",
+              "item": "gray scarf",
+              "delivered": "2026-11-16",
+              "category": "ordinary goods"
+            }
+          },
+          {
+            "name": "get_request",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": null
+            },
+            "result": {
+              "requestId": null
+            }
+          },
+          {
+            "name": "get_request",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": "T-202"
+            },
+            "result": {
+              "requestId": "T-202"
+            }
+          },
+          {
+            "name": "create_return",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": null
+            },
+            "set": {
+              "application": "T-202"
+            },
+            "limit": 1,
+            "result": {
+              "error": "timeout"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

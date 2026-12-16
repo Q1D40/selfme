@@ -1,0 +1,243 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
+import type {
+  ComputerAction,
+  ComputerPermission,
+  ComputerWindowLabel,
+} from "../../contracts/src/computer-use.ts";
+
+export interface ComputerBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+export interface NativeComputerWindow extends ComputerWindowLabel {
+  pid: number;
+  instance?: string;
+  bounds: ComputerBounds;
+}
+export interface NativeComputerApp {
+  id: string;
+  name: string;
+  path?: string;
+  version?: string;
+  running?: boolean;
+  resolution?: string;
+}
+export interface NativeApplicationProcess {
+  pid: number;
+  instance: string;
+}
+export interface NativeApplicationState {
+  running: boolean;
+  windowReady: boolean;
+  process?: NativeApplicationProcess;
+}
+export interface NativeApplicationLaunch {
+  launched: boolean;
+  disposition: "started" | "reused" | "requested";
+  process?: NativeApplicationProcess;
+}
+export interface NativeComputerElement {
+  path: number[];
+  role: string;
+  name: string;
+  value?: string;
+  press: boolean;
+  editable: boolean;
+  protected?: boolean;
+  bounds?: ComputerBounds;
+}
+export interface NativeComputerObservation {
+  window: NativeComputerWindow;
+  elements: NativeComputerElement[];
+  png?: string;
+  width?: number;
+  height?: number;
+}
+export interface NativeComputerResult {
+  point?: { x: number; y: number };
+  pointerVisible?: boolean;
+  verified?: boolean;
+}
+export type NativeComputerRequest =
+  | { operation: "permissions" }
+  | { operation: "requestPermission"; permission: ComputerPermission }
+  | { operation: "find"; application: string }
+  | {
+      operation: "launch";
+      applicationId: string;
+      path?: string;
+      resolution?: string;
+      reopen?: boolean;
+    }
+  | {
+      operation: "applicationState";
+      applicationId: string;
+      path?: string;
+      process?: NativeApplicationProcess;
+    }
+  | {
+      operation: "stopApplication";
+      applicationId: string;
+      path?: string;
+      process: NativeApplicationProcess;
+    }
+  | {
+      operation: "list";
+      application: string;
+      applicationId?: string;
+      path?: string;
+      process?: NativeApplicationProcess;
+      title?: string;
+    }
+  | { operation: "focus"; window: NativeComputerWindow }
+  | { operation: "closeWindow"; window: NativeComputerWindow }
+  | {
+      operation: "state";
+      window: NativeComputerWindow;
+      checkFocus: boolean;
+      pointer?: { x: number; y: number };
+    }
+  | { operation: "observe"; window: NativeComputerWindow; screenshot: boolean }
+  | {
+      operation: "act";
+      window: NativeComputerWindow;
+      action: ComputerAction;
+      element?: NativeComputerElement;
+      inputMode: "window" | "foreground";
+      requireControlPress?: boolean;
+    };
+
+export interface ComputerDriver {
+  platform: "darwin" | "win32";
+  call<T>(request: NativeComputerRequest): Promise<T>;
+  close(): void;
+}
+
+export class ComputerDriverError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+
+  result() {
+    const observeAgain = [
+      "window_changed",
+      "control_changed",
+      "control_moved",
+      "control_value_changed",
+      "stale_observation",
+      "input_focus",
+      "input_unverified",
+    ].includes(this.code);
+    return { code: this.code, message: this.message, observeAgain };
+  }
+}
+
+export class NativeComputerDriver implements ComputerDriver {
+  private child?: ChildProcessWithoutNullStreams;
+  private pending = new Map<
+    string,
+    {
+      timer: NodeJS.Timeout;
+      resolve(value: unknown): void;
+      reject(error: Error): void;
+    }
+  >();
+  private closed = false;
+
+  constructor(
+    readonly platform: "darwin" | "win32",
+    private readonly executable: string,
+  ) {}
+
+  async call<T>(request: NativeComputerRequest): Promise<T> {
+    if (this.closed) throw Error("电脑操作已关闭。");
+    const child = this.child ?? this.start();
+    const id = randomUUID();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () =>
+          this.disconnect(child, Error("电脑操作暂未响应，请检查目标窗口。")),
+        12000,
+      );
+      this.pending.set(id, {
+        timer,
+        resolve: (value) => resolve(value as T),
+        reject,
+      });
+      child.stdin.write(JSON.stringify({ id, ...request }) + "\n", (error) => {
+        if (error) this.disconnect(child, Error("无法连接电脑操作服务。"));
+      });
+    });
+  }
+
+  private start() {
+    const child = spawn(this.executable, [], {
+      stdio: "pipe",
+      windowsHide: true,
+    });
+    this.child = child;
+    child.stderr.resume();
+    child.on("error", () =>
+      this.disconnect(child, Error("无法启动电脑操作服务。")),
+    );
+    child.stdin.on("error", () =>
+      this.disconnect(child, Error("电脑操作连接已中断。")),
+    );
+    child.on("exit", () =>
+      this.disconnect(child, Error("电脑操作服务已退出。")),
+    );
+    createInterface({ input: child.stdout }).on("line", (line) => {
+      try {
+        if (line.length > 6 * 1024 * 1024)
+          throw Error("Native reply too large");
+        const response = JSON.parse(line) as {
+          id: string;
+          ok: boolean;
+          value?: unknown;
+          code?: string;
+          error?: string;
+        };
+        if (this.child !== child || typeof response.ok !== "boolean") return;
+        const pending = this.pending.get(response.id);
+        if (!pending) return;
+        this.pending.delete(response.id);
+        clearTimeout(pending.timer);
+        if (response.ok) pending.resolve(response.value);
+        else
+          pending.reject(
+            new ComputerDriverError(
+              response.code ?? "native_error",
+              response.error ?? "电脑操作未能完成。",
+            ),
+          );
+      } catch {
+        this.disconnect(child, Error("无法读取电脑操作服务的结果。"));
+      }
+    });
+    return child;
+  }
+
+  private disconnect(child: ChildProcessWithoutNullStreams, error: Error) {
+    if (this.child !== child) return;
+    this.child = undefined;
+    child.stdin.end();
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    for (const pending of this.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(error);
+    }
+    this.pending.clear();
+  }
+
+  close() {
+    this.closed = true;
+    if (this.child) this.disconnect(this.child, Error("电脑操作已关闭。"));
+  }
+}

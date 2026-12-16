@@ -1,0 +1,232 @@
+.composer-add-control {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+.composer-add-trigger[aria-expanded="true"] {
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+.ui-popup.composer-add-popup {
+  z-index: 112;
+  display: flex;
+  flex-direction: column;
+  width: min(328px, calc(100vw - 20px));
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  text-align: start;
+  -webkit-app-region: no-drag;
+}
+.composer-add-crumb {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 10px 0;
+  color: var(--color-text);
+  font-size: 12px;
+}
+.composer-add-crumb .ui-icon-button,
+.composer-add-search .ui-icon-button {
+  width: 25px;
+  height: 25px;
+}
+.composer-add-popup[data-source="workbench"] .composer-add-crumb {
+  padding: 12px 14px 0;
+}
+.composer-add-crumb .ui-icon,
+.composer-add-search .ui-icon-button .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+.composer-add-search {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 13px;
+  border-bottom: 1px solid var(--color-line);
+  color: var(--color-muted);
+}
+.composer-add-search > .ui-icon {
+  width: 16px;
+  height: 16px;
+}
+.composer-add-search input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 13px;
+}
+.composer-add-search input::placeholder {
+  color: var(--color-subtle);
+}
+.composer-add-results {
+  min-height: 0;
+  max-height: min(415px, 65dvh);
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.composer-add-group {
+  padding: 5px;
+}
+.composer-add-group + .composer-add-group {
+  border-top: 1px solid var(--color-line);
+}
+.composer-add-group-label {
+  padding: 3px 9px 2px;
+  color: var(--color-subtle);
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.45;
+}
+.composer-add-option {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  align-items: center;
+  gap: 10px;
+  border: none;
+  border-radius: 7px;
+  padding: 5px 9px;
+  background: transparent;
+  color: var(--color-text);
+  text-align: start;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.composer-add-option[data-active],
+.composer-add-option:enabled:hover {
+  background: var(--color-hover);
+}
+.composer-add-option:disabled {
+  opacity: 0.62;
+  cursor: default;
+}
+.composer-add-expert-with-action {
+  display: flex;
+  align-items: center;
+  padding-inline-end: 4px;
+  gap: 4px;
+}
+.composer-add-expert-with-action > .composer-add-option {
+  flex: 1;
+  min-width: 0;
+}
+.composer-add-another-expert {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  flex: none;
+  min-height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.composer-add-another-expert .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+.composer-add-another-expert:enabled:is(:hover, [data-active], :focus-visible) {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.composer-add-another-expert:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.composer-add-glyph {
+  display: grid;
+  flex: 0 0 18px;
+  place-items: center;
+  color: var(--color-muted);
+}
+.composer-add-glyph > .ui-icon,
+.composer-add-glyph > img {
+  width: 17px;
+  height: 17px;
+  object-fit: contain;
+}
+.composer-add-glyph .expert-avatar {
+  width: 21px;
+  height: 21px;
+  font-size: 9px;
+}
+.composer-add-copy {
+  flex: 1;
+  gap: 1px;
+}
+.composer-add-copy > span,
+.composer-add-copy > small,
+.composer-add-status {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.composer-add-status {
+  color: var(--color-muted);
+  font-size: 11px;
+}
+.composer-add-status {
+  flex: 0 1 auto;
+  max-width: 38%;
+}
+.composer-add-option > .ui-icon {
+  width: 13px;
+  height: 13px;
+  color: var(--color-subtle);
+}
+.composer-add-checkbox {
+  display: inline-grid;
+  flex: 0 0 15px;
+  width: 15px;
+  height: 15px;
+  place-items: center;
+  border: 1px solid var(--color-field-line);
+  border-radius: 4px;
+  color: var(--color-on-primary);
+}
+.composer-add-option[aria-selected="true"] .composer-add-checkbox {
+  background: var(--color-primary);
+  border-color: transparent;
+}
+.composer-add-checkbox .ui-icon {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2;
+}
+.composer-add-footer {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  padding: 7px 10px;
+  border-top: 1px solid var(--color-line);
+}
+.composer-add-empty {
+  margin: 0;
+  padding: 24px 14px;
+  color: var(--color-muted);
+  font-size: 12px;
+  text-align: center;
+}
+.composer-workbench-footer {
+  padding: 5px;
+}

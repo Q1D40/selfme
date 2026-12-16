@@ -1,0 +1,34 @@
+name: 报告应用问题 · Desktop bug
+description: 描述一次不符合预期的操作 · Report unexpected behavior in SelfMe.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        此处内容公开。请移除个人信息和凭据。请勿上传私人项目、会话、数据库或备份。发现安全风险请使用[安全反馈](https://github.com/Q1D40/selfme/security/policy)。
+
+        This form is public. Remove credentials and personal data. Keep private projects, conversations, databases and backups out of reports. For sensitive issues, see [Security](https://github.com/Q1D40/selfme/security/policy).
+  - type: textarea
+    id: behavior
+    attributes:
+      label: 预期与实际表现 · Expected and actual behavior
+      description: 你希望完成什么，实际发生了什么？ What were you trying to do and what happened?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 如何复现 · Steps to reproduce
+      description: 请尽量使用示例数据。偶发问题可以描述最后一次操作。 Use sample data or describe the last action for intermittent issues.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 应用版本和系统 · App version and OS
+      description: 可填写版本号或提交号、系统版本和处理器架构。 Include the version or commit, OS version and architecture if known.
+  - type: input
+    id: tool
+    attributes:
+      label: 相关工具 · Related tool
+      description: 仅在相关时填写 CLI 名称及版本。 Include the CLI name and version if relevant.

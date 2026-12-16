@@ -1,0 +1,824 @@
+/* Settings layout and controls follow the approved design workbench. */
+.app-settings-page.settings-page {
+  width: 100%;
+}
+.app-settings-page .developer-tool-heading > h2:focus {
+  outline: none;
+}
+.app-settings-popup [data-option-label] {
+  flex: 1;
+  min-width: 0;
+}
+.app-settings-popup.tool-model-popup {
+  min-width: 226px;
+  max-width: min(350px, calc(100vw - 24px));
+}
+.app-settings-popup .setting-option-content {
+  flex: 1;
+}
+.app-settings-popup .setting-option-description {
+  color: var(--color-muted);
+  font-size: 11px;
+  white-space: normal;
+}
+.app-settings-popup .ui-popup-item:has(.setting-option-description) {
+  align-items: center;
+  padding-block: 9px;
+}
+
+.app-settings-page.settings-page {
+  max-width: 856px;
+  margin: 0 auto;
+  padding: 40px clamp(20px, 4vw, 48px) 64px;
+}
+.app-settings-page .settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 24px;
+}
+.app-settings-page .settings-header h1 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -0.5px;
+}
+.app-settings-page .settings-subtitle {
+  margin-top: 8px;
+}
+.app-settings-page .settings-group .ui-setting-row {
+  min-height: 84px;
+  margin-inline: 20px;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+.app-settings-page .settings-group .ui-setting-row .ui-select {
+  min-width: 152px;
+  flex: 0 0 auto;
+}
+.app-settings-page .settings-group .ui-segmented {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.role-settings {
+  display: grid;
+  gap: 26px;
+  min-width: 0;
+}
+.role-defaults .ui-setting-row {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, 256px);
+  min-height: 56px;
+  gap: 14px;
+  margin-inline: 18px;
+  padding-block: 10px;
+}
+.role-defaults .ui-setting-title {
+  margin: 0;
+}
+.role-defaults .ui-select {
+  min-width: 0;
+  width: 100%;
+  gap: 8px;
+}
+.role-defaults [data-select-label],
+.expert-profile-dialog .role-editor-tool [data-select-label] {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container (max-width: 370px) {
+  .role-defaults .ui-setting-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
+.role-settings-dialog {
+  overflow: visible;
+}
+.role-editor-tool {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.role-editor-actions .role-remove {
+  margin-right: auto;
+}
+.expert-profile-dialog .expert-profile-body {
+  overflow: auto;
+  min-height: 0;
+  padding: 15px 24px 0;
+  overscroll-behavior: contain;
+}
+.role-settings-dialog.expert-profile-dialog {
+  width: min(568px, calc(100vw - 32px));
+  max-height: min(720px, calc(100dvh - 32px));
+}
+.expert-copy-origin {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.expert-copy-origin .ui-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.expert-profile-fields {
+  display: grid;
+  gap: 16px;
+  margin: 0 0 16px;
+}
+.expert-profile-fields dd {
+  margin: 4px 0 0;
+  color: var(--color-text);
+  font-size: 14px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.expert-profile-fields .expert-profile-name {
+  font-size: 16px;
+  font-weight: 600;
+}
+.expert-profile-tools.role-editor-tool {
+  margin: 0;
+  padding: 16px 0 4px;
+}
+.expert-cli-label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 8px;
+  min-width: 0;
+}
+.expert-profile-dialog .expert-profile-actions {
+  flex: none;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.expert-profile-actions .error-notice {
+  flex: 1 1 100%;
+  margin: 0;
+}
+.expert-save-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.expert-save-status .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+.expert-profile-dialog .role-editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: visible;
+}
+.expert-profile-dialog .role-editor-fields {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-height: 0;
+  padding: 16px 24px 4px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.expert-editor-field {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.expert-editor-field .ui-input {
+  width: 100%;
+}
+.expert-editor-field textarea.ui-input {
+  display: block;
+  height: clamp(120px, 21dvh, 176px);
+  min-height: 96px;
+  resize: vertical;
+  padding-block: 9px;
+  line-height: 1.65;
+  overflow: auto;
+}
+.role-editor-fields .role-editor-tool {
+  padding-top: 14px;
+  border-block-start: 1px solid var(--color-line);
+}
+.expert-instructions {
+  border-block: 1px solid var(--color-line);
+}
+.expert-instructions > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-block: 12px;
+  cursor: pointer;
+  list-style: none;
+}
+.expert-instructions > summary:hover {
+  color: var(--color-accent);
+}
+.expert-instructions > summary::-webkit-details-marker {
+  display: none;
+}
+.expert-instructions > summary .ui-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.expert-instructions[open] > summary .ui-icon {
+  transform: rotate(90deg);
+}
+.expert-instructions [data-instruction-text] {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.expert-profile-dialog .role-editor-tool .ui-select {
+  min-width: 0;
+  max-width: 70%;
+}
+.expert-profile-dialog .role-editor-actions {
+  flex: none;
+}
+@media (max-width: 540px) {
+  .expert-profile-dialog .expert-profile-body,
+  .expert-profile-dialog .role-editor-fields {
+    padding-inline: 20px;
+  }
+}
+@media (max-height: 640px) {
+  .expert-profile-dialog .expert-profile-body,
+  .expert-profile-dialog .role-editor-fields {
+    padding-top: 10px;
+  }
+  .expert-profile-dialog .role-editor-fields {
+    gap: 12px;
+  }
+  .expert-profile-dialog .dialog-actions {
+    padding-block: 12px;
+  }
+}
+.app-settings-page .tool-model-settings {
+  min-width: 0;
+}
+.app-settings-page .tool-model-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 8px 1px 10px;
+}
+.app-settings-page .tool-model-heading h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 550;
+}
+.app-settings-page .tool-model-heading > .ui-icon-button {
+  width: 26px;
+  height: 26px;
+  color: var(--color-subtle);
+}
+.app-settings-page .tool-model-heading > .ui-icon-button > .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+.app-settings-page .tool-model-heading > .is-refreshing > .ui-icon {
+  animation: tool-model-refresh 800ms linear infinite;
+}
+.app-settings-page .tool-model-row {
+  min-height: 62px;
+  margin-inline: 20px;
+  gap: 12px 24px;
+}
+.app-settings-page .tool-model-row > .ui-setting-title {
+  flex: 0 0 auto;
+}
+.app-settings-page .tool-model-control {
+  display: flex;
+  justify-content: flex-end;
+  margin-left: auto;
+  min-width: 0;
+  max-width: min(72%, 280px);
+}
+.app-settings-page .tool-model-control > .ui-select {
+  min-width: min(210px, 100%);
+  max-width: 100%;
+}
+.app-settings-page .tool-model-control [data-select-label] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-settings-page .tool-model-inherited {
+  padding: 6px 11px;
+  color: var(--color-subtle);
+  font-size: 12px;
+}
+.app-settings-page .tool-model-hint {
+  margin: 10px 3px 0;
+  font-size: 11px;
+  line-height: 1.8;
+}
+.app-settings-page .tool-model-dialog {
+  width: min(460px, calc(100vw - 32px));
+}
+.app-settings-page .update-settings {
+  display: grid;
+  gap: 16px;
+  container-type: inline-size;
+}
+.app-settings-page .update-card {
+  padding: 22px;
+}
+.app-settings-page .update-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.app-settings-page .update-app {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+}
+.app-settings-page .update-app > img {
+  flex: 0 0 auto;
+}
+.app-settings-page .update-app h2 {
+  margin: 0 0 3px;
+  font-size: 15px;
+  font-weight: 550;
+}
+.app-settings-page .update-app code {
+  margin-left: 3px;
+  font-family: var(--font-mono);
+  color: var(--color-muted);
+}
+.app-settings-page .update-action {
+  min-width: 116px;
+  flex: 0 0 auto;
+}
+.app-settings-page .update-action[aria-disabled="true"] {
+  color: var(--color-muted);
+  cursor: progress;
+}
+.app-settings-page .update-last-check {
+  margin-top: 18px;
+  font-size: 11px;
+}
+.app-settings-page .update-policy {
+  padding-inline: 4px;
+  font-size: 11px;
+}
+.app-settings-page .developer-tools-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  container-type: inline-size;
+}
+.app-settings-page .developer-tools-intro {
+  margin: 0 2px 18px;
+}
+.app-settings-page .developer-tool-directory {
+  overflow: hidden;
+}
+.app-settings-page .developer-tool-entry {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-width: 0;
+  min-height: 74px;
+  padding: 15px 19px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+.app-settings-page .developer-tool-entry + .developer-tool-entry {
+  border-top: 1px solid var(--color-line);
+}
+.app-settings-page .developer-tool-entry:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+.app-settings-page .developer-tool-entry:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -3px;
+  border-radius: var(--radius-control);
+}
+.app-settings-page .developer-tool-entry:disabled {
+  cursor: default;
+}
+.app-settings-page .developer-tool-entry:disabled .developer-tool-entry-name {
+  color: var(--color-muted);
+}
+.app-settings-page .developer-tool-entry:disabled .cli-tool-mark {
+  opacity: 0.55;
+}
+.app-settings-page .cli-tool-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+}
+.app-settings-page .cli-tool-mark > img {
+  display: block;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  object-fit: contain;
+}
+.app-settings-page .developer-tool-entry-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.app-settings-page .developer-tool-entry-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 530;
+  line-height: 1.5;
+}
+.app-settings-page .developer-tool-entry-command {
+  color: var(--color-subtle);
+  font: 11px/1.4 var(--font-mono);
+}
+.app-settings-page .developer-tool-entry-tail {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-left: auto;
+  padding-left: 8px;
+  flex: 0 0 auto;
+}
+.app-settings-page .developer-tool-entry-status {
+  font-size: 11px;
+  font-weight: 450;
+}
+.app-settings-page .developer-tool-entry-chevron {
+  width: 13px;
+  height: 13px;
+  color: var(--color-subtle);
+}
+.app-settings-page .developer-tool-entry:disabled .developer-tool-entry-tail {
+  padding-right: 27px;
+}
+.app-settings-page .developer-tool-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
+}
+.app-settings-page .developer-tool-back {
+  justify-self: start;
+  gap: 7px;
+  margin-left: -7px;
+  color: var(--color-muted);
+}
+.app-settings-page .developer-tool-card {
+  padding: 20px;
+}
+.app-settings-page .developer-tool-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--color-line);
+}
+.app-settings-page .developer-tool-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.app-settings-page .developer-tool-heading {
+  min-width: 0;
+}
+.app-settings-page .developer-tool-heading h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.app-settings-page .developer-tool-command {
+  display: block;
+  color: var(--color-subtle);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.app-settings-page .developer-tool-command code {
+  font-family: var(--font-mono);
+}
+.app-settings-page .developer-tool-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  flex: 0 0 auto;
+}
+.app-settings-page .developer-tool-form {
+  display: grid;
+  gap: 20px;
+}
+.app-settings-page .developer-tool-fields {
+  display: grid;
+  grid-template-columns: minmax(124px, 1fr) minmax(0, 480px);
+  gap: 16px 24px;
+}
+.app-settings-page .developer-tool-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: start;
+}
+.app-settings-page .developer-tool-row > .ui-label {
+  padding-top: 9px;
+}
+.app-settings-page .developer-tool-mode {
+  align-items: center;
+}
+.app-settings-page .developer-tool-mode > .ui-label {
+  padding-top: 0;
+}
+.app-settings-page .developer-tool-mode > .ui-segmented {
+  justify-self: end;
+}
+.app-settings-page .developer-tool-path {
+  font-family: var(--font-mono);
+}
+.app-settings-page .developer-tool-location {
+  min-width: 0;
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: var(--radius-field);
+  background: var(--color-field);
+  font: 12px/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.app-settings-page .developer-tool-feedback {
+  grid-column: 2;
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.app-settings-page .developer-tool-terminal {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+}
+.app-settings-page .developer-tool-terminal .ui-hint {
+  flex: 1 1 180px;
+  margin: 0;
+}
+.app-settings-page .developer-tool-feedback:not(:has(> :not([hidden]))) {
+  display: none;
+}
+.app-settings-page .developer-tool-version {
+  margin: 0;
+  color: var(--color-text);
+  font: 12px/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
+}
+.app-settings-page .developer-tool-update-indicator {
+  color: var(--color-warning);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.app-settings-page .developer-tool-package {
+  border-top: 1px solid var(--color-line);
+  padding-top: 14px;
+}
+.app-settings-page .developer-tool-package-line,
+.app-settings-page .developer-tool-package-versions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-settings-page .developer-tool-package-line {
+  justify-content: space-between;
+}
+.app-settings-page .developer-tool-package-versions {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.app-settings-page .developer-tool-package-button {
+  flex: 0 0 auto;
+}
+.app-settings-page .developer-tool-package-note {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 7px;
+}
+.app-settings-page .developer-tool-package-note > .ui-button {
+  padding-inline: 0;
+}
+.app-settings-page
+  .developer-tool-card[data-state="missing"]
+  [data-tool-message] {
+  color: var(--color-warning);
+}
+.app-settings-page
+  .developer-tool-card[data-state="error"]
+  [data-tool-message] {
+  color: var(--color-danger);
+}
+.app-settings-page .developer-tool-detect {
+  width: 104px;
+  flex: 0 0 auto;
+}
+.app-settings-page .developer-tool-detect[aria-disabled="true"] {
+  opacity: 0.65;
+  cursor: progress;
+}
+@container (max-width: 540px) {
+  .app-settings-page .developer-tool-fields {
+    grid-template-columns: 1fr;
+    gap: 16px;
+  }
+  .app-settings-page .developer-tool-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+  }
+  .app-settings-page .developer-tool-row > .ui-label {
+    padding-top: 0;
+  }
+  .app-settings-page .developer-tool-mode {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+  .app-settings-page .developer-tool-feedback,
+  .app-settings-page .developer-tool-terminal {
+    grid-column: 1;
+  }
+}
+@container (max-width: 380px) {
+  .app-settings-page .developer-tool-entry {
+    padding: 13px 14px;
+    gap: 10px;
+  }
+  .app-settings-page .developer-tool-entry-tail {
+    gap: 8px;
+    padding-left: 0;
+  }
+  .app-settings-page .developer-tool-update-indicator {
+    display: none;
+  }
+  .app-settings-page .developer-tool-entry:disabled .developer-tool-entry-tail {
+    padding-right: 21px;
+  }
+  .app-settings-page .developer-tool-header {
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .app-settings-page .developer-tool-actions {
+    flex-direction: column;
+    gap: 8px;
+  }
+}
+.backup-settings {
+  margin-top: 18px;
+}
+.backup-settings .backup-settings-row {
+  flex-wrap: wrap;
+  gap: 12px 20px;
+}
+.backup-settings h3 {
+  margin: 0;
+  font-weight: 550;
+}
+.backup-actions,
+.backup-recovery-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.backup-settings-details:empty {
+  display: none;
+}
+.backup-settings-details {
+  padding: 0 16px 12px;
+  display: grid;
+  gap: 10px;
+}
+.backup-settings-details p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.backup-recovery-row {
+  justify-content: space-between;
+}
+.backup-review-dialog {
+  width: min(540px, calc(100vw - 40px));
+}
+.backup-review-dialog .backup-review {
+  display: grid;
+  gap: 13px;
+  padding: 18px var(--space-dialog-inline) 4px;
+  overflow-y: auto;
+}
+.backup-file,
+.backup-directories li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.backup-review :is(p, dl),
+.backup-directories {
+  margin: 0;
+}
+.backup-file > svg,
+.backup-directories li > svg {
+  flex: 0 0 16px;
+  color: var(--color-muted);
+}
+.backup-contents {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  padding: 13px 14px;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-field);
+}
+.backup-contents dt {
+  color: var(--color-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.backup-contents dd {
+  margin: 4px 0 0;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.backup-review-note {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.backup-directory-disclosure summary {
+  padding: 4px 0;
+  color: var(--color-muted);
+  cursor: pointer;
+  font-size: 12px;
+}
+.backup-directories {
+  display: grid;
+  gap: 6px;
+  padding: 8px 0 0;
+  list-style: none;
+}
+.backup-directories li {
+  padding: 6px 0;
+  border-top: 1px solid var(--color-line);
+}
+.backup-directory-copy {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+.backup-directory-copy :is(strong, code) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.backup-directory-copy code {
+  color: var(--color-muted);
+  direction: rtl;
+  text-align: left;
+  unicode-bidi: plaintext;
+}

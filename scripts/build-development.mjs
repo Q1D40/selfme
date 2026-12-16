@@ -1,0 +1,176 @@
+import { execFileSync } from "node:child_process";
+import { lstat, mkdir, mkdtemp, rename, rm, rmdir } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { extractFile } from "@electron/asar";
+import {
+  desktopArchitectures,
+  desktopPlatforms,
+} from "../packages/contracts/src/desktop-release.ts";
+import { appRoot } from "./ui-source.mjs";
+import { buildComputerUse } from "./build-computer-use.mjs";
+import { prepareVoiceInput } from "./prepare-voice-input.mjs";
+import { inspectPayload } from "./build-release.mjs";
+
+const release = path.join(appRoot, "release");
+const exists = async (dir) => {
+  try {
+    if (!(await lstat(dir)).isDirectory())
+      throw Error("Expected a real directory: " + dir);
+    return true;
+  } catch (e) {
+    if (e.code === "ENOENT") return false;
+    throw e;
+  }
+};
+
+export function developmentPath(platform, arch) {
+  if (
+    !desktopPlatforms.includes(platform) ||
+    !desktopArchitectures.includes(arch)
+  )
+    throw Error("Unknown desktop target");
+  return path.join(release, (platform === "darwin" ? "mac-" : "win-") + arch);
+}
+
+// A signed daily build keeps its identity across rebuilds. Do not silently
+// replace it with an ad hoc build if a local certificate becomes unavailable.
+function designatedRequirement(bundle) {
+  const info = execFileSync("/usr/bin/codesign", ["-d", "-r-", bundle], {
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+  });
+  if (!info.includes("designated =>"))
+    throw Error("Missing macOS signing requirement");
+  return info.trim();
+}
+
+async function validateDestination({ mac, from, to }) {
+  if (!(await exists(to))) return;
+  const resources = path.join(to, mac ? "Contents/Resources" : "resources");
+  const old = JSON.parse(
+    extractFile(path.join(resources, "app.asar"), "package.json").toString(),
+  );
+  if (old.name !== "selfme" || old.selfmeDistribution?.channel === "direct")
+    throw Error("Refusing to overwrite an unrelated or release build: " + to);
+  if (mac) {
+    const running = execFileSync("/bin/ps", ["-axo", "command="], {
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    if (
+      running
+        .split("\n")
+        .some((line) => line.trimStart().startsWith(to + "/Contents/"))
+    )
+      throw Error("Exit the running development app before replacing it.");
+    const previous = designatedRequirement(to);
+    if (
+      !previous.includes("designated => cdhash") &&
+      previous !== designatedRequirement(from)
+    )
+      throw Error(
+        "Local development signing identity changed. Previous build retained.",
+      );
+  }
+}
+
+// Validate the complete batch before moving any previous build. Old copies
+// stay in a separate directory until every new package has been put in place.
+export async function installDevelopment(items, backup) {
+  for (const item of items) await validateDestination(item);
+  const changes = [];
+  try {
+    for (const { from, to } of items) {
+      const old = path.join(backup, String(changes.length));
+      const hadOld = await exists(to);
+      if (hadOld) await rename(to, old);
+      changes.push({ from, to, old, hadOld, installed: false });
+      await rename(from, to);
+      changes.at(-1).installed = true;
+    }
+  } catch (error) {
+    for (const item of changes.reverse()) {
+      if (item.installed) await rename(item.to, item.from);
+      if (item.hadOld) await rename(item.old, item.to);
+    }
+    throw error;
+  }
+  await rm(backup, { recursive: true });
+}
+
+async function buildDevelopment(what) {
+  if (![...desktopPlatforms, "all"].includes(what))
+    throw Error("Expected darwin, win32 or all");
+  const platforms = what === "all" ? desktopPlatforms : [what];
+  if (platforms.includes("darwin") && process.platform !== "darwin")
+    throw Error("macOS development builds require a Mac.");
+  const { default: config } = await import("../electron-builder.config.mjs");
+  const { default: builder } = await import("electron-builder");
+  await mkdir(release, { recursive: true });
+  if (!(await exists(release))) throw Error("No release directory");
+  const scratch = await mkdtemp(path.join(release, ".development-"));
+  const items = [];
+  try {
+    for (const platform of platforms) {
+      const mac = platform === "darwin";
+      const output = path.join(scratch, platform);
+      for (const arch of desktopArchitectures)
+        await buildComputerUse(platform, arch);
+      await prepareVoiceInput(platform, ...desktopArchitectures);
+      await builder.build({
+        projectDir: appRoot,
+        publish: "never",
+        config: { ...config, directories: { ...config.directories, output } },
+        targets: (mac
+          ? builder.Platform.MAC
+          : builder.Platform.WINDOWS
+        ).createTarget(
+          ["dir"],
+          ...desktopArchitectures.map((arch) => builder.Arch[arch]),
+        ),
+      });
+      for (const arch of desktopArchitectures) {
+        const suffix = arch === "arm64" ? "-arm64" : "";
+        const source = path.join(
+          output,
+          mac ? "mac" + suffix : "win" + suffix + "-unpacked",
+        );
+        await inspectPayload(source, { platform, arch }, "development");
+        const destination = developmentPath(platform, arch);
+        if (mac) {
+          await mkdir(destination, { recursive: true });
+          await exists(destination);
+        }
+        items.push({
+          mac,
+          from: mac ? path.join(source, "SelfMe.app") : source,
+          to: mac ? path.join(destination, "SelfMe.app") : destination,
+        });
+      }
+    }
+    const backup = await mkdtemp(path.join(release, ".previous-"));
+    try {
+      await installDevelopment(items, backup);
+    } catch (error) {
+      // If rollback itself failed the previous applications must survive cleanup.
+      await rmdir(backup).catch(() =>
+        console.warn("Previous builds retained in", backup),
+      );
+      throw error;
+    }
+    for (const item of items)
+      console.log(
+        "Development package verified:",
+        path.relative(appRoot, item.to),
+      );
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
+
+if (
+  process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+)
+  await buildDevelopment(process.argv[2]);

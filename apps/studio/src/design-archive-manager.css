@@ -1,0 +1,267 @@
+/* Shared product styles. */
+/* A focused management surface; the sidebar keeps only its permanent archive entry. */
+.archive-manager-dialog {
+  width: min(680px, calc(100vw - 32px));
+  height: min(560px, calc(100dvh - 48px));
+  overflow: hidden;
+}
+.archive-manager-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.archive-manager-header {
+  flex: 0 0 auto;
+  padding: 16px 20px 10px;
+  border-bottom: 0;
+}
+.archive-manager-header h2 {
+  font-size: 15px;
+}
+.archive-manager-close {
+  width: 26px;
+  height: 26px;
+}
+.archive-manager-close > .ui-icon {
+  width: 15px;
+  height: 15px;
+}
+.archive-manager-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex: 0 0 auto;
+  padding: 0 20px 14px;
+  border-bottom: 1px solid var(--color-line);
+}
+.archive-manager-filters {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.archive-manager-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+.archive-manager-filter:hover {
+  color: var(--color-text);
+}
+.archive-manager-filter[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--color-text) 8%, transparent);
+  background: var(--color-selected);
+  color: var(--color-text);
+}
+.archive-manager-count {
+  color: var(--color-subtle);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.archive-manager-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--color-subtle);
+}
+.archive-manager-search > .ui-icon {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+}
+.archive-manager-search > input {
+  min-width: 0;
+  width: 220px;
+  max-width: 100%;
+  padding: 5px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 12px;
+  outline: 0;
+}
+.archive-manager-search > input::placeholder {
+  color: var(--color-subtle);
+}
+.archive-manager-search:focus-within {
+  color: var(--color-text);
+}
+.archive-manager-search > input:focus-visible {
+  outline: 0;
+  box-shadow: 0 1px var(--color-field-focus);
+}
+.archive-manager-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 8px 10px 12px;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.archive-manager-list {
+  min-width: 0;
+}
+.archive-record {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  border-radius: var(--radius-control);
+}
+.archive-record:hover,
+.archive-record:has(:focus-visible:not([data-focus-return="pointer"])) {
+  background: var(--color-hover);
+}
+.archive-record-open {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 11px 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+}
+.archive-record-open > .ui-icon {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  color: var(--color-muted);
+}
+.archive-record-copy {
+  display: grid;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.archive-record-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 450;
+  line-height: 1.6;
+}
+.archive-record-meta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-subtle);
+  font-size: 11px;
+  line-height: 1.6;
+}
+.archive-record-state {
+  color: var(--color-subtle);
+  font-size: 10px;
+  line-height: 1.5;
+}
+.archive-record-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding-right: 6px;
+  opacity: 0;
+}
+.archive-record:hover > .archive-record-actions,
+.archive-record:focus-within > .archive-record-actions {
+  opacity: 1;
+}
+.archive-record-action {
+  width: 28px;
+  height: 28px;
+  color: var(--color-muted);
+}
+.archive-record-action > .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+.archive-record-remove:hover:not(:disabled) {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+.archive-project-count {
+  flex: 0 0 auto;
+  color: var(--color-subtle);
+  font-size: 10px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.archive-project-toggle > .archive-project-chevron {
+  width: 11px;
+  height: 11px;
+  margin-left: 1px;
+}
+.archive-project-toggle[aria-expanded="true"] > .archive-project-chevron {
+  transform: rotate(180deg);
+}
+.archive-project-children {
+  margin: 0 6px 8px 22px;
+  padding: 2px 0 3px;
+}
+.archive-project-children .archive-record-open {
+  padding-block: 8px;
+}
+.archive-project-children .archive-record-open > .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+.archive-project-children .archive-record-name {
+  font-size: 12px;
+}
+.archive-project-hint {
+  margin: 6px 10px 5px;
+  color: var(--color-subtle);
+  font-size: 10px;
+  line-height: 1.7;
+}
+.archive-manager-empty {
+  margin: 0;
+  padding: 68px 20px;
+  color: var(--color-subtle);
+  font-size: 12px;
+  text-align: center;
+  line-height: 1.8;
+}
+@media (hover: none) {
+  .archive-record-actions {
+    opacity: 1;
+  }
+}
+@media (max-width: 600px) {
+  .archive-manager-header {
+    padding-inline: 16px;
+  }
+  .archive-manager-toolbar {
+    align-items: stretch;
+    flex-direction: column;
+    gap: 9px;
+    padding-inline: 16px;
+  }
+  .archive-manager-search {
+    width: 100%;
+    margin-left: 0;
+  }
+  .archive-manager-search > input {
+    flex: 1;
+    width: auto;
+  }
+  .archive-project-count {
+    display: none;
+  }
+}

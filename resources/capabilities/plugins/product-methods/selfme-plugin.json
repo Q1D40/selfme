@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "id": "product-methods",
+  "name": "产品研究与需求",
+  "version": "1.2.1",
+  "publisher": "SelfMe",
+  "skills": [
+    "../../skills/source-research",
+    "../../skills/comparison-research",
+    "../../skills/requirements-clarify",
+    "../../skills/improvement-discovery",
+    "../../skills/feature-explanation"
+  ],
+  "tools": [],
+  "resources": [
+    "../../templates/task-check.md",
+    "../../templates/project-brief.md",
+    "references/investigation.md",
+    "assets/decision-note.md"
+  ]
+}

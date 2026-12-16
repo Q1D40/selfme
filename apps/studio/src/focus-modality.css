@@ -1,0 +1,21 @@
+/* Shared product layout and interaction styles. */
+[data-focus-return="pointer"]:focus-visible {
+  outline: none !important;
+}
+:is(
+    .ui-popup-item,
+    .ui-time-option,
+    .app-sidebar-menu-item,
+    .preview-menu-item
+  )[data-focus-return="pointer"]:focus-visible {
+  box-shadow: none !important;
+}
+.ui-select[data-focus-return="pointer"]:focus-visible {
+  border-color: var(--color-field-line);
+}
+:is(.ui-input-action, .ui-time):has([data-focus-return="pointer"]:focus):not(
+    :has([aria-expanded="true"])
+  ) {
+  border-color: var(--color-field-line);
+  outline: none;
+}

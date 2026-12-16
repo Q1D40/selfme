@@ -1,0 +1,41 @@
+.workbench-editor[hidden] {
+  display: none;
+}
+.workbench-editor-dialog:has([data-workbench-file-reader]) > .ui-dialog-header {
+  justify-content: flex-start;
+  gap: 8px;
+}
+.workbench-editor-dialog:has([data-workbench-file-reader])
+  > .ui-dialog-header
+  h2 {
+  overflow-wrap: anywhere;
+}
+.workbench-file-reader {
+  display: flex;
+  flex-direction: column;
+  height: min(64dvh, 620px);
+  min-height: 0;
+}
+.workbench-file-reader > .preview-panel {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+}
+.workbench-material-name {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+}
+.workbench-material-name .ui-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  align-self: center;
+  color: var(--color-muted);
+}
+.workbench-material-name span {
+  overflow-wrap: anywhere;
+}

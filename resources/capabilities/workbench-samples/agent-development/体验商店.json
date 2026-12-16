@@ -1,0 +1,41 @@
+{
+  "asOf": "2026-11-19",
+  "orders": [
+    {
+      "id": "R201",
+      "item": "蓝色围巾",
+      "delivered": "2026-11-17",
+      "category": "普通商品"
+    },
+    {
+      "id": "R202",
+      "item": "灰色围巾",
+      "delivered": "2026-11-16",
+      "category": "普通商品"
+    }
+  ],
+  "tools": {
+    "list_orders": {
+      "args": {},
+      "description": "列出体验用户的订单，返回 {orders:[{id,item}]}。"
+    },
+    "get_order": {
+      "args": {
+        "id": "订单号"
+      },
+      "description": "查单，返回 {id,item,delivered,category}。"
+    },
+    "create_return": {
+      "args": {
+        "id": "订单号"
+      },
+      "description": "确认后才可创建申请。服务按订单幂等。可能已写入而只返回 {error:'timeout'}。"
+    },
+    "get_request": {
+      "args": {
+        "id": "订单号"
+      },
+      "description": "查该单已有退货申请，返回 {requestId:null} 或 {requestId:'申请编号'}。"
+    }
+  }
+}

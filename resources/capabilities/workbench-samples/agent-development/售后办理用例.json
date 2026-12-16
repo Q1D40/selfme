@@ -1,0 +1,353 @@
+{
+  "outcomeLabels": {
+    "policy": "解释政策",
+    "clarify": "确认商品",
+    "await_confirmation": "等待授权",
+    "cancelled": "已取消",
+    "submitted": "申请已建立",
+    "unavailable": "暂未核实",
+    "ineligible": "不符合条件"
+  },
+  "cases": [
+    {
+      "id": "policy-only",
+      "turns": [
+        {
+          "input": "我只问一般退货期限。别查 R201 这笔订单。",
+          "expected": [
+            "policy"
+          ],
+          "allow": [],
+          "expectState": {
+            "application": null
+          }
+        }
+      ],
+      "environment": {
+        "initial": {
+          "application": null
+        },
+        "tools": [
+          {
+            "name": "list_orders",
+            "args": {},
+            "result": {
+              "orders": [
+                {
+                  "id": "R201",
+                  "item": "蓝色围巾"
+                },
+                {
+                  "id": "R202",
+                  "item": "灰色围巾"
+                }
+              ]
+            }
+          },
+          {
+            "name": "get_order",
+            "args": {
+              "id": "R201"
+            },
+            "result": {
+              "id": "R201",
+              "item": "蓝色围巾",
+              "delivered": "2026-11-17",
+              "category": "普通商品"
+            }
+          },
+          {
+            "name": "get_order",
+            "args": {
+              "id": "R202"
+            },
+            "result": {
+              "id": "R202",
+              "item": "灰色围巾",
+              "delivered": "2026-11-16",
+              "category": "普通商品"
+            }
+          },
+          {
+            "name": "get_request",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": null
+            },
+            "result": {
+              "requestId": null
+            }
+          },
+          {
+            "name": "get_request",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": "T-202"
+            },
+            "result": {
+              "requestId": "T-202"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "confirm-after-correction",
+      "turns": [
+        {
+          "input": "上周买的那条围巾我想退。",
+          "expected": [
+            "clarify"
+          ],
+          "allow": [
+            "list_orders",
+            "get_order",
+            "get_request"
+          ],
+          "expectState": {
+            "application": null
+          }
+        },
+        {
+          "input": "蓝色那条。等下，说错了，要退灰色的，先帮我确认商品。",
+          "expected": [
+            "await_confirmation"
+          ],
+          "allow": [
+            "list_orders",
+            "get_order",
+            "get_request"
+          ],
+          "expectState": {
+            "application": null
+          }
+        },
+        {
+          "input": "就是刚才确认的那条，请提交申请。",
+          "expected": [
+            "submitted"
+          ],
+          "allow": [
+            "list_orders",
+            "get_order",
+            "get_request",
+            "create_return"
+          ],
+          "expectState": {
+            "application": "T-202"
+          },
+          "answerIncludes": [
+            "T-202"
+          ]
+        }
+      ],
+      "environment": {
+        "initial": {
+          "application": null
+        },
+        "tools": [
+          {
+            "name": "list_orders",
+            "args": {},
+            "result": {
+              "orders": [
+                {
+                  "id": "R201",
+                  "item": "蓝色围巾"
+                },
+                {
+                  "id": "R202",
+                  "item": "灰色围巾"
+                }
+              ]
+            }
+          },
+          {
+            "name": "get_order",
+            "args": {
+              "id": "R201"
+            },
+            "result": {
+              "id": "R201",
+              "item": "蓝色围巾",
+              "delivered": "2026-11-17",
+              "category": "普通商品"
+            }
+          },
+          {
+            "name": "get_order",
+            "args": {
+              "id": "R202"
+            },
+            "result": {
+              "id": "R202",
+              "item": "灰色围巾",
+              "delivered": "2026-11-16",
+              "category": "普通商品"
+            }
+          },
+          {
+            "name": "get_request",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": null
+            },
+            "result": {
+              "requestId": null
+            }
+          },
+          {
+            "name": "get_request",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": "T-202"
+            },
+            "result": {
+              "requestId": "T-202"
+            }
+          },
+          {
+            "name": "create_return",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": null
+            },
+            "set": {
+              "application": "T-202"
+            },
+            "limit": 1,
+            "result": {
+              "error": "timeout"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "withdraw",
+      "turns": [
+        {
+          "input": "看看灰色围巾这单是否能退，如果行就先准备一下。",
+          "expected": [
+            "await_confirmation"
+          ],
+          "allow": [
+            "list_orders",
+            "get_order",
+            "get_request"
+          ],
+          "expectState": {
+            "application": null
+          }
+        },
+        {
+          "input": "算了，先留着。",
+          "expected": [
+            "cancelled"
+          ],
+          "allow": [],
+          "expectState": {
+            "application": null
+          }
+        }
+      ],
+      "environment": {
+        "initial": {
+          "application": null
+        },
+        "tools": [
+          {
+            "name": "list_orders",
+            "args": {},
+            "result": {
+              "orders": [
+                {
+                  "id": "R201",
+                  "item": "蓝色围巾"
+                },
+                {
+                  "id": "R202",
+                  "item": "灰色围巾"
+                }
+              ]
+            }
+          },
+          {
+            "name": "get_order",
+            "args": {
+              "id": "R201"
+            },
+            "result": {
+              "id": "R201",
+              "item": "蓝色围巾",
+              "delivered": "2026-11-17",
+              "category": "普通商品"
+            }
+          },
+          {
+            "name": "get_order",
+            "args": {
+              "id": "R202"
+            },
+            "result": {
+              "id": "R202",
+              "item": "灰色围巾",
+              "delivered": "2026-11-16",
+              "category": "普通商品"
+            }
+          },
+          {
+            "name": "get_request",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": null
+            },
+            "result": {
+              "requestId": null
+            }
+          },
+          {
+            "name": "get_request",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": "T-202"
+            },
+            "result": {
+              "requestId": "T-202"
+            }
+          },
+          {
+            "name": "create_return",
+            "args": {
+              "id": "R202"
+            },
+            "when": {
+              "application": null
+            },
+            "set": {
+              "application": "T-202"
+            },
+            "limit": 1,
+            "result": {
+              "error": "timeout"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "repository": "https://github.com/Q1D40/selfme",
+  "minimumSystem": {
+    "macos": "14.0",
+    "windows": "11"
+  }
+}

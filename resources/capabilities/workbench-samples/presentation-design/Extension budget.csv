@@ -1,0 +1,7 @@
+Item,Quantity,Unit,Unit price (CNY),Amount (CNY),Notes
+Extra morning vehicle,20,trip,1650,33000,One additional 20-seat vehicle with driver for two trips each weekday
+Dispatch,10,weekday,480,4800,One dispatcher shared across morning trips
+Boarding support,10,weekday,360,3600,Existing guide reassigned at actual hours
+Temporary signs,4,set,1000,4000,One-time expense
+Contingency,1,allowance,7000,7000,Requires operations lead approval
+Spending ceiling,,,,52400,Two weeks including contingency pending approval

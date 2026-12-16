@@ -1,0 +1,9 @@
+Ghidra 12.1.4 native decompiler for macOS
+
+SelfMe distributes arm64 and x86_64 builds of the unmodified decompiler source
+from the Ghidra 12.1.4 public release under Apache License 2.0 (LICENSE.txt).
+These executables link to the macOS system zlib and C++ runtime.
+
+Source: https://github.com/NationalSecurityAgency/ghidra/tree/Ghidra_12.1.4_build/Ghidra/Features/Decompiler/src/decompile/cpp
+Distribution: https://github.com/NationalSecurityAgency/ghidra/releases/tag/Ghidra_12.1.4_build
+Build recipe: scripts/build-release-decompiler.mjs in the SelfMe source tree.

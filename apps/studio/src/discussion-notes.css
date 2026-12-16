@@ -1,0 +1,203 @@
+.discussion-menu-count {
+  margin-inline-start: auto;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.discussion-dialog.project-dialog {
+  width: min(540px, calc(100vw - 32px));
+}
+.discussion-body {
+  padding: 0 var(--space-dialog-inline) 14px;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.discussion-scope {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 0 6px;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+.discussion-scope .ui-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+.discussion-scope span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.discussion-notes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.discussion-note {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 0;
+}
+.discussion-note + .discussion-note {
+  border-top: 1px solid var(--color-line);
+}
+.discussion-note[data-drop]::after {
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--color-accent);
+  content: "";
+  pointer-events: none;
+}
+.discussion-note[data-drop="after"]::after {
+  inset: auto 0 -1px;
+}
+.discussion-grip.ui-icon-button {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 29px;
+  color: var(--color-subtle);
+  cursor: grab;
+}
+.discussion-grip:active {
+  cursor: grabbing;
+}
+.discussion-grip::before {
+  width: 8px;
+  height: 12px;
+  background: radial-gradient(
+      circle at 2px 2px,
+      currentColor 1px,
+      transparent 1.2px
+    )
+    0 / 4px 4px;
+  content: "";
+}
+.discussion-note-copy {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.discussion-note-copy strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.discussion-source.text-button,
+.discussion-receipt.text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  justify-self: start;
+  width: fit-content;
+  font-size: 12px;
+}
+.discussion-source.text-button,
+.discussion-source-unavailable,
+.discussion-restore.text-button {
+  color: var(--color-muted);
+}
+.discussion-source .ui-icon,
+.discussion-receipt .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+.discussion-receipt {
+  margin-top: 3px;
+}
+.discussion-continue.text-button,
+.discussion-receipt.text-button {
+  color: var(--color-accent);
+}
+.discussion-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 7px;
+}
+.discussion-continue.text-button,
+.discussion-restore.text-button {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.discussion-resolve.ui-icon-button {
+  width: 29px;
+  height: 29px;
+  color: var(--color-muted);
+}
+.discussion-resolve .ui-icon {
+  width: 15px;
+  height: 15px;
+}
+.discussion-resolve:hover:not(:disabled) {
+  color: var(--color-accent);
+}
+.discussion-history {
+  border-top: 1px solid var(--color-line);
+}
+.discussion-history > summary {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 0 3px;
+  list-style: none;
+  color: var(--color-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+.discussion-history > summary .ui-icon {
+  width: 13px;
+  height: 13px;
+  transition: transform var(--motion-quick, 120ms);
+}
+.discussion-history[open] > summary .ui-icon {
+  transform: rotate(90deg);
+}
+.discussion-history > summary span {
+  margin-inline-start: auto;
+  color: var(--color-subtle);
+  font-variant-numeric: tabular-nums;
+}
+.discussion-history .discussion-note-copy strong {
+  color: var(--color-muted);
+}
+.discussion-history-title,
+.discussion-history-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.discussion-history-title > span {
+  color: var(--color-subtle);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.discussion-history-title > span[data-implemented] {
+  color: var(--color-accent);
+}
+.discussion-outcome {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+.discussion-empty {
+  margin: 0;
+  padding: 18px 0;
+  color: var(--color-muted);
+  font-size: 13px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .discussion-history > summary .ui-icon {
+    transition: none;
+  }
+}

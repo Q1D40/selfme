@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>清禾 · 开票申请</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f1f4f3; color: #182d29; font: 15px/1.6 system-ui, sans-serif; }
+    header { background: #16362e; color: white; padding: 16px 6vw; display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; }
+    header strong { font-size: 19px; }
+    header span { color: #cce5db; font-size: 13px; }
+    main { max-width: 640px; margin: 36px auto; padding: 0 20px 28px; }
+    h1 { margin: 0 0 4px; font-size: 30px; line-height: 1.25; }
+    .lead { color: #4b655e; margin: 0 0 22px; }
+    form { padding: 20px; background: #fff; border: 1px solid #dce7e2; border-radius: 15px; }
+    form [data-testid] { padding: 12px; }
+    label { display: block; font-weight: 650; }
+    input { margin-top: 6px; width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid #a8beb5; border-radius: 8px; background: #fff; color: #15251f; font: inherit; }
+    input[readonly] { background: #f1f6f3; }
+    button { font: inherit; font-weight: 650; cursor: pointer; padding: 8px 14px; color: #fff; background: #16604b; border: 1px solid #16604b; border-radius: 8px; }
+    button.secondary { color: #15503f; background: #fff; border-color: #9fbab0; }
+    :focus-visible { outline: 2px solid #266eae; outline-offset: 3px; }
+    [data-testid="status"] { margin: 0 0 8px; background: #e6f3ef; border-radius: 9px; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; font-size: 14px; }
+    [data-testid="status"] small { color: #42675b; }
+    #actions { display: flex; flex-wrap: wrap; align-items: center; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header><strong>清禾 · 财务工作台</strong><span>演示环境</span><span>版本 1.0.0</span></header>
+  <main>
+    <h1>开票申请</h1>
+    <p class="lead">提交前请核对单位名称。此页面使用虚构资料，申请仅在当前页面演示。</p>
+    <form aria-label="开票申请" data-testid="application">
+      <div data-testid="status" role="status"><strong id="status">未保存</strong><small id="detail">填写单位名称后即可保存草稿。</small></div>
+      <div data-testid="company"><label for="company">单位名称</label><input id="company" type="text" required maxlength="100" autocomplete="off" spellcheck="false"></div>
+      <div id="actions">
+        <div data-testid="save"><button class="secondary" type="button" id="save">保存草稿</button></div>
+        <div data-testid="submit" hidden><button type="submit">提交审核</button></div>
+        <div data-testid="withdraw" hidden><button class="secondary" type="button" id="withdraw">撤回</button></div>
+      </div>
+    </form>
+  </main>
+  <script>
+    const form = document.querySelector('form');
+    const company = document.querySelector('#company');
+    const statusLabel = document.querySelector('#status');
+    const detail = document.querySelector('#detail');
+    const sections = Object.fromEntries([...document.querySelectorAll('#actions [data-testid]')].map(el => [el.dataset.testid, el]));
+    let draft = '';
+    function show(state, text) {
+      statusLabel.textContent = state;
+      detail.textContent = text;
+      const pending = state === '待审核';
+      company.readOnly = pending;
+      sections.save.hidden = pending;
+      sections.submit.hidden = state !== '草稿';
+      sections.submit.querySelector('button').disabled = company.value.trim() !== draft;
+      sections.withdraw.hidden = !pending;
+    }
+    function validCompany() {
+      company.value = company.value.trim();
+      return company.reportValidity();
+    }
+    company.addEventListener('input', () => {
+      sections.submit.querySelector('button').disabled = company.value.trim() !== draft;
+    });
+    document.querySelector('#save').addEventListener('click', () => {
+      if (!validCompany()) return;
+      draft = company.value;
+      show('草稿', '已保存，可以提交审核。');
+    });
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (statusLabel.textContent !== '草稿' || !validCompany() || company.value !== draft) return;
+      show('待审核', '审核开始前可撤回这张申请。');
+    });
+    document.querySelector('#withdraw').addEventListener('click', () => {
+      if (statusLabel.textContent !== '待审核') return;
+      company.value = draft;
+      show('草稿', '申请已撤回，可以修改后再次提交。');
+    });
+  </script>
+</body>
+</html>

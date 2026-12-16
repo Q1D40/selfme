@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "design-studio",
+  "name": "设计与网站交付",
+  "version": "1.3.0",
+  "publisher": "SelfMe",
+  "skills": [
+    "../../skills/interaction-design",
+    "../../skills/visual-design",
+    "../../skills/brand-mark-design",
+    "../../skills/web-design",
+    "../../skills/accessibility"
+  ],
+  "tools": ["browser-tools"],
+  "resources": [
+    "../../templates/task-check.md",
+    "../../templates/delivery-check.md",
+    "references/interface-delivery.md",
+    "assets/state-matrix.csv",
+    "scripts/audit_html.py"
+  ]
+}

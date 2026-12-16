@@ -1,0 +1,8 @@
+order_id,customer_id,channel,paid_amount,status,created_at,note
+0001,001,web,120.50,paid,2026-01-01T08:00:00+08:00,"First order, tax included"
+0002,002,store,80.00,paid,2026-01-02T09:00:00+08:00,In-store payment
+0003,001,web,0,cancelled,2026-01-03T10:00:00+08:00,Cancelled
+0004,003,web,99.50,refunded,2026-01-04T11:00:00+08:00,"Refund note
+Keep this line break"
+0002,002,store,80.00,paid,2026-01-02T09:00:00+08:00,In-store payment
+0005,004,store,,pending,2026-01-05T12:00:00+08:00,

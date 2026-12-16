@@ -1,0 +1,5 @@
+/* Permission content and controls come from the canonical workbench stylesheet. */
+.composer-permission-picker {
+  display: flex;
+  min-width: 0;
+}

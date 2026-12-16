@@ -1,0 +1,1397 @@
+import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  COMPUTER_PAUSED_BY_LOCK,
+  COMPUTER_REQUIRES_UNLOCK,
+  computerUseCallSchema,
+  MAX_COMPUTER_REPEAT_MS,
+  type ComputerAccess,
+  type ComputerAction,
+  type ComputerPermission,
+  type ComputerPointer,
+  type ComputerSessionCommand,
+  type ComputerSessionView,
+  type ComputerUseCall,
+  type ComputerUseView,
+} from "../../contracts/src/computer-use.ts";
+import {
+  ComputerDriverError,
+  type ComputerDriver,
+  type NativeComputerApp,
+  type NativeComputerElement,
+  type NativeComputerObservation,
+  type NativeComputerResult,
+  type NativeComputerWindow,
+} from "./computer-driver.ts";
+import { ApplicationService, type ApplicationRun } from "./applications.ts";
+
+export interface ComputerOwner {
+  runId: string;
+  alive(): boolean;
+  allowControl: boolean;
+  scopeKey?: string;
+  applicationScope?: string;
+  interrupt?(reason: string, reuseWindow: boolean): Promise<void>;
+  repeatProgress?(progress: ComputerRepeatProgress): void;
+}
+type ComputerRepeat = NonNullable<ComputerUseCall["repeat"]>;
+export interface ComputerRepeatProgress {
+  count: number;
+  intervalMs: number;
+  completed: number;
+  actions: { startedAtMs: number; completedAtMs: number }[];
+  lastClickUncertain?: true;
+}
+
+class ComputerRepeatError extends ComputerDriverError {
+  constructor(
+    code: string,
+    message: string,
+    readonly progress: ComputerRepeatProgress,
+  ) {
+    super(code, message);
+  }
+
+  override result() {
+    return { ...super.result(), observeAgain: true, repeat: this.progress };
+  }
+}
+interface ComputerResult {
+  value: Record<string, unknown>;
+  image?: { type: "inputImage"; imageUrl: string };
+}
+interface Observation {
+  id: string;
+  at: number;
+  window: NativeComputerWindow;
+  elements: Map<string, NativeComputerElement>;
+}
+interface Session {
+  view: ComputerSessionView;
+  owner: ComputerOwner;
+  applicationQuery: string;
+  title?: string;
+  canLaunch: boolean;
+  app?: NativeComputerApp;
+  applicationRun?: ApplicationRun;
+  choices: NativeComputerWindow[];
+  window?: NativeComputerWindow;
+  observation?: Observation;
+  busy: boolean;
+  repeating?: AbortController;
+  repeated?: true;
+  checkingFocus?: boolean;
+  admission: Promise<ComputerResult>;
+  accept(value: ComputerResult): void;
+  reject(error: Error): void;
+  waiting: Set<() => void>;
+}
+interface PausedWindow {
+  scopeKey: string;
+  query: string;
+  title?: string;
+  access: ComputerAccess;
+  inputMode?: ComputerSessionView["inputMode"];
+  app?: NativeComputerApp;
+  window: NativeComputerWindow;
+  armed: boolean;
+  adjustment?: true;
+}
+
+export class ComputerUseService {
+  private permissions: ComputerUseView["permissions"] = {
+    screen: "checking",
+    input: "checking",
+  };
+  private permissionRequests = new Set<ComputerPermission>();
+  private error?: string;
+  private session?: Session;
+  private pointer: ComputerPointer | null = null;
+  private pointerTarget?: ComputerPointer;
+  private nativeActions = new Map<string, Promise<void>>();
+  private pausedWindows = new Map<string, PausedWindow>();
+  private checking?: Promise<void>;
+  private timer?: NodeJS.Timeout;
+  private locked = false;
+  private lockRevision = 0;
+  private readonly applications: ApplicationService;
+
+  constructor(
+    private readonly driver: ComputerDriver,
+    private readonly publish: () => void,
+  ) {
+    this.applications = new ApplicationService(driver);
+  }
+
+  view(): ComputerUseView {
+    return {
+      platform: this.driver.platform,
+      screenLocked: this.locked,
+      permissions: { ...this.permissions },
+      session: this.session ? structuredClone(this.session.view) : null,
+      pointer: this.pointer && { ...this.pointer },
+      error: this.error,
+    };
+  }
+
+  get screenLocked() {
+    return this.locked;
+  }
+
+  async setScreenLocked(locked: boolean) {
+    if (locked === this.locked) return;
+    this.locked = locked;
+    this.lockRevision++;
+    if (!locked) {
+      this.publish();
+      void this.refresh();
+      return;
+    }
+    const session = this.session;
+    if (
+      session &&
+      this.current(session) &&
+      !["paused", "handoff"].includes(session.view.state)
+    ) {
+      await this.interrupt(session, "paused", COMPUTER_PAUSED_BY_LOCK);
+    } else this.publish();
+  }
+
+  refresh(): Promise<void> {
+    if (this.locked) return Promise.resolve();
+    if (this.checking) return this.checking;
+    const revision = this.lockRevision;
+    this.checking = (async () => {
+      try {
+        const value = await this.driver.call<{
+          screen: boolean;
+          input: boolean;
+        }>({ operation: "permissions" });
+        if (revision !== this.lockRevision) return;
+        const missing =
+          this.driver.platform === "darwin" ? "required" : "unavailable";
+        this.permissions = {
+          screen: value.screen ? "granted" : missing,
+          input: value.input ? "granted" : missing,
+        };
+        this.error = undefined;
+        const session = this.session;
+        if (session?.view.state === "permission")
+          await this.resolveWindows(session);
+        else if (
+          session &&
+          session.view.state === "active" &&
+          !this.hasPermission(session.view.access)
+        )
+          await this.interrupt(
+            session,
+            "handoff",
+            "系统权限已变化。授权后可以继续操作。",
+          );
+      } catch (error) {
+        if (revision !== this.lockRevision) return;
+        this.permissions = { screen: "unavailable", input: "unavailable" };
+        this.error =
+          error instanceof Error ? error.message : "电脑操作暂不可用。";
+        if (this.session) this.end(this.session, this.error);
+      } finally {
+        this.checking = undefined;
+        this.publish();
+        if (!this.locked && revision !== this.lockRevision) void this.refresh();
+      }
+    })();
+    return this.checking;
+  }
+
+  private requestMissingPermission(session: Session) {
+    const permission =
+      this.permissions.screen !== "granted" ? "screen" : "input";
+    if (
+      this.permissions[permission] !== "required" ||
+      this.permissionRequests.has(permission)
+    )
+      return;
+
+    this.permissionRequests.add(permission);
+    const checking = this.checking;
+    void this.driver
+      .call<boolean>({ operation: "requestPermission", permission })
+      .then(async (granted) => {
+        if (!granted) return;
+        await checking;
+        if (this.current(session)) await this.refresh();
+      })
+      .catch((error) => {
+        if (!this.current(session)) return;
+        this.error =
+          error instanceof Error ? error.message : "电脑操作暂不可用。";
+        this.publish();
+      });
+  }
+
+  private hasPermission(access: ComputerAccess) {
+    return (
+      this.permissions.screen === "granted" &&
+      (access === "observe" || this.permissions.input === "granted")
+    );
+  }
+
+  private current(session: Session) {
+    return this.session === session && session.owner.alive();
+  }
+
+  private windowsFor(session: Session) {
+    this.requireUnlocked();
+    return this.driver.call<NativeComputerWindow[]>({
+      operation: "list",
+      application: session.view.application,
+      applicationId: session.app?.id,
+      path: session.app?.path,
+      process: session.applicationRun?.process,
+      title: session.title,
+    });
+  }
+
+  private async loadWindows(session: Session) {
+    const windows = await this.windowsFor(session);
+    if (!this.current(session) || session.view.state !== "permission") return;
+    const grant = this.pausedWindows.get(session.owner.runId);
+    this.pausedWindows.delete(session.owner.runId);
+    if (
+      grant?.armed &&
+      grant.scopeKey === session.owner.scopeKey &&
+      grant.access === session.view.access &&
+      (grant.adjustment ||
+        (grant.query === session.applicationQuery &&
+          grant.title === session.title))
+    ) {
+      const old = grant.window;
+      const match = windows.find(
+        (window) =>
+          old.instance &&
+          window.id === old.id &&
+          window.pid === old.pid &&
+          window.instance === old.instance,
+      );
+      if (match) {
+        session.view.inputMode = grant.inputMode;
+        await this.bind(session, match);
+        return;
+      }
+    }
+    if (!windows.length) {
+      if (!session.app || session.canLaunch) {
+        const matches = await this.applications.find(session.applicationQuery);
+        if (!this.current(session) || session.view.state !== "permission")
+          return;
+        if (matches.length > 1)
+          throw Error("有多个匹配的应用，请用应用标识或完整路径再试。");
+        if (matches.length === 1) {
+          session.app = matches[0];
+          session.view.application = matches[0].name;
+          const resolvedWindows = await this.windowsFor(session);
+          if (!this.current(session) || session.view.state !== "permission")
+            return;
+          if (resolvedWindows.length) {
+            this.offerWindows(session, resolvedWindows);
+            return;
+          }
+        }
+      }
+      if (session.canLaunch && session.app) {
+        this.transition(session, "launch");
+        return;
+      }
+      this.end(
+        session,
+        `找不到「${session.view.application}」的可用窗口。打开该窗口后可以重试。`,
+      );
+      return;
+    }
+    this.offerWindows(session, windows);
+  }
+
+  private offerWindows(session: Session, windows: NativeComputerWindow[]) {
+    session.choices = windows;
+    session.view.windows = windows.map(({ id, application, title }) => ({
+      id,
+      application,
+      title,
+    }));
+    this.transition(session, "confirm");
+  }
+
+  private async resolveWindows(session: Session) {
+    if (
+      this.locked ||
+      !this.current(session) ||
+      session.view.state !== "permission"
+    )
+      return;
+    if (!this.hasPermission(session.view.access)) {
+      if (this.driver.platform === "win32")
+        this.end(
+          session,
+          "当前 Windows 桌面无法提供所需的窗口捕获或输入能力。",
+        );
+      else this.requestMissingPermission(session);
+      return;
+    }
+    try {
+      await this.loadWindows(session);
+    } catch (error) {
+      if (this.current(session))
+        this.end(
+          session,
+          error instanceof Error ? error.message : "无法找到目标窗口。",
+        );
+    }
+  }
+
+  async call(owner: ComputerOwner, raw: unknown): Promise<ComputerResult> {
+    this.reconcile();
+    if (!owner.alive()) throw Error("这次工作已结束。");
+    const call = computerUseCallSchema.parse(raw);
+    if (call.operation === "find") {
+      if (!call.application) throw Error("请提供要查找的应用。");
+      const apps = await this.applications.find(call.application);
+      if (!owner.alive()) throw Error("这次工作已结束。");
+      return {
+        value: {
+          installed: apps.length > 0,
+          apps: apps.map((app) => this.applications.describe(app)),
+          applicationRuns: this.applications.recentRuns(
+            this.applicationScope(owner),
+            apps,
+          ),
+        },
+      };
+    }
+    if (call.operation === "applicationStatus") {
+      const record = this.applications.findRun(
+        this.applicationScope(owner),
+        call.applicationRunId!,
+      );
+      const value = await this.applications.status(record);
+      if (!owner.alive()) throw Error("这次工作已结束。");
+      return { value };
+    }
+    if (this.locked) {
+      if (
+        ["open", "startApplication", "stopApplication"].includes(call.operation)
+      )
+        await owner.interrupt?.(COMPUTER_PAUSED_BY_LOCK, true);
+      throw new ComputerDriverError("screen_locked", COMPUTER_REQUIRES_UNLOCK);
+    }
+    if (
+      call.operation === "startApplication" ||
+      call.operation === "stopApplication"
+    )
+      return this.prepareApplicationAction(owner, call);
+    if (call.operation === "open") return this.open(owner, call);
+    const session = this.session;
+    if (
+      !session ||
+      !this.current(session) ||
+      owner.runId !== session.owner.runId ||
+      call.sessionId !== session.view.id
+    )
+      throw Error("这次电脑操作已结束或不属于当前工作。");
+    if (
+      !owner.allowControl &&
+      ["act", "repeat", "closeWindow"].includes(call.operation)
+    )
+      throw Error("这个窗口只允许观察。");
+    if (call.operation === "close") {
+      if (session.busy) throw Error("正在处理这个窗口，请等待当前操作返回。");
+      const observation = session.observation;
+      const fresh =
+        observation &&
+        session.view.state === "active" &&
+        Date.now() - observation.at <= 60000
+          ? observation
+          : undefined;
+      const verified = !!fresh && fresh.id === call.observationId;
+      if (
+        !verified &&
+        (call.observationId || (session.repeated && fresh && !call.reason))
+      ) {
+        return {
+          value: {
+            closed: false,
+            performed: false,
+            verified: false,
+            observeAgain: !fresh,
+            observationId: fresh?.id,
+            reason: fresh
+              ? "请用最新观察的 observationId 结束并记录结果。"
+              : "窗口需要重新观察。",
+          },
+        };
+      }
+      this.end(session, "电脑操作已结束。");
+      return { value: { closed: true, verified } };
+    }
+    if (call.operation === "handoff") {
+      await this.interrupt(
+        session,
+        "handoff",
+        call.reason ?? "等你完成窗口操作后继续。",
+      );
+      await this.untilActive(session);
+      return { value: { resumed: true, observeAgain: true } };
+    }
+    if (session.view.state !== "active") {
+      await this.untilActive(session);
+      if (["act", "repeat", "closeWindow"].includes(call.operation))
+        return {
+          value: {
+            performed: false,
+            observeAgain: true,
+            reason: "窗口需要重新观察。",
+          },
+        };
+    }
+    if (!session.window || session.busy)
+      throw Error("正在处理这个窗口，请等待当前操作返回。");
+    const revision = session.view.revision;
+    session.busy = true;
+    try {
+      if (call.operation === "observe")
+        return await this.observe(session, revision, call.screenshot !== false);
+      if (call.operation === "closeWindow")
+        return await this.closeWindow(session, revision, call.observationId);
+      if (call.operation === "repeat" && call.repeat)
+        return await this.repeatClicks(
+          session,
+          revision,
+          call.observationId,
+          call.repeat,
+          owner.repeatProgress,
+        );
+      return await this.act(session, revision, call);
+    } catch (error) {
+      if (
+        this.current(session) &&
+        session.view.state === "active" &&
+        error instanceof ComputerDriverError
+      ) {
+        if (error.code === "foreground_required") {
+          this.clearPointer();
+          session.observation = undefined;
+          this.transition(session, "foreground", error.message);
+        } else if (
+          ["focus_changed", "protected", "permission"].includes(error.code)
+        ) {
+          await this.interrupt(session, "handoff", error.message);
+        }
+      }
+      if (
+        call.operation !== "repeat" &&
+        this.current(session) &&
+        ["foreground", "paused", "handoff"].includes(session.view.state)
+      ) {
+        await this.untilActive(session);
+        return {
+          value: {
+            performed: false,
+            observeAgain: true,
+            reason: "窗口需要重新观察。",
+          },
+        };
+      }
+      throw error;
+    } finally {
+      session.busy = false;
+    }
+  }
+
+  private applicationScope(owner: ComputerOwner) {
+    return owner.applicationScope ?? owner.runId;
+  }
+
+  private async prepareApplicationAction(
+    owner: ComputerOwner,
+    call: ComputerUseCall,
+  ) {
+    if (!owner.allowControl) throw Error("当前工作只允许查看应用状态。");
+    const action = call.operation === "startApplication" ? "start" : "stop";
+    const scope = this.applicationScope(owner);
+    const record = call.applicationRunId
+      ? this.applications.findRun(scope, call.applicationRunId)
+      : undefined;
+    if (action === "stop" && record) this.applications.assertCanStop(record);
+    const query = call.application ?? record?.app.name;
+    if (!query) throw Error("请提供要打开的应用。");
+    if (this.session) {
+      const session = this.session;
+      if (
+        session.owner.runId === owner.runId &&
+        session.view.applicationAction === action &&
+        session.applicationQuery === query &&
+        session.applicationRun?.id === record?.id
+      )
+        return session.admission;
+      throw Error("已有一个窗口操作会话。请先结束该会话。");
+    }
+    const options = record ? [record.app] : await this.applications.find(query);
+    if (!owner.alive()) throw Error("这次工作已结束。");
+    if (!options.length) throw Error("未找到这款应用，请核对名称或路径。");
+    if (options.length > 1)
+      throw Error("有多个匹配的应用，请用应用标识或完整路径再试。");
+    const app = options[0];
+    if (action === "start") {
+      const reused = await this.applications.reuse(scope, app);
+      if (!owner.alive()) throw Error("这次工作已结束。");
+      if (reused) return { value: reused };
+    } else if (record) {
+      const status = await this.applications.status(record);
+      if (!owner.alive()) throw Error("这次工作已结束。");
+      if (!status.running)
+        return { value: { ...status, requested: false, stopped: true } };
+    }
+    this.requireUnlocked();
+    if (this.session) throw Error("已有一个窗口操作会话。请先结束该会话。");
+    const session = this.beginSession(owner, query, "control", {
+      app,
+      applicationRun: record,
+      applicationAction: action,
+    });
+    return session.admission;
+  }
+
+  private open(owner: ComputerOwner, call: ComputerUseCall) {
+    if (!owner.alive()) throw Error("这次工作已结束。");
+    const record = call.applicationRunId
+      ? this.applications.findRun(
+          this.applicationScope(owner),
+          call.applicationRunId,
+        )
+      : undefined;
+    const query = record?.app.name ?? call.application;
+    if (!query || !call.access) throw Error("请提供目标应用及需要的操作范围。");
+    if (call.access === "control" && !owner.allowControl)
+      throw Error("当前工作只允许观察窗口。");
+    const canLaunch = call.launch === true && call.access === "control";
+    if (this.session) {
+      const session = this.session;
+      if (
+        session.owner.runId === owner.runId &&
+        !session.view.applicationAction &&
+        session.applicationQuery === query &&
+        (!call.applicationRunId ||
+          session.applicationRun?.id === call.applicationRunId) &&
+        session.view.access === call.access &&
+        session.title === call.window &&
+        session.canLaunch === canLaunch
+      )
+        return session.admission;
+      throw Error("已有一个窗口操作会话。请先结束该会话。");
+    }
+    const grant = this.pausedWindows.get(owner.runId);
+    const retainedApp =
+      grant?.armed && grant.scopeKey === owner.scopeKey && grant.query === query
+        ? grant.app
+        : undefined;
+    const session = this.beginSession(owner, query, call.access, {
+      app: record?.app ?? retainedApp,
+      applicationRun: record,
+      title: call.window,
+      canLaunch,
+    });
+    this.timer = setInterval(() => void this.checkFocus(), 180);
+    this.timer.unref();
+    void this.refresh().then(() => this.resolveWindows(session));
+    return session.admission;
+  }
+
+  private beginSession(
+    owner: ComputerOwner,
+    query: string,
+    access: ComputerAccess,
+    options: {
+      app?: NativeComputerApp;
+      applicationRun?: ApplicationRun;
+      applicationAction?: ComputerSessionView["applicationAction"];
+      title?: string;
+      canLaunch?: boolean;
+    },
+  ) {
+    let accept!: Session["accept"], reject!: Session["reject"];
+    const admission = new Promise<ComputerResult>((resolve, fail) => {
+      accept = resolve;
+      reject = fail;
+    });
+    const session: Session = {
+      view: {
+        id: randomUUID(),
+        revision: 0,
+        runId: owner.runId,
+        application: options.app?.name ?? query,
+        windows: [],
+        access,
+        applicationAction: options.applicationAction,
+        state:
+          options.applicationAction === "start"
+            ? "launch"
+            : options.applicationAction === "stop"
+              ? "stop"
+              : "permission",
+        inputMode: this.driver.platform === "darwin" ? "window" : "foreground",
+      },
+      owner,
+      applicationQuery: query,
+      title: options.title,
+      canLaunch: options.canLaunch === true,
+      app: options.app,
+      applicationRun: options.applicationRun,
+      choices: [],
+      busy: false,
+      accept,
+      reject,
+      admission,
+      waiting: new Set(),
+    };
+    this.session = session;
+    this.publish();
+    return session;
+  }
+
+  async control(command: ComputerSessionCommand) {
+    if (command.action !== "end" && command.action !== "pause")
+      this.requireUnlocked();
+    const session = this.session;
+    if (
+      !session ||
+      !this.current(session) ||
+      session.view.id !== command.sessionId ||
+      session.owner.runId !== command.runId ||
+      session.view.revision !== command.revision
+    )
+      throw Error("电脑操作状态已经变化，请查看当前状态。");
+    switch (command.action) {
+      case "end":
+        if (session.owner.interrupt) {
+          await this.interrupt(
+            session,
+            "paused",
+            "你已结束这次电脑操作。",
+            false,
+          );
+          return;
+        }
+        this.end(session, "你已结束这次电脑操作。");
+        return;
+      case "pause":
+        if (session.view.state !== "active")
+          throw Error("当前窗口未在操作中。");
+        await this.interrupt(session, "paused", "你可以先在目标窗口里操作。");
+        return;
+      case "foreground":
+        if (session.view.state !== "foreground" || !session.window)
+          throw Error("当前没有等待确认的前台操作。");
+        session.view.inputMode = "foreground";
+        await this.resume(session);
+        return;
+      case "launch":
+        if (
+          session.view.state !== "launch" ||
+          !session.app ||
+          !session.owner.allowControl
+        )
+          throw Error("当前没有等待确认的应用。");
+        await this.launch(session);
+        return;
+      case "stop":
+        if (
+          session.view.state !== "stop" ||
+          !session.applicationRun ||
+          !session.owner.allowControl
+        )
+          throw Error("当前没有等待确认退出的应用。");
+        await this.stopApplication(session, session.applicationRun);
+        return;
+      case "allow": {
+        if (session.view.state !== "confirm")
+          throw Error("当前没有等待确认的窗口。");
+        const choice = command.windowId
+          ? session.choices.find((window) => window.id === command.windowId)
+          : session.choices.length === 1
+            ? session.choices[0]
+            : undefined;
+        if (!choice) throw Error("请选择这次允许操作的窗口。");
+        await this.bind(session, choice);
+        return;
+      }
+      case "resume":
+        if (
+          !["paused", "handoff"].includes(session.view.state) ||
+          !session.window
+        )
+          throw Error("这次电脑操作无法继续。");
+        await this.resume(session);
+    }
+  }
+
+  private async launch(session: Session) {
+    this.transition(session, "launching");
+    try {
+      this.requireUnlocked();
+      const onlyStart = session.view.applicationAction === "start";
+      const record = await this.trackNativeAction(
+        session,
+        this.applications.start(
+          this.applicationScope(session.owner),
+          session.app!,
+          !onlyStart,
+        ),
+      );
+      session.applicationRun = record;
+      if (!this.current(session) || session.view.state !== "launching") return;
+      if (onlyStart) {
+        const deadline = Date.now() + 4000;
+        let value = await this.applications.status(record);
+        while (
+          !value.windowReady &&
+          (value.running || !record.process) &&
+          Date.now() < deadline &&
+          this.current(session) &&
+          session.view.state === "launching"
+        ) {
+          await delay(250);
+          if (!this.current(session) || session.view.state !== "launching")
+            return;
+          value = await this.applications.status(record);
+        }
+        if (this.current(session) && session.view.state === "launching") {
+          session.accept({ value });
+          this.end(session, "应用启动已处理。");
+        }
+        return;
+      }
+      for (let attempt = 0; attempt < 12; attempt++) {
+        if (!this.current(session) || session.view.state !== "launching")
+          return;
+        const windows = await this.windowsFor(session);
+        if (!this.current(session) || session.view.state !== "launching")
+          return;
+        if (windows.length === 1) {
+          await this.bind(session, windows[0]);
+          return;
+        }
+        if (windows.length > 1) {
+          this.offerWindows(session, windows);
+          return;
+        }
+        await delay(240);
+      }
+      throw Error("应用已打开，但还没有可用窗口。");
+    } catch (error) {
+      if (this.current(session) && session.view.state === "launching")
+        this.end(
+          session,
+          error instanceof Error ? error.message : "应用未能打开。",
+        );
+    }
+  }
+
+  private async stopApplication(session: Session, record: ApplicationRun) {
+    this.transition(session, "stopping");
+    try {
+      this.requireUnlocked();
+      const value = await this.trackNativeAction(
+        session,
+        this.applications.stop(record),
+      );
+      if (this.current(session) && session.view.state === "stopping") {
+        session.accept({ value });
+        this.end(session, "应用退出已处理。");
+      }
+    } catch (error) {
+      if (this.current(session) && session.view.state === "stopping")
+        this.end(
+          session,
+          error instanceof Error ? error.message : "应用未能退出。",
+        );
+    }
+  }
+
+  private async bind(session: Session, window: NativeComputerWindow) {
+    session.window = window;
+    session.view.window = {
+      id: window.id,
+      application: session.app?.name ?? window.application,
+      title: window.title,
+    };
+    session.view.windows = [];
+    await this.resume(session);
+  }
+
+  private async resume(session: Session) {
+    if (!session.window) return;
+    this.transition(session, "resuming");
+    try {
+      if (!this.hasPermission(session.view.access))
+        throw Error("请先在系统设置中补齐需要的权限。");
+      if (
+        session.view.access === "control" &&
+        session.view.inputMode === "foreground"
+      ) {
+        const result = await this.nativeAction<{ focused: boolean }>(session, {
+          operation: "focus",
+          window: session.window,
+        });
+        if (!this.current(session) || session.view.state !== "resuming") return;
+        if (!result.focused) {
+          this.transition(session, "resuming", "切换到目标窗口后继续。");
+          return;
+        }
+      }
+      if (!this.current(session) || session.view.state !== "resuming") return;
+      this.activate(session);
+    } catch (error) {
+      if (this.current(session) && session.view.state === "resuming")
+        await this.interrupt(
+          session,
+          "handoff",
+          error instanceof Error ? error.message : "目标窗口无法继续。",
+        );
+    }
+  }
+
+  private activate(session: Session) {
+    session.observation = undefined;
+    this.transition(session, "active");
+    session.accept({
+      value: {
+        sessionId: session.view.id,
+        window: session.view.window,
+        access: session.view.access,
+        ...(session.applicationRun
+          ? { applicationRunId: session.applicationRun.id }
+          : {}),
+        observeAgain: true,
+      },
+    });
+  }
+
+  private transition(
+    session: Session,
+    state: ComputerSessionView["state"],
+    reason?: string,
+  ) {
+    session.view = {
+      ...session.view,
+      state,
+      revision: session.view.revision + 1,
+      reason,
+    };
+    if (state === "active") {
+      for (const wake of session.waiting) wake();
+      session.waiting.clear();
+    }
+    this.publish();
+  }
+
+  private suspend(
+    session: Session,
+    state: "paused" | "handoff",
+    reason: string,
+  ) {
+    session.observation = undefined;
+    session.repeating?.abort();
+    this.clearPointer();
+    this.transition(session, state, reason);
+  }
+
+  private async interrupt(
+    session: Session,
+    state: "paused" | "handoff",
+    reason: string,
+    reuseWindow = true,
+  ) {
+    this.suspend(session, state, reason);
+    await session.owner.interrupt?.(reason, reuseWindow);
+  }
+
+  preparePause(runId: string, reason: string, reuseWindow: boolean) {
+    const session = this.session;
+    this.pausedWindows.delete(runId);
+    if (session?.owner.runId !== runId) return false;
+    if (reuseWindow && session.owner.scopeKey && session.window?.instance) {
+      this.pausedWindows.set(runId, {
+        scopeKey: session.owner.scopeKey,
+        query: session.applicationQuery,
+        title: session.title,
+        access: session.view.access,
+        inputMode: session.view.inputMode,
+        app: session.app,
+        window: session.window,
+        armed: false,
+      });
+    }
+    if (!["paused", "handoff"].includes(session.view.state))
+      this.suspend(session, "paused", reason);
+    return true;
+  }
+
+  prepareAdjustment(runId: string, nextScopeKey: string) {
+    const session = this.session;
+    if (session?.owner.runId === runId && session.view.state === "active")
+      this.preparePause(runId, "正在按你的指令调整余下的点击。", true);
+    const grant = this.pausedWindows.get(runId);
+    if (grant && !grant.armed) {
+      grant.scopeKey = nextScopeKey;
+      grant.adjustment = true;
+    }
+  }
+
+  armResume(runId: string, scopeKey: string) {
+    const grant = this.pausedWindows.get(runId);
+    if (grant?.scopeKey === scopeKey) grant.armed = true;
+    else this.pausedWindows.delete(runId);
+  }
+
+  endRun(runId: string) {
+    this.pausedWindows.delete(runId);
+    if (this.session?.owner.runId === runId)
+      this.end(this.session, "任务已结束。");
+  }
+
+  private clearPointer() {
+    this.pointer = null;
+    this.pointerTarget = undefined;
+  }
+
+  pendingAction(runId: string) {
+    return this.nativeActions.get(runId);
+  }
+
+  private requireUnlocked() {
+    if (this.locked)
+      throw new ComputerDriverError("screen_locked", COMPUTER_REQUIRES_UNLOCK);
+  }
+
+  private nativeAction<T>(
+    session: Session,
+    request: Parameters<ComputerDriver["call"]>[0],
+  ) {
+    this.requireUnlocked();
+    return this.trackNativeAction(session, this.driver.call<T>(request));
+  }
+
+  private trackNativeAction<T>(session: Session, action: Promise<T>) {
+    const runId = session.owner.runId;
+    const settled = action
+      .then(
+        () => {},
+        () => {},
+      )
+      .finally(() => {
+        if (this.nativeActions.get(runId) === settled)
+          this.nativeActions.delete(runId);
+      });
+    this.nativeActions.set(runId, settled);
+    return action;
+  }
+
+  private async untilActive(session: Session) {
+    if (this.current(session) && session.view.state !== "active")
+      await new Promise<void>((wake) => session.waiting.add(wake));
+    if (!this.current(session) || session.view.state !== "active")
+      throw Error("电脑操作已结束。");
+  }
+
+  private async observe(
+    session: Session,
+    revision: number,
+    screenshot: boolean,
+  ): Promise<ComputerResult> {
+    this.requireUnlocked();
+    const result = await this.driver.call<NativeComputerObservation>({
+      operation: "observe",
+      window: session.window!,
+      screenshot,
+    });
+    this.assertRevision(session, revision);
+    const elements = new Map(
+      result.elements.map((element, index) => [
+        `control-${index + 1}`,
+        element,
+      ]),
+    );
+    const id = randomUUID();
+    session.observation = {
+      id,
+      at: Date.now(),
+      window: result.window,
+      elements,
+    };
+    if (screenshot && !result.png)
+      throw Error("这个窗口没有返回可读取的画面。");
+    return {
+      value: {
+        sessionId: session.view.id,
+        observationId: id,
+        window: session.view.window,
+        coordinates: "normalized window coordinates",
+        width: result.width,
+        height: result.height,
+        elements: [...elements].map(
+          ([ref, { path: _path, bounds, ...element }]) => {
+            const frame = result.window.bounds;
+            const clip = (value: number) => Math.max(0, Math.min(1, value));
+            const left = bounds && clip((bounds.x - frame.x) / frame.width);
+            const top = bounds && clip((bounds.y - frame.y) / frame.height);
+            return {
+              ...element,
+              ref,
+              bounds:
+                bounds && left !== undefined && top !== undefined
+                  ? {
+                      x: left,
+                      y: top,
+                      width:
+                        clip(
+                          (bounds.x + bounds.width - frame.x) / frame.width,
+                        ) - left,
+                      height:
+                        clip(
+                          (bounds.y + bounds.height - frame.y) / frame.height,
+                        ) - top,
+                    }
+                  : undefined,
+            };
+          },
+        ),
+      },
+      image: result.png
+        ? {
+            type: "inputImage",
+            imageUrl: `data:image/png;base64,${result.png}`,
+          }
+        : undefined,
+    };
+  }
+
+  private async act(
+    session: Session,
+    revision: number,
+    call: ComputerUseCall,
+  ): Promise<ComputerResult> {
+    const observation = this.controlObservation(session, call.observationId);
+    const action = call.action;
+    if (!action) throw Error("请选择电脑操作。");
+    const element = action.ref
+      ? observation.elements.get(action.ref)
+      : undefined;
+    if (action.ref && !element) throw Error("找不到这个控件，请重新观察。");
+    if (element?.protected)
+      throw new ComputerDriverError(
+        "protected",
+        "请接手完成这个受保护的输入。",
+      );
+    if (
+      (action.kind === "click" ||
+        action.kind === "move" ||
+        action.kind === "drag" ||
+        action.kind === "scroll") &&
+      !element &&
+      !action.point
+    )
+      throw Error("请指定要操作的控件或窗口坐标。");
+    if (
+      (action.kind === "drag" && !action.destination) ||
+      (action.kind === "type" && !action.text) ||
+      (action.kind === "key" && !action.key) ||
+      (action.kind === "scroll" && !action.deltaX && !action.deltaY)
+    )
+      throw Error("电脑操作参数不完整。");
+    session.observation = undefined;
+    const result = await this.performAction(
+      session,
+      observation,
+      action,
+      element,
+    );
+    this.assertRevision(session, revision);
+    this.showActionPointer(result, action.kind);
+    return {
+      value: {
+        performed: true,
+        verified: result.verified === true,
+        operation: action.kind,
+        observeAgain: true,
+      },
+    };
+  }
+
+  private performAction(
+    session: Session,
+    observation: Observation,
+    action: ComputerAction,
+    element: NativeComputerElement | undefined,
+    requireControlPress = false,
+  ) {
+    return this.nativeAction<NativeComputerResult>(session, {
+      operation: "act",
+      window: observation.window,
+      action,
+      element,
+      inputMode: session.view.inputMode ?? "foreground",
+      ...(requireControlPress ? { requireControlPress } : {}),
+    });
+  }
+
+  private showActionPointer(
+    result: NativeComputerResult,
+    kind: ComputerAction["kind"],
+  ) {
+    if (!result.point) return;
+    const mode =
+      kind === "click" ? "click" : kind === "move" ? "hover" : "move";
+    this.pointerTarget = { ...result.point, at: Date.now(), mode };
+    this.pointer = result.pointerVisible === false ? null : this.pointerTarget;
+    this.publish();
+  }
+
+  private async repeatClicks(
+    session: Session,
+    revision: number,
+    id: string | undefined,
+    { refs, count, intervalMs }: ComputerRepeat,
+    onProgress?: ComputerOwner["repeatProgress"],
+  ): Promise<ComputerResult> {
+    const observation = this.controlObservation(session, id);
+    const targets = refs.map((ref) => {
+      const control = observation.elements.get(ref);
+      if (control?.protected)
+        throw new ComputerDriverError(
+          "protected",
+          "请接手完成这个受保护的输入。",
+        );
+      if (!control?.press || !control.bounds)
+        throw new ComputerDriverError(
+          "control_changed",
+          "目标控件已变化，请重新观察。",
+        );
+      return control;
+    });
+    session.observation = undefined;
+    session.repeated = true;
+    const controller = new AbortController();
+    session.repeating = controller;
+    const actions: ComputerRepeatProgress["actions"] = [];
+    let waitingForClick = false;
+    const progress = (): ComputerRepeatProgress => ({
+      count,
+      intervalMs,
+      completed: actions.length,
+      actions: actions.slice(),
+      ...(waitingForClick ? { lastClickUncertain: true } : {}),
+    });
+    const deadline = performance.now() + MAX_COMPUTER_REPEAT_MS;
+    let nextAt = performance.now();
+    try {
+      onProgress?.(progress());
+      for (let index = 0; index < count; index++) {
+        if (index > 0) {
+          const remaining = Math.ceil(Math.max(0, nextAt - performance.now()));
+          await delay(remaining, undefined, { signal: controller.signal });
+        }
+        this.assertRevision(session, revision);
+        const started = performance.now();
+        if (started >= deadline)
+          throw new ComputerDriverError(
+            "repeat_time_elapsed",
+            "连续点击已到时，请检查实际结果。",
+          );
+        const startedAtMs = Date.now();
+        const target = index % targets.length;
+        waitingForClick = true;
+        const result = await this.performAction(
+          session,
+          observation,
+          { kind: "click", ref: refs[target] },
+          targets[target],
+          true,
+        );
+        waitingForClick = false;
+        actions.push({ startedAtMs, completedAtMs: Date.now() });
+        onProgress?.(progress());
+        this.assertRevision(session, revision);
+        this.showActionPointer(result, "click");
+        nextAt = started + intervalMs;
+      }
+      return {
+        value: {
+          performed: true,
+          operation: "repeat",
+          repeat: progress(),
+          observeAgain: true,
+        },
+      };
+    } catch (error) {
+      const receipt = progress();
+      if (waitingForClick) onProgress?.(receipt);
+      if (
+        controller.signal.aborted ||
+        !this.current(session) ||
+        session.view.revision !== revision
+      )
+        throw new ComputerRepeatError(
+          "work_stopped",
+          "连续点击已停止，请检查已执行的操作。",
+          receipt,
+        );
+      this.clearPointer();
+      this.publish();
+      throw error instanceof ComputerDriverError
+        ? new ComputerRepeatError(error.code, error.message, receipt)
+        : new ComputerRepeatError(
+            "action_uncertain",
+            "未能核对最后一次点击，请检查实际结果。",
+            receipt,
+          );
+    } finally {
+      session.repeating = undefined;
+    }
+  }
+
+  private controlObservation(session: Session, id?: string) {
+    if (!session.owner.allowControl || session.view.access !== "control")
+      throw Error("这个窗口只允许观察。");
+    const observation = session.observation;
+    if (
+      !observation ||
+      observation.id !== id ||
+      Date.now() - observation.at > 60000
+    )
+      throw new ComputerDriverError(
+        "stale_observation",
+        "窗口观察结果已变化，请先重新观察。",
+      );
+    return observation;
+  }
+
+  private async closeWindow(session: Session, revision: number, id?: string) {
+    const { window } = this.controlObservation(session, id);
+    session.observation = undefined;
+    this.clearPointer();
+    this.publish();
+    const result = await this.nativeAction<{ closed: boolean }>(session, {
+      operation: "closeWindow",
+      window,
+    });
+    this.assertRevision(session, revision);
+    if (!result.closed) {
+      await this.interrupt(
+        session,
+        "handoff",
+        "窗口仍然打开，请接手处理窗口中的提示。",
+      );
+      return { value: { closed: false, performed: false } };
+    }
+    this.end(session, "目标窗口已关闭。");
+    return { value: { closed: true, verified: true } };
+  }
+
+  private assertRevision(session: Session, revision: number) {
+    if (
+      !this.current(session) ||
+      session.view.revision !== revision ||
+      session.view.state !== "active"
+    )
+      throw new ComputerDriverError(
+        "work_stopped",
+        "电脑操作状态已经改变，请再次观察窗口。",
+      );
+  }
+
+  private async checkFocus() {
+    if (this.locked) return;
+    this.reconcile();
+    const session = this.session;
+    const awaitingFocus =
+      session?.view.state === "resuming" && !!session.view.reason;
+    const foreground = session?.view.inputMode === "foreground";
+    if (
+      !session?.window ||
+      (session.busy && !session.repeating) ||
+      session.checkingFocus ||
+      (session.view.state !== "active" && !awaitingFocus) ||
+      session.view.access !== "control" ||
+      (!foreground && !this.pointerTarget)
+    )
+      return;
+    session.checkingFocus = true;
+    const revision = session.view.revision;
+    try {
+      const target = this.pointerTarget;
+      const result = await this.driver.call<{
+        focused: boolean;
+        pointerVisible?: boolean;
+      }>({
+        operation: "state",
+        window: session.window,
+        checkFocus: foreground,
+        pointer: target && { x: target.x, y: target.y },
+      });
+      if (!this.current(session) || revision !== session.view.revision) return;
+      if (
+        target &&
+        this.pointerTarget === target &&
+        result.pointerVisible !== undefined
+      ) {
+        const visible = result.pointerVisible ? target : null;
+        if (this.pointer !== visible) {
+          this.pointer = visible;
+          this.publish();
+        }
+      }
+      if (awaitingFocus) {
+        if (result.focused && this.hasPermission(session.view.access))
+          this.activate(session);
+      } else if (foreground && !result.focused) {
+        await this.interrupt(
+          session,
+          "handoff",
+          "目标窗口已失焦，电脑操作已暂停。",
+        );
+      }
+    } catch (error) {
+      if (this.current(session) && revision === session.view.revision)
+        await this.interrupt(
+          session,
+          "handoff",
+          error instanceof Error ? error.message : "目标窗口暂不可用。",
+        );
+    } finally {
+      session.checkingFocus = false;
+    }
+  }
+
+  reconcile() {
+    if (this.session && !this.current(this.session))
+      this.end(this.session, "这次工作已经停下。");
+  }
+
+  private end(session: Session, reason: string) {
+    if (this.session !== session) return;
+    this.session = undefined;
+    session.repeating?.abort();
+    clearInterval(this.timer);
+    this.timer = undefined;
+    this.clearPointer();
+    session.reject(Error(reason));
+    for (const wake of session.waiting) wake();
+    session.waiting.clear();
+    this.publish();
+  }
+
+  close() {
+    if (this.session) this.end(this.session, "应用正在退出。");
+    this.driver.close();
+    this.pausedWindows.clear();
+  }
+}

@@ -1,0 +1,51 @@
+.workspace-consent {
+  padding: 0 24px 8px;
+  display: grid;
+  gap: 18px;
+}
+.workspace-consent > p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.workspace-consent-directories {
+  display: grid;
+  max-height: min(38vh, 320px);
+  overflow: auto;
+  border: 1px solid var(--color-line);
+  border-radius: 12px;
+}
+.workspace-consent-directory {
+  display: flex;
+  gap: 10px;
+  padding: 13px 14px;
+  align-items: flex-start;
+}
+.workspace-consent-directory + .workspace-consent-directory {
+  border-top: 1px solid var(--color-line);
+}
+.workspace-consent-directory > svg {
+  flex: 0 0 auto;
+  margin-top: 3px;
+  color: var(--color-muted);
+}
+.workspace-consent-directory > div {
+  min-width: 0;
+  display: grid;
+  gap: 5px;
+}
+.workspace-consent-directory span {
+  color: var(--color-text);
+  font-size: 12px;
+}
+.workspace-consent-directory code {
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.workspace-consent > .workspace-consent-note {
+  font-size: 11px;
+  color: var(--color-subtle);
+}

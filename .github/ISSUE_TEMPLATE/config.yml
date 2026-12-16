@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 安全反馈 · Security
+    url: https://github.com/Q1D40/selfme/security/policy
+    about: 请先阅读私密报告方式 · Read the private reporting instructions first.
+  - name: 官网问题 · Website issues
+    url: https://github.com/Q1D40/selfme-website/issues
+    about: 页面、演示与下载入口 · Pages, demos and download links.

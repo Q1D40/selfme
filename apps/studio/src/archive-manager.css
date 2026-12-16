@@ -1,0 +1,10 @@
+/* Dialog, controls and archive layout come from the generated canonical UI CSS.
+ * This extension only represents a real backend error without hiding it. */
+.archive-manager-error {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 8px 20px;
+  color: var(--color-danger);
+  font-size: 12px;
+  line-height: 1.7;
+}

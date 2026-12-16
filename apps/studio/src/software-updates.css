@@ -1,0 +1,297 @@
+.rail-update-dot {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  right: 5px;
+  top: 5px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 2px var(--color-shell);
+}
+.update-settings {
+  display: grid;
+  gap: 16px;
+  container-type: inline-size;
+}
+.update-card {
+  padding: 22px;
+}
+.update-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.update-app {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+}
+.update-app > img {
+  flex: 0 0 auto;
+}
+.update-app h2 {
+  margin: 0 0 3px;
+  font-size: 15px;
+  font-weight: 550;
+}
+.update-app code {
+  margin-left: 3px;
+  font-family: var(--font-mono);
+  color: var(--color-muted);
+}
+.update-action {
+  min-width: 116px;
+  flex: 0 0 auto;
+}
+.update-action[aria-disabled="true"] {
+  color: var(--color-muted);
+  cursor: progress;
+}
+.update-details {
+  display: grid;
+  gap: 20px;
+  border-top: 1px solid var(--color-line);
+  margin-top: 22px;
+  padding-top: 22px;
+}
+.update-status {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.update-status-mark {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 20px;
+  margin-top: 1px;
+  flex: 0 0 auto;
+  color: var(--color-accent);
+}
+.update-status-mark .ui-icon {
+  width: 17px;
+  height: 17px;
+}
+.update-status h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 1.6;
+  font-weight: 500;
+}
+.update-card[data-state$="error"] .update-status-mark,
+.update-card[data-state$="error"] .update-status h3 {
+  color: var(--color-danger);
+}
+.update-release {
+  margin-left: 28px;
+  display: grid;
+  justify-items: start;
+  gap: 7px;
+}
+.update-release-meta {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 7px 14px;
+}
+.update-release-meta code {
+  font: 12px/1.5 var(--font-mono);
+}
+.update-release-meta > span {
+  color: var(--color-subtle);
+  font-size: 11px;
+}
+.update-release > p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-muted);
+  line-height: 1.7;
+}
+.update-notes-link {
+  margin: 1px 0 -4px -10px;
+  color: var(--color-accent);
+}
+.update-download {
+  margin-left: 28px;
+  display: grid;
+  gap: 6px;
+}
+.update-download-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 28px;
+  color: var(--color-subtle);
+  font: 11px/1.6 var(--font-mono);
+}
+.update-download-meta button {
+  margin-right: -10px;
+}
+.update-last-check {
+  margin-top: 18px;
+  font-size: 11px;
+}
+.update-policy {
+  padding-inline: 4px;
+  font-size: 11px;
+}
+.update-nav-hint {
+  color: var(--color-accent);
+  font-family: var(--font-ui);
+  font-size: 10px;
+}
+.update-notice {
+  position: fixed;
+  z-index: 80;
+  top: calc(var(--titlebar-height) + 14px);
+  right: 20px;
+  width: min(352px, calc(100vw - 40px));
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 17px 38px 16px 17px;
+  border: 1px solid var(--color-field-line);
+  border-radius: var(--radius-group);
+  background: var(--color-popup);
+  box-shadow: var(--shadow-popup);
+}
+.update-notice-mark {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  color: var(--color-accent);
+  border-radius: 8px;
+  background: var(--color-accent-soft);
+}
+.update-notice-mark .ui-icon {
+  width: 16px;
+  height: 16px;
+}
+.update-notice-copy {
+  min-width: 0;
+}
+.update-notice h2 {
+  margin: 0 0 5px;
+  font-size: 13px;
+  font-weight: 550;
+}
+.update-notice p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.update-notice-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.update-notice-dismiss {
+  position: absolute;
+  top: 9px;
+  right: 8px;
+  width: 24px;
+  height: 24px;
+  color: var(--color-subtle);
+}
+.update-dialog {
+  width: min(420px, calc(100vw - 32px));
+}
+.update-dialog .ui-dialog-header {
+  align-items: flex-start;
+}
+.update-dialog .ui-dialog-header h2 {
+  min-width: 0;
+  margin-top: 5px;
+  overflow-wrap: anywhere;
+}
+.update-dialog-body {
+  display: grid;
+  gap: 24px;
+  padding: 24px;
+}
+.update-dialog-main {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+}
+.update-dialog-mark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-pane);
+  background: var(--color-group);
+}
+.update-dialog-copy {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  min-height: 44px;
+  gap: 12px;
+}
+.update-dialog-copy > p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.update-install-progress {
+  display: flex;
+  align-items: flex-start;
+  min-width: 0;
+  gap: 9px;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+.update-install-progress > .ui-spinner {
+  margin-top: 2px;
+}
+.update-install-progress > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.update-dialog .dialog-actions {
+  flex-wrap: wrap;
+}
+.update-dialog .dialog-actions > button {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.update-dialog[data-state="failed"] .update-dialog-copy > p {
+  color: var(--color-danger);
+}
+.update-dialog-main {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.update-dialog-copy {
+  min-height: 0;
+}
+.update-card {
+  padding: 18px;
+}
+.update-card-header {
+  flex-wrap: wrap;
+  gap: 16px;
+}
+.update-action {
+  margin-left: auto;
+}
+.update-release,
+.update-download {
+  margin-left: 0;
+}
+.tools-update-replay {
+  justify-self: start;
+  margin-left: -8px;
+}

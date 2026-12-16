@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Order details · Pine Goods</title>
+  <style>
+    :root { color-scheme: light; font: 15px/1.6 system-ui, "PingFang SC", sans-serif; color: #1c2938; background: #f3f5f8; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { border-bottom: 1px solid #e0e6ed; background: #fff; }
+    .wrap { width: min(100% - 40px, 900px); margin: auto; }
+    header .wrap { display: flex; align-items: center; justify-content: space-between; min-height: 58px; }
+    .shop { font-size: 16px; font-weight: 700; }
+    .subheading { margin: 0; color: #566578; }
+    main { padding: 34px 0 44px; }
+    h1 { margin: 0 0 3px; font-size: clamp(27px, 4vw, 35px); letter-spacing: -.04em; }
+    h2 { margin: 0 0 14px; font-size: 17px; }
+    p { margin: 0; }
+    .order-title { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 24px; }
+    .tag { padding: 3px 10px; border-radius: 999px; background: #e7f3ed; color: #225743; font-weight: 600; }
+    .order-grid { display: grid; grid-template-columns: minmax(230px, .8fr) minmax(0, 1.4fr); align-items: start; gap: 16px; }
+    .panel { padding: 23px; border: 1px solid #e0e6ed; border-radius: 15px; background: #fff; }
+    dl { margin: 0; }
+    .summary > div { display: grid; gap: 2px; padding: 10px 0; border-top: 1px solid #edf0f4; }
+    dt, .tracking-placeholder { color: #566578; }
+    dd { margin: 0; font-weight: 600; }
+    .tracking-placeholder { padding: 16px; border-radius: 9px; background: #f4f6f9; }
+    @media (max-width: 640px) {
+      .wrap { width: min(100% - 28px, 900px); }
+      main { padding-top: 23px; }
+      .order-grid { grid-template-columns: 1fr; }
+      .panel { padding: 18px; }
+    }
+  </style>
+</head>
+<body>
+  <header><div class="wrap"><span class="shop">Pine Goods</span><span class="subheading">Fulfillment</span></div></header>
+  <main class="wrap">
+    <div class="order-title">
+      <div><h1>Order details</h1><p class="subheading">Order SO-3106</p></div>
+      <span class="tag">Shipped</span>
+    </div>
+    <div class="order-grid">
+      <section class="panel" aria-labelledby="order-heading">
+        <h2 id="order-heading">Order information</h2>
+        <dl class="summary">
+          <div><dt>Item</dt><dd>Linen table runner × 1</dd></div>
+          <div><dt>Carrier</dt><dd>Ivy Logistics</dd></div>
+          <div><dt>Tracking number</dt><dd>PK-240801</dd></div>
+        </dl>
+      </section>
+      <section class="panel" aria-labelledby="tracking-heading">
+        <h2 id="tracking-heading">Tracking</h2>
+        <div id="tracking-panel" class="tracking-placeholder">Tracking is not connected for this order yet.</div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

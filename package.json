@@ -1,0 +1,223 @@
+{
+  "name": "selfme",
+  "productName": "SelfMe",
+  "version": "0.1.0",
+  "author": "Q1D40",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "description": "A desktop app for working with local AI command-line tools.",
+  "main": "dist/desktop/main.cjs",
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm run typecheck && npm run visual:check && node scripts/build.mjs && npm run verify:ui",
+    "visual:check": "node --import tsx scripts/visual-parity-check.ts",
+    "verify:distribution": "node scripts/distribution-documents.mjs",
+    "smoke:activity": "node --import tsx scripts/smoke-activity.ts",
+    "smoke:questions": "node --import tsx scripts/smoke-questions.ts",
+    "smoke:permissions": "node --import tsx scripts/smoke-permissions.ts",
+    "package:mac": "npm run build && node scripts/build-development.mjs darwin",
+    "package:win": "npm run build && node scripts/build-development.mjs win32",
+    "package:all": "npm run build && node scripts/build-development.mjs all",
+    "release:mac": "npm run build && node scripts/build-release.mjs darwin",
+    "release:win": "npm run build && node scripts/build-release.mjs win32",
+    "release:all": "npm run build && node scripts/build-release.mjs all",
+    "release:stage": "node scripts/build-release.mjs stage",
+    "release:check": "node scripts/build-release.mjs check",
+    "release:preflight": "node scripts/build-release.mjs preflight",
+    "start": "electron .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test --test-concurrency=4 tests/*.test.ts scripts/packaging-check.mjs",
+    "check": "npm run format:check && npm run verify:distribution && npm run build && npm test",
+    "smoke": "node --import tsx scripts/smoke.ts",
+    "smoke:continuity": "node --import tsx scripts/smoke-continuity.ts",
+    "smoke:package": "node --import tsx scripts/smoke-package.ts",
+    "format": "prettier --write apps packages scripts tests tsconfig.json package.json .github \"*.md\"",
+    "format:check": "prettier --check apps packages scripts tests tsconfig.json package.json .github \"*.md\"",
+    "smoke:shell": "node --import tsx scripts/smoke-package.ts --shell-only",
+    "smoke:delivery": "node --import tsx scripts/smoke-delivery.ts",
+    "smoke:web-preview": "node --import tsx scripts/smoke-web-preview.ts",
+    "smoke:education": "node --import tsx scripts/smoke-education.ts",
+    "smoke:continuation": "node --import tsx scripts/smoke-continuation.ts",
+    "smoke:action-loop": "node --import tsx scripts/smoke-action-loop.ts",
+    "smoke:experience": "node --import tsx scripts/smoke-product-experience.ts",
+    "smoke:evolution": "node --import tsx scripts/smoke-project-evolution.ts",
+    "smoke:outline": "node --import tsx scripts/smoke-product-outline.ts",
+    "smoke:improvements": "node --import tsx scripts/smoke-improvement-links.ts",
+    "smoke:source-preview": "node --import tsx scripts/smoke-source-preview.ts",
+    "smoke:permission-execution": "node --import tsx scripts/smoke-permission-execution.ts",
+    "smoke:discovery": "node --import tsx scripts/smoke-discovery.ts",
+    "smoke:capability-mcp": "node --import tsx scripts/smoke-capability-mcp.ts",
+    "smoke:capabilities-ui": "node --import tsx scripts/smoke-capabilities-ui.ts",
+    "verify:ui": "node scripts/check-shared-ui.mjs",
+    "smoke:updates": "node --import tsx scripts/smoke-software-updates.ts",
+    "smoke:tool-settings": "node --import tsx scripts/smoke-tool-settings.ts",
+    "smoke:send": "node --import tsx scripts/smoke-send.ts",
+    "smoke:model-options-native": "node --import tsx scripts/smoke-model-options-native.ts",
+    "smoke:tool-settings-native": "node --import tsx scripts/smoke-tool-settings-native.ts",
+    "smoke:claude-native": "node --import tsx scripts/smoke-claude-native.ts",
+    "smoke:antigravity-native": "node --import tsx scripts/smoke-antigravity-native.ts",
+    "smoke:antigravity-ui": "node --import tsx scripts/smoke-antigravity-ui.ts",
+    "smoke:grok-native": "node --import tsx scripts/smoke-grok-native.ts",
+    "smoke:grok-ui": "node --import tsx scripts/smoke-grok-ui.ts",
+    "smoke:qwen-native": "node --import tsx scripts/smoke-qwen-native.ts",
+    "smoke:qwen-ui": "node --import tsx scripts/smoke-qwen-ui.ts",
+    "smoke:kimi-native": "node --import tsx scripts/smoke-kimi-native.ts",
+    "smoke:kimi-ui": "node --import tsx scripts/smoke-kimi-ui.ts",
+    "smoke:minimax-native": "node --import tsx scripts/smoke-minimax-native.ts",
+    "smoke:minimax-ui": "node --import tsx scripts/smoke-minimax-ui.ts",
+    "smoke:dsh-native": "node --import tsx scripts/smoke-dsh-native.ts",
+    "smoke:dsh-ui": "node --import tsx scripts/smoke-dsh-ui.ts",
+    "smoke:data-backup": "node --import tsx scripts/smoke-data-backup.ts",
+    "smoke:collaboration-ui": "node --import tsx scripts/smoke-collaboration-ui.ts",
+    "smoke:collaboration": "node --import tsx scripts/smoke-collaboration.ts",
+    "smoke:agent-capabilities-native": "node --import tsx scripts/smoke-agent-capabilities-native.ts",
+    "smoke:core-capabilities-native": "node --import tsx scripts/smoke-core-capabilities-native.ts",
+    "smoke:context-native": "node --import tsx scripts/smoke-context-native.ts",
+    "smoke:context-switch-native": "node --import tsx scripts/smoke-context-switch-native.ts",
+    "smoke:memory-native": "node --import tsx scripts/smoke-memory-native.ts",
+    "smoke:dream-native": "node --import tsx scripts/smoke-dream-native.ts",
+    "smoke:builtin-packs": "node --import tsx scripts/smoke-builtin-packs.ts",
+    "smoke:compass-native": "node --import tsx scripts/smoke-compass-native.ts",
+    "smoke:browser": "node --import tsx scripts/smoke-browser.ts",
+    "smoke:browser-native": "node --import tsx scripts/smoke-browser-native.ts",
+    "smoke:browser-routing-native": "node --import tsx scripts/smoke-browser-routing-native.ts",
+    "smoke:browser-open": "node --import tsx scripts/smoke-browser-open.ts",
+    "smoke:computer-use-macos": "node --import tsx scripts/smoke-computer-use-macos.mjs"
+  },
+  "dependencies": {
+    "@agentclientprotocol/sdk": "2.6.0",
+    "@anthropic-ai/claude-agent-sdk": "0.3.322",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "builder-util-runtime": "9.7.0",
+    "diff": "9.0.0",
+    "electron-updater": "6.8.11",
+    "htmlparser2": "12.0.0",
+    "ipaddr.js": "2.5.0",
+    "jszip": "3.10.2",
+    "micromark": "4.0.3",
+    "micromark-extension-gfm": "3.0.0",
+    "playwright-core": "1.65.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-markdown": "10.1.0",
+    "remark-gfm": "4.0.1",
+    "ws": "8.23.0",
+    "yaml": "2.9.1",
+    "yauzl": "3.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@babel/parser": "8.1.2",
+    "@electron/asar": "4.3.4",
+    "@electron/osx-sign": "1.3.3",
+    "@types/node": "26.6.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@types/ws": "8.18.1",
+    "@types/yauzl": "3.4.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "docx-preview": "0.4.1",
+    "electron": "45.0.0",
+    "electron-builder": "26.18.0",
+    "esbuild": "0.28.2",
+    "pdfjs-dist": "6.5.438",
+    "prettier": "3.9.10",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vite": "8.3.5"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  },
+  "build": {
+    "appId": "ai.selfme.desktop",
+    "copyright": "Copyright (c) 2026 Q1D40",
+    "productName": "SelfMe",
+    "directories": {
+      "output": "release",
+      "buildResources": "packaging"
+    },
+    "files": [
+      "dist/desktop/*.cjs",
+      "dist/renderer/**/*",
+      "dist/capabilities/**/*",
+      "package.json",
+      "!**/*.map",
+      "!node_modules/@anthropic-ai/claude-agent-sdk-*/**/*",
+      "!**/.DS_Store"
+    ],
+    "afterExtract": "./scripts/packaging-hooks.mjs",
+    "afterPack": "./scripts/packaging-hooks.mjs",
+    "asar": true,
+    "asarUnpack": [
+      "dist/capabilities/**/*"
+    ],
+    "npmRebuild": false,
+    "extraResources": [
+      {
+        "from": "dist/voice-input/weights",
+        "to": "voice-input/weights"
+      },
+      {
+        "from": "resources/voice-input-notices.txt",
+        "to": "voice-input/NOTICE.txt"
+      }
+    ],
+    "mac": {
+      "extraResources": [
+        {
+          "from": "dist/computer-use/darwin/${arch}",
+          "to": "computer-use"
+        },
+        {
+          "from": "dist/voice-input/native/darwin/${arch}",
+          "to": "voice-input/native"
+        },
+        {
+          "from": "packaging/permissions/zh-Hans.lproj",
+          "to": "zh-Hans.lproj"
+        }
+      ],
+      "extendInfo": {
+        "NSScreenCaptureUsageDescription": "SelfMe views the window you authorize for computer use.",
+        "NSMicrophoneUsageDescription": "SelfMe uses your microphone when you dictate or test it. Your recording is transcribed on this device."
+      },
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.developer-tools",
+      "icon": "packaging/icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "SelfMe-${version}-macOS-${arch}.${ext}"
+    },
+    "win": {
+      "icon": "packaging/icon.ico",
+      "artifactName": "SelfMe-${version}-Windows-${arch}.${ext}",
+      "extraResources": [
+        {
+          "from": "dist/computer-use/win32/${arch}",
+          "to": "computer-use"
+        },
+        {
+          "from": "dist/voice-input/native/win32/${arch}",
+          "to": "voice-input/native"
+        }
+      ]
+    },
+    "publish": null
+  },
+  "overrides": {
+    "@electron/asar": "$@electron/asar",
+    "semver@7.7.x": "7.8.6",
+    "tar@7": "8.1.9",
+    "minimatch@>=7 <11.0.8": "11.0.13"
+  }
+}

@@ -1,0 +1,979 @@
+.settings-page.catalog-page {
+  max-width: 1160px;
+  padding: 36px clamp(22px, 4vw, 48px) 64px;
+}
+.catalog-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 22px;
+  margin-bottom: 28px;
+}
+.catalog-heading {
+  flex: 1 1 280px;
+}
+.catalog-header h1 {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 550;
+  letter-spacing: -0.6px;
+}
+.catalog-header p {
+  margin: 9px 0 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.8;
+}
+.catalog-header-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.catalog-search {
+  width: 210px;
+}
+.capabilities-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+  min-height: 30px;
+}
+.capabilities-count {
+  flex: 1;
+  min-width: 78px;
+  font-size: 11px;
+  color: var(--color-subtle);
+  font-variant-numeric: tabular-nums;
+}
+.capability-filters {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--color-field);
+}
+.capability-filter {
+  min-height: 27px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  padding: 4px 10px;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.capability-filter:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.capability-filter[aria-pressed="true"] {
+  color: var(--color-text);
+  background: var(--color-segment-selected);
+  box-shadow: var(--shadow-segment-selected);
+}
+.capability-nav-count {
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.72;
+}
+.capability-nav-custom {
+  margin-top: 15px;
+}
+.capabilities-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 13px;
+}
+.catalog-card {
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--color-line);
+  border-radius: 15px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  text-align: start;
+  transition:
+    background-color var(--duration-fast),
+    border-color var(--duration-fast);
+}
+.catalog-card:enabled:hover {
+  background: var(--color-hover);
+  border-color: color-mix(in srgb, var(--color-muted) 30%, var(--color-line));
+}
+.catalog-card:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+.capability-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 20px;
+}
+.capability-card-top {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 4px;
+}
+.capability-mark {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--color-field);
+  color: var(--color-muted);
+}
+.capability-mark > .ui-icon {
+  width: 20px;
+  height: 20px;
+}
+.capability-mark[data-category="research"] {
+  color: #a59bc8;
+  background: color-mix(in srgb, #a59bc8 10%, transparent);
+}
+.capability-mark[data-category="design"] {
+  color: #bda183;
+  background: color-mix(in srgb, #bda183 10%, transparent);
+}
+.capability-mark[data-category="engineering"] {
+  color: #89a7bd;
+  background: color-mix(in srgb, #89a7bd 10%, transparent);
+}
+.capability-mark[data-category="quality"] {
+  color: #80ada1;
+  background: color-mix(in srgb, #80ada1 10%, transparent);
+}
+.capability-mark[data-category="content"] {
+  color: #ac9f85;
+  background: color-mix(in srgb, #ac9f85 10%, transparent);
+}
+:root[data-theme="light"] .capability-mark[data-category="research"] {
+  color: #75629b;
+}
+:root[data-theme="light"] .capability-mark[data-category="design"] {
+  color: #926f48;
+}
+:root[data-theme="light"] .capability-mark[data-category="engineering"] {
+  color: #517a95;
+}
+:root[data-theme="light"] .capability-mark[data-category="quality"] {
+  color: #4a8171;
+}
+:root[data-theme="light"] .capability-mark[data-category="content"] {
+  color: #857347;
+}
+.capability-mark--brand {
+  background: transparent;
+  overflow: hidden;
+}
+.capability-mark--brand img {
+  display: block;
+  width: 27px;
+  height: 27px;
+  object-fit: contain;
+}
+.capability-mark--large {
+  width: 50px;
+  height: 50px;
+  border-radius: 14px;
+}
+.capability-mark--large > .ui-icon {
+  width: 26px;
+  height: 26px;
+}
+.capability-mark--large img {
+  width: 36px;
+  height: 36px;
+}
+.capability-mark.capability-mark--illustrated {
+  background: transparent;
+}
+.capability-mark--illustrated > .ui-icon {
+  width: 30px;
+  height: 30px;
+}
+.capability-mark--large.capability-mark--illustrated > .ui-icon {
+  width: 40px;
+  height: 40px;
+}
+.catalog-card-title {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 550;
+  letter-spacing: -0.15px;
+  line-height: 1.5;
+}
+.capability-card-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.catalog-card-summary {
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.85;
+  overflow-wrap: anywhere;
+}
+.capability-card-summary {
+  margin-top: 7px;
+  min-height: 44px;
+}
+.capability-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 22px;
+  padding-top: 14px;
+  border-top: 1px solid var(--color-line);
+  color: var(--color-subtle);
+  font-size: 10px;
+  line-height: 1.5;
+}
+.capability-card-foot > span:first-child {
+  flex: 1;
+}
+.capability-card-foot > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.capability-card-foot > span:nth-child(2) {
+  max-width: 55%;
+}
+.capability-card-foot > .ui-icon {
+  width: 12px;
+  height: 12px;
+  margin-inline-start: auto;
+  color: var(--color-subtle);
+}
+.capabilities-grid--skills .capability-card,
+.capabilities-grid--connectors .capability-card {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  column-gap: 13px;
+  padding: 18px;
+}
+.capabilities-grid--skills .capability-card-top,
+.capabilities-grid--connectors .capability-card-top {
+  display: contents;
+}
+.capabilities-grid--skills .capability-card-top > .capability-mark,
+.capabilities-grid--connectors .capability-card-top > .capability-mark {
+  grid-column: 1;
+  grid-row: 1 / 3;
+}
+.capabilities-grid--skills .capability-card-top > .capability-state,
+.capabilities-grid--connectors .capability-card-top > .capability-state {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+}
+.capabilities-grid--skills .capability-card-name,
+.capabilities-grid--connectors .capability-card-name {
+  grid-column: 2;
+}
+.capabilities-grid--skills .capability-card-summary,
+.capabilities-grid--connectors .capability-card-summary {
+  grid-column: 2;
+  margin-top: 5px;
+  min-height: 43px;
+}
+.capabilities-grid--skills .capability-card-foot,
+.capabilities-grid--connectors .capability-card-foot {
+  grid-column: 2;
+  margin-top: 15px;
+  padding: 0 65px 0 0;
+  border: 0;
+  min-height: 15px;
+}
+.capabilities-grid--skills .capability-card-foot > span:nth-child(2),
+.capabilities-grid--skills .capability-card-foot > .ui-icon,
+.capabilities-grid--connectors .capability-card-foot > .ui-icon {
+  display: none;
+}
+.capability-state {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  white-space: nowrap;
+  color: var(--color-subtle);
+  font-size: 10px;
+  font-weight: 400;
+}
+.capability-state::before {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.7;
+}
+.capability-state[data-available="true"] {
+  color: var(--color-success);
+}
+.capability-state[data-failed="true"] {
+  color: var(--color-danger);
+}
+.capabilities-grid--connectors .capability-card {
+  padding: 18px;
+}
+.capabilities-grid--connectors .capability-card-top {
+  margin-bottom: 13px;
+}
+.capabilities-grid--connectors .capability-card-summary {
+  min-height: 43px;
+}
+.capability-empty {
+  grid-column: 1 / -1;
+  display: grid;
+  place-items: center;
+  gap: 12px;
+  padding: 70px 20px;
+  color: var(--color-muted);
+  text-align: center;
+  font-size: 12px;
+}
+.capability-empty > .ui-icon {
+  width: 26px;
+  height: 26px;
+  margin-bottom: 3px;
+  opacity: 0.6;
+}
+.capability-empty strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+.capability-empty p {
+  margin: 0;
+  color: var(--color-subtle);
+}
+.capability-dialog {
+  width: min(840px, calc(100vw - 48px));
+  max-height: min(860px, calc(100dvh - 64px));
+  padding: 0;
+  overflow: hidden;
+}
+.capability-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.capability-dialog > .ui-dialog-header {
+  flex: none;
+  padding: 22px 26px 16px;
+  margin: 0;
+}
+.capability-detail-body {
+  min-height: 0;
+  overflow: auto;
+  padding: 0 26px 26px;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.9;
+}
+.capability-detail-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 4px 0 25px;
+  margin-bottom: 25px;
+  border-bottom: 1px solid var(--color-line);
+}
+.capability-detail-body[data-custom-connector] {
+  padding-inline: 24px;
+  padding-bottom: 20px;
+}
+.capability-detail-body[data-custom-connector] .capability-detail-hero {
+  padding-block: 18px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.capability-detail-body[data-custom-connector] .ui-error {
+  margin-top: 10px;
+}
+.capability-detail-hero > div {
+  flex: 1;
+  min-width: 0;
+}
+.capability-detail-hero p {
+  margin: 0 0 8px;
+  color: var(--color-muted);
+  font-size: 13px;
+}
+.capability-skill-purpose h3 {
+  margin: 0 0 4px;
+  color: var(--color-text);
+  font-size: 11px;
+  font-weight: 550;
+}
+.capability-skill-source {
+  margin-block-start: 12px;
+}
+.capability-skill-folder {
+  display: grid;
+  gap: 5px;
+  margin-block-start: 9px;
+}
+.capability-skill-folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.capability-skill-folder-actions > .resource-menu-trigger {
+  width: var(--size-control-small);
+  height: var(--size-control-small);
+}
+.capability-skill-folder-actions > .ui-hint {
+  margin-inline-start: 4px;
+}
+.capability-skill-folder-path {
+  padding: 6px 10px;
+  border-radius: var(--radius-control);
+  background: var(--color-field);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.capability-detail-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 190px;
+  gap: 35px;
+  align-items: start;
+}
+.capability-detail-main {
+  min-width: 0;
+  display: grid;
+  gap: 24px;
+}
+.capability-detail-main:only-child {
+  grid-column: 1 / -1;
+}
+.capability-detail-aside {
+  min-width: 0;
+  display: grid;
+  gap: 23px;
+  padding: 1px 0 2px 23px;
+  border-left: 1px solid var(--color-line);
+  color: var(--color-subtle);
+}
+.capability-section {
+  min-width: 0;
+}
+.capability-section h3 {
+  margin: 0 0 9px;
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--color-text);
+}
+.capability-section > code {
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.capability-section p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.github-connection {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.tencent-docs-connection {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-inline: 24px;
+}
+.tencent-docs-connection .capability-detail-hero {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.tencent-docs-connection .capability-detail-hero p {
+  margin: 5px 0 0;
+}
+.tencent-docs-credentials {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--color-line);
+  padding-top: 14px;
+}
+.tencent-docs-credentials .ui-button .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+.tencent-docs-token {
+  width: 100%;
+}
+.tencent-docs-footer {
+  flex-wrap: wrap;
+}
+.tencent-docs-footer > .ui-button {
+  margin-inline-end: auto;
+}
+.tencent-docs-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-inline-start: auto;
+}
+.tencent-docs-actions > [type="submit"] {
+  min-width: 78px;
+}
+.github-connection > p {
+  margin: 0;
+}
+.github-device-code,
+.github-account,
+.github-repositories-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.github-device-code {
+  margin-bottom: 9px;
+  padding: 7px 10px 7px 13px;
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  background: var(--color-hover);
+}
+.github-device-code code {
+  color: var(--color-text);
+  font-size: 17px;
+  letter-spacing: 0.1em;
+  user-select: all;
+}
+.github-account strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+  font-weight: 550;
+}
+.github-repositories-heading h3 {
+  margin: 0;
+}
+.github-repositories ul {
+  max-height: 214px;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 3px 0;
+  list-style: none;
+  border-block: 1px solid var(--color-line);
+}
+.github-repositories li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 2px;
+}
+.github-repositories li > .ui-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  color: var(--color-subtle);
+}
+.github-repositories li > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+}
+.github-repositories li > small {
+  margin-inline-start: auto;
+  flex: none;
+  color: var(--color-subtle);
+}
+.github-repositories > p {
+  margin-top: 6px;
+}
+.github-connection-reference {
+  margin-top: 13px;
+}
+.capability-reference + .capability-reference {
+  margin-top: 12px;
+}
+.capability-reference > .collaboration-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  max-width: 100%;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.capability-reference > .collaboration-link > span {
+  min-width: 0;
+}
+.capability-reference > .collaboration-link .ui-icon {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.capability-reference > p {
+  margin-top: 3px;
+  color: var(--color-subtle);
+  font-size: 10px;
+  line-height: 1.7;
+}
+.capability-detail-back {
+  margin: -9px 0 20px;
+  font-size: 11px;
+}
+.capability-check-list {
+  list-style: none;
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+}
+.capability-check-list > li {
+  display: flex;
+  align-items: start;
+  gap: 9px;
+}
+.capability-check-list .ui-icon {
+  margin-top: 4px;
+  width: 13px;
+  height: 13px;
+  color: var(--color-success);
+  flex: none;
+}
+.capability-component {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-line);
+  background: transparent;
+  color: var(--color-text);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.capability-component:first-of-type {
+  padding-top: 4px;
+}
+.capability-component > .ui-icon {
+  width: 16px;
+  height: 16px;
+  margin-top: 3px;
+  color: var(--color-muted);
+}
+.capability-component-name {
+  font-size: 13px;
+  font-weight: 550;
+}
+.capability-component--missing {
+  color: var(--color-muted);
+  cursor: default;
+}
+.capability-component-status {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+.capability-component .capability-state {
+  max-width: 112px;
+  margin-top: 2px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.capability-component .capability-state::before {
+  flex: none;
+}
+button.capability-component:hover .capability-component-name {
+  color: var(--color-accent);
+}
+.capability-source-location {
+  overflow-wrap: anywhere;
+}
+.capability-source-location p {
+  font: 10px/1.9 var(--font-mono);
+}
+.capability-resource {
+  margin-top: 9px;
+  border: 1px solid var(--color-line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.capability-resource > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 11px;
+  cursor: pointer;
+  list-style: none;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+.capability-resource > summary::-webkit-details-marker {
+  display: none;
+}
+.capability-resource > summary > .ui-item-copy {
+  flex: 1;
+}
+.capability-resource > summary > .ui-item-copy > span {
+  font-size: 12px;
+}
+.capability-resource > summary .ui-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+.capability-resource > summary:hover {
+  background: var(--color-hover);
+}
+.capability-resource[open] > summary {
+  border-bottom: 1px solid var(--color-line);
+}
+.capability-resource-document {
+  height: clamp(240px, 48vh, 540px);
+  min-width: 0;
+  overflow: auto;
+}
+.capability-resource-content {
+  padding: 15px !important;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.capability-resource-content > header {
+  display: none;
+}
+.capability-resource-content h1 {
+  font-size: 16px;
+}
+.capability-resource-content h2 {
+  font-size: 13px;
+  margin-top: 18px;
+}
+.capability-resource-content p,
+.capability-resource-content li {
+  font-size: 11px;
+}
+.capability-resource-error {
+  padding: 9px 11px;
+  padding-inline-start: 32px;
+  line-height: 1.6;
+}
+.capability-dialog footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  flex: none;
+  border-top: 1px solid var(--color-line);
+  padding: 16px 26px;
+  margin: 0;
+}
+.capability-dialog footer > .ui-button:last-child {
+  margin-left: auto;
+}
+.capability-dialog.capability-dialog--form {
+  width: min(540px, calc(100vw - 40px));
+}
+.capability-dialog--form > .ui-dialog-header {
+  padding: 22px 24px 18px;
+}
+.capability-add-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.capability-form-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 18px;
+}
+.capability-dialog--form footer {
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 16px 24px;
+}
+.capability-detail-body[data-custom-connector] + footer {
+  flex-wrap: wrap;
+}
+.capability-detail-body[data-custom-connector]
+  + footer
+  .capability-footer-spacer {
+  flex: 1;
+}
+.capability-dialog--form footer > .ui-button:last-child {
+  min-width: 78px;
+  margin-left: 0;
+}
+.capability-detail-links {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.discovery-methods {
+  color: var(--color-subtle);
+  font-size: 11px;
+}
+.discovery-methods ul {
+  padding-left: 17px;
+  margin: 6px 0;
+}
+.discovery-question {
+  margin: 8px 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.85;
+}
+.discovery-proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 15px;
+  margin: 9px 0 0 21px;
+}
+.evolution-periodic {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin: 11px 0 4px 16px;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.evolution-periodic input {
+  accent-color: var(--color-accent);
+  width: 13px;
+  height: 13px;
+  margin: 0;
+}
+@media (min-width: 1400px) {
+  .capabilities-grid--connectors {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 920px) {
+  .capability-detail-layout {
+    grid-template-columns: minmax(0, 1fr) 165px;
+    gap: 25px;
+  }
+}
+@media (max-width: 760px) {
+  .settings-page.catalog-page {
+    padding: 25px 20px 40px;
+  }
+  .catalog-header {
+    gap: 20px;
+  }
+  .catalog-header-tools {
+    width: 100%;
+  }
+  .catalog-search {
+    flex: 1;
+    min-width: 120px;
+  }
+  .capabilities-toolbar {
+    gap: 9px;
+  }
+  .capabilities-count {
+    flex-basis: 100%;
+  }
+  .capability-filter {
+    padding-inline: 8px;
+  }
+  .capabilities-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .capability-dialog {
+    width: calc(100vw - 24px);
+    max-height: calc(100dvh - 32px);
+  }
+  .capability-detail-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 26px;
+  }
+  .capability-detail-aside {
+    border-left: 0;
+    padding: 22px 0 0;
+    border-top: 1px solid var(--color-line);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 22px;
+  }
+  .capability-dialog > .ui-dialog-header {
+    padding: 18px 20px 14px;
+  }
+  .capability-detail-body {
+    padding: 0 20px 22px;
+  }
+  .capability-dialog footer {
+    padding: 14px 20px;
+  }
+  .capability-dialog.capability-dialog--form {
+    width: min(540px, calc(100vw - 24px));
+  }
+  .capability-dialog--form > .ui-dialog-header {
+    padding: 18px 20px 16px;
+  }
+  .capability-dialog--form footer {
+    padding: 14px 20px;
+  }
+}
+
+.capability-component > .capability-settings-arrow {
+  width: 12px;
+  height: 12px;
+  margin-left: auto;
+  color: var(--color-muted);
+}
+
+.capability-detail-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.capability-detail-status > span:not(.capability-state) {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+.capability-skill-blocker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  color: var(--color-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.capability-skill-blocker .text-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  font: inherit;
+}
+.capability-skill-blocker .ui-icon {
+  width: 12px;
+  height: 12px;
+}

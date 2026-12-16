@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": "software-engineering",
+  "name": "工程开发与维护",
+  "version": "1.5.0",
+  "publisher": "SelfMe",
+  "skills": [
+    "../../skills/architecture-design",
+    "../../skills/frontend-development",
+    "../../skills/backend-development",
+    "../../skills/desktop-development",
+    "../../skills/mobile-development",
+    "../../skills/api-integration",
+    "../../skills/data-migration",
+    "../../skills/refactoring",
+    "../../skills/agent-runtime-design",
+    "../../skills/release-behavior-analysis"
+  ],
+  "tools": [
+    "desktop-tools"
+  ],
+  "resources": [
+    "../../templates/task-check.md",
+    "../../templates/delivery-check.md",
+    "references/implementation.md",
+    "assets/change-map.md",
+    "scripts/workspace_inventory.mjs",
+    "scripts/run-agent-turn.mjs",
+    "scripts/inspect-release.mjs"
+  ]
+}

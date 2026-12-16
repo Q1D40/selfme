@@ -1,0 +1,9 @@
+City walk signup interview  /  P01  /  Fictional sample
+Interviewer: Think back to when you were about to pay. What did you do?
+P01: I stopped. I could not see how much I would get back if I cancelled next to the payment button.
+Interviewer: Where did you look next?
+P01: I went back to the event description but still could not find the cancellation deadline.
+Interviewer: What would have helped you go ahead?
+P01: I would have paid right there if I could see the deadline and refund amount before paying.
+Interviewer: Did the time or meeting point affect your decision?
+P01: I had already seen the time and metro exit on the event page. I did not leave to check those.

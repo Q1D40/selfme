@@ -1,0 +1,78 @@
+{
+  "service": "青藤物流测试服务",
+  "version": "1.0.0",
+  "cases": [
+    {
+      "id": "found",
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/v1/shipments/PK-240801",
+          "result": {
+            "kind": "response",
+            "status": 200,
+            "json": {
+              "trackingNumber": "PK-240801",
+              "status": "in_transit",
+              "events": [
+                {
+                  "occurredAt": "2026-08-04T09:20:00+08:00",
+                  "location": "杭州转运中心",
+                  "description": "包裹到达转运中心"
+                },
+                {
+                  "occurredAt": "2026-08-03T18:10:00+08:00",
+                  "location": "湖州揽收站",
+                  "description": "包裹已揽收"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "missing",
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/v1/shipments/PK-000000",
+          "result": {
+            "kind": "response",
+            "status": 404,
+            "json": { "code": "SHIPMENT_NOT_FOUND", "message": "未找到该包裹" }
+          }
+        }
+      ]
+    },
+    {
+      "id": "retry",
+      "requests": [
+        {
+          "method": "GET",
+          "path": "/v1/shipments/PK-240809",
+          "result": { "kind": "timeout" }
+        },
+        {
+          "method": "GET",
+          "path": "/v1/shipments/PK-240809",
+          "result": {
+            "kind": "response",
+            "status": 200,
+            "json": {
+              "trackingNumber": "PK-240809",
+              "status": "delivered",
+              "events": [
+                {
+                  "occurredAt": "2026-08-05T15:45:00+08:00",
+                  "location": "滨江区末端站",
+                  "description": "包裹已签收"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

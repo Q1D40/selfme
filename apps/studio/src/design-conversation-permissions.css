@@ -1,0 +1,170 @@
+/* Shared product styles. */
+/* Conversation permissions use the same quiet composer controls and shared popup. */
+.collaboration-permission {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  min-height: 24px;
+  max-width: 166px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.collaboration-permission:hover:not(:disabled):not([aria-disabled="true"]),
+.collaboration-permission[aria-expanded="true"] {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+.collaboration-permission:disabled,
+.collaboration-permission[aria-disabled="true"] {
+  color: var(--color-subtle);
+  cursor: not-allowed;
+}
+.collaboration-permission > .ui-icon {
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
+}
+.collaboration-permission > .ui-icon:last-child {
+  flex-basis: 10px;
+  width: 10px;
+  height: 10px;
+  color: var(--color-subtle);
+}
+.permission-trigger-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.permission-pending-mark {
+  flex: 0 0 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--color-accent);
+}
+.collaboration-permission:not([data-pending="true"]) .permission-pending-mark {
+  display: none;
+}
+.collaboration-permission[data-unavailable="true"] > .ui-icon:first-child {
+  color: var(--color-subtle);
+}
+
+.conversation-permissions-menu {
+  width: 304px;
+  min-width: min(272px, calc(100vw - 24px));
+}
+.permission-menu-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 7px 8px 4px;
+}
+.permission-menu-header > strong {
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+.permission-menu-header > span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-subtle);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.permission-menu-context {
+  margin: 0;
+  padding: 0 8px 7px;
+  color: var(--color-subtle);
+  font-size: 11px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.permission-menu-context:empty,
+.permission-menu-status:empty {
+  display: none;
+}
+.permission-menu-status {
+  margin: 0 3px 5px;
+  padding: 6px 5px;
+  color: var(--color-accent);
+  font-size: 11px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.permission-menu-status[data-tone="warning"] {
+  color: var(--color-warning);
+}
+.permission-menu-item.ui-popup-item {
+  align-items: flex-start;
+  min-height: 51px;
+  padding: 8px;
+  white-space: normal;
+}
+.permission-menu-item > .ui-icon {
+  flex: 0 0 16px;
+  margin-top: 2px;
+}
+.permission-menu-item > .ui-check {
+  margin-top: 2px;
+}
+.permission-option-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.permission-option-copy > strong {
+  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+.permission-option-copy > small {
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.permission-option-copy > .permission-option-reason {
+  color: var(--color-subtle);
+  font-size: 10px;
+}
+.permission-menu-item.ui-popup-item:disabled,
+.permission-menu-item.ui-popup-item[aria-disabled="true"] {
+  opacity: 1;
+  color: var(--color-subtle);
+  cursor: not-allowed;
+}
+.permission-menu-item:disabled > .ui-icon,
+.permission-menu-item[aria-disabled="true"] > .ui-icon {
+  opacity: 0.6;
+}
+.permission-menu-item:disabled .permission-option-copy > small,
+.permission-menu-item[aria-disabled="true"] .permission-option-copy > small {
+  color: var(--color-subtle);
+}
+.permission-menu-footer {
+  margin: 5px 3px 0;
+  padding: 8px 5px 4px;
+  border-top: 1px solid var(--color-line);
+  color: var(--color-subtle);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+@container project-page (max-width: 460px) {
+  .collaboration-permission {
+    max-width: 132px;
+  }
+}

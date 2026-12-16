@@ -1,0 +1,26 @@
+{
+  "retrieved": "2026-11-09",
+  "note": "Official product assets from vendor sites or their linked CDNs. Raster files preserve source pixels; ICO files use their largest original frame. Trademarks remain with their owners.",
+  "assets": {
+    "github": {
+      "file": "github.png",
+      "page": "https://github.com",
+      "source": "https://github.com/fluidicon.png",
+      "format": "png",
+      "size": [
+        512,
+        512
+      ]
+    },
+    "tencent-docs": {
+      "file": "tencent-docs.png",
+      "page": "https://docs.qq.com",
+      "source": "https://docs.idqqimg.com/tim/docs/desktop/favicon.ico",
+      "format": "png",
+      "size": [
+        32,
+        32
+      ]
+    }
+  }
+}

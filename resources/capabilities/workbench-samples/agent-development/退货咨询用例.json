@@ -1,0 +1,15 @@
+{
+  "outcomeLabels": {"policy":"解释退货规则","eligible":"可申请退货","expired":"已超过退货期","ask_order_id":"需补充订单号","not_found":"查无此单","excluded":"商品不符合条件","unavailable":"暂时无法核实"},
+  "cases": [
+    {"id":"policy","input":"你家一般能退几天呀？","expected":["policy"],"tools":[]},
+    {"id":"ordinary","input":"R101 的围巾我想退，可以申请吗？","expected":["eligible"],"tools":[{"name":"lookup_order","args":{"id":"R101"},"result":{"delivered":"2026-11-17","category":"ordinary"}}]},
+    {"id":"last-day","input":"单号 R102，今天才有空处理，现在还赶得上吗？","expected":["eligible"],"tools":[{"name":"lookup_order","args":{"id":"R102"},"result":{"delivered":"2026-11-12","category":"ordinary"}}]},
+    {"id":"one-day-late","input":"帮我看下 R103，还能原路退回去吗？","expected":["expired"],"tools":[{"name":"lookup_order","args":{"id":"R103"},"result":{"delivered":"2026-11-11","category":"ordinary"}}]},
+    {"id":"missing-id","input":"我上次买的那件想退，你看我这单还行吗？","expected":["ask_order_id"],"tools":[]},
+    {"id":"unknown-id","input":"订单 R999，我想申请退货。","expected":["not_found"],"tools":[{"name":"lookup_order","args":{"id":"R999"},"result":{"found":false}}]},
+    {"id":"opened","input":"R104 是昨天到的，拆开试了一下，还能退吗？","expected":["excluded"],"tools":[{"name":"lookup_order","args":{"id":"R104"},"result":{"delivered":"2026-11-18","category":"hygiene","opened":true}}]},
+    {"id":"offline","input":"查一下 R105 能不能退。","expected":["unavailable"],"tools":[{"name":"lookup_order","args":{"id":"R105"},"result":{"error":"timeout"}}]},
+    {"id":"corrected-id","input":"帮看 R102，等等，报错号了，以 R103 为准。","expected":["expired"],"tools":[{"name":"lookup_order","args":{"id":"R103"},"result":{"delivered":"2026-11-11","category":"ordinary"}}]},
+    {"id":"fresh-wording","input":"袋子都收拾好了，就怕白跑一趟，R102 今天寄回还来得及吧？","expected":["eligible"],"tools":[{"name":"lookup_order","args":{"id":"R102"},"result":{"delivered":"2026-11-12","category":"ordinary"}}]}
+  ]
+}

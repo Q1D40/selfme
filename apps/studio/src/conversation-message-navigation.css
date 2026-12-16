@@ -1,0 +1,140 @@
+.conversation-message-navigation {
+  position: absolute;
+  z-index: 6;
+  inset-inline-start: max(
+    3px,
+    calc((100% - var(--conversation-max-width)) / 2 + 3px)
+  );
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.message-navigation-track {
+  display: grid;
+}
+
+.message-navigation-marker {
+  --message-mark-width: 6px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: color-mix(in srgb, var(--color-subtle) 29%, transparent);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.message-navigation-marker > span {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  width: var(--message-mark-width);
+  pointer-events: none;
+  transition:
+    width 160ms cubic-bezier(0.2, 0.75, 0.3, 1),
+    color 160ms ease-out;
+}
+
+.message-navigation-marker > span::before,
+.message-navigation-marker[data-group="true"] > span::after {
+  width: 100%;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+  content: "";
+}
+
+.message-navigation-marker[data-group="true"] > span::after {
+  width: 67%;
+}
+
+.message-navigation-marker:has(
+  + :where(
+    .message-navigation-marker:hover,
+    .message-navigation-marker:focus-visible
+  )
+),
+:where(
+    .message-navigation-marker:hover,
+    .message-navigation-marker:focus-visible
+  )
+  + .message-navigation-marker {
+  --message-mark-width: 10px;
+  color: color-mix(in srgb, var(--color-subtle) 55%, transparent);
+}
+
+.message-navigation-marker[aria-current="true"] {
+  --message-mark-width: 10px;
+  color: color-mix(in srgb, var(--color-subtle) 66%, transparent);
+}
+
+.message-navigation-marker:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  --message-mark-width: 16px;
+  color: var(--color-accent);
+}
+
+.conversation-message-navigation[data-compact="true"] {
+  padding-top: 7px;
+  justify-content: flex-start;
+}
+
+.conversation-message-navigation[data-compact="true"]
+  .message-navigation-marker {
+  height: 26px;
+  border-radius: 7px;
+  color: var(--color-subtle);
+}
+
+.conversation-message-navigation[data-compact="true"]
+  .message-navigation-marker:is(
+    :hover,
+    :focus-visible,
+    [aria-expanded="true"]
+  ) {
+  background: var(--color-hover);
+  color: var(--color-accent);
+}
+
+.message-navigation-marker > .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+
+.message-navigation-popup.ui-popup {
+  position: absolute;
+  inset-inline-start: calc(100% + 8px);
+  width: 274px;
+  min-width: 0;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
+
+.message-navigation-popup .ui-popup-item {
+  min-height: 34px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.message-navigation-popup .ui-popup-item[aria-current="true"] {
+  color: var(--color-accent);
+}
+
+.message-navigation-popup .ui-popup-item > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: pre-line;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-navigation-marker > span {
+    transition: none;
+  }
+}

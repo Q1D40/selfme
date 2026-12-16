@@ -1,0 +1,167 @@
+.conversation-project-control {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  width: fit-content;
+  max-width: min(166px, 100%);
+  padding: 0 3px 8px;
+  color: var(--muted);
+}
+.conversation-project-control::before {
+  content: "";
+  position: absolute;
+  inset: 0 3px 8px;
+  border-radius: var(--radius-control);
+  background: var(--hover);
+  opacity: 0;
+  pointer-events: none;
+}
+.conversation-project-control:has(
+  > button:hover:not(:disabled),
+  > button:focus-visible:not([data-focus-return="pointer"]),
+  > [aria-expanded="true"]
+) {
+  color: var(--text);
+}
+.conversation-project-control:has(
+    > button:hover:not(:disabled),
+    > button:focus-visible:not([data-focus-return="pointer"]),
+    > [aria-expanded="true"]
+  )::before {
+  opacity: 1;
+}
+.conversation-project-control > button {
+  position: relative;
+}
+.conversation-project-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 160px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+}
+.conversation-project-trigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conversation-project-trigger > .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+.conversation-project-trigger > .ui-icon:last-child {
+  width: 10px;
+  height: 10px;
+}
+.conversation-project-control[data-has-project="true"]
+  .conversation-project-trigger {
+  padding-left: 0;
+}
+.conversation-project-control[data-has-project="true"]
+  .conversation-project-trigger
+  > .ui-icon:first-child {
+  display: none;
+}
+.conversation-project-clear {
+  display: grid;
+  place-items: center;
+  flex: 0 0 24px;
+  width: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: inherit;
+}
+.conversation-project-clear > .ui-icon {
+  grid-area: 1/1;
+  width: 13px;
+  height: 13px;
+}
+.conversation-project-clear > .conversation-project-remove-icon {
+  visibility: hidden;
+}
+.conversation-project-clear:is(:hover, :focus-visible):not(:disabled)
+  > .conversation-project-folder-icon {
+  visibility: hidden;
+}
+.conversation-project-clear:is(:hover, :focus-visible):not(:disabled)
+  > .conversation-project-remove-icon {
+  visibility: visible;
+}
+@media (hover: none) {
+  .conversation-project-clear:not(:disabled)
+    > .conversation-project-folder-icon {
+    visibility: hidden;
+  }
+  .conversation-project-clear:not(:disabled)
+    > .conversation-project-remove-icon {
+    visibility: visible;
+  }
+}
+.conversation-project-menu {
+  width: min(228px, calc(100vw - 32px));
+}
+.organization-project-search {
+  width: calc(100% - 12px);
+  margin: 1px 6px 5px;
+  min-height: 28px;
+  height: 28px;
+  padding: 3px 7px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 11px;
+}
+.organization-project-search:focus {
+  border-color: var(--color-field-focus);
+  outline: 0;
+  box-shadow: none;
+}
+.conversation-project-choices {
+  max-height: 250px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.conversation-project-choices .ui-popup-item > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.organization-project-option-copy {
+  display: block;
+  min-width: 0;
+}
+.organization-project-option-copy > span,
+.organization-project-option-copy > small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.organization-project-option-copy > small {
+  margin-top: 2px;
+  color: var(--color-subtle);
+  font-size: 10px;
+  font-weight: 400;
+}
+@media (max-width: 640px) {
+  .conversation-project-trigger {
+    max-width: 115px;
+  }
+  .conversation-project-control {
+    max-width: min(121px, 100%);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .conversation-project-control::before {
+    transition: opacity var(--duration-fast);
+  }
+}

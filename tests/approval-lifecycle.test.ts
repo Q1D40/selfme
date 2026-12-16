@@ -1,0 +1,936 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import {
+  Runtime,
+  type RuntimeOptions,
+} from "../packages/engine/src/runtime.ts";
+import { Store } from "../packages/engine/src/store.ts";
+import { CodexRPC } from "../packages/engine/src/codex/rpc.ts";
+import {
+  ComputerDriverError,
+  type ComputerDriver,
+  type NativeComputerRequest,
+} from "../packages/engine/src/computer-driver.ts";
+import {
+  COMPUTER_PAUSED_BY_LOCK,
+  COMPUTER_REQUIRES_UNLOCK,
+} from "../packages/contracts/src/computer-use.ts";
+import { TASK_REQUIRES_UNLOCK } from "../packages/contracts/src/screen-work.ts";
+import {
+  AGENT_TOOL_IDS,
+  agentToolName,
+  type AgentToolId,
+} from "../packages/contracts/src/ui-services.ts";
+
+// All eight adapters enter the real common Runtime via its native protocol.
+// No CLI/model, browser, shell task, user database or credentials are involved.
+class ApprovalFixture extends CodexRPC {
+  malformedTurn = false;
+  responses = new Map<string, any>();
+  turns = new Map<string, { id: string; status: string; items: [] }>();
+  constructor(readonly tool: AgentToolId) {
+    super(process.execPath, []);
+  }
+  override async connect() {}
+  override async close() {}
+  override respond(id: string | number, value: unknown) {
+    this.responses.set(String(id), value);
+  }
+  override reject(id: string | number, message: string) {
+    this.responses.set(String(id), { error: message });
+  }
+  override async request<T = unknown>(
+    method: string,
+    raw: unknown,
+  ): Promise<T> {
+    const p = raw as Record<string, any>;
+    const policy =
+      this.tool === "codex"
+        ? {
+            sandbox: {
+              type: "workspaceWrite",
+              writableRoots: [],
+              networkAccess: false,
+            },
+            approvalPolicy: "on-request",
+            approvalsReviewer: "user",
+          }
+        : {
+            toolId: this.tool,
+            nativeMode: "default",
+            readOnly: false,
+            sandbox: { type: "externalSandbox" },
+            approvalPolicy: "on-request",
+            approvalsReviewer: "user",
+          };
+    let value: unknown = {};
+    if (method === "account/read")
+      value = { account: { type: "native" }, requiresOpenaiAuth: false };
+    if (method === "config/read")
+      value = {
+        config: {
+          model: "fixture-model",
+          sandbox_mode: "workspace-write",
+          approval_policy: "on-request",
+        },
+      };
+    if (method === "model/list")
+      value = { data: [{ model: "fixture-model" }], nextCursor: null };
+    if (method === "configRequirements/read") value = { requirements: null };
+    if (method === "permissions/read") value = { policy, requirements: null };
+    if (method === "workspace/prepare") value = { ready: true };
+    if (method === "thread/start" || method === "thread/resume") {
+      const id =
+        p.threadId ??
+        (this.tool === "codex" ? "" : this.tool + ":") + randomUUID();
+      value = {
+        thread: {
+          id,
+          turns: this.turns.has(id) ? [this.turns.get(id)] : [],
+          status: { type: "idle" },
+        },
+        model: "fixture-model",
+        modelProvider: this.tool,
+        ...policy,
+      };
+    }
+    if (method === "turn/start") {
+      if (this.malformedTurn) return {} as T;
+      const turn = { id: randomUUID(), status: "inProgress", items: [] as [] };
+      this.turns.set(p.threadId, turn);
+      this.emit("notification", {
+        method: "turn/started",
+        params: { threadId: p.threadId, turn },
+      });
+      value = { turn };
+    }
+    if (method === "thread/read")
+      value = {
+        thread: {
+          id: p.threadId,
+          turns: [this.turns.get(p.threadId)].filter(Boolean),
+          status: { type: "idle" },
+        },
+      };
+    if (method === "mcpServerStatus/list")
+      value = { data: [], nextCursor: null };
+    // Interrupt deliberately has no acknowledgement until the test delivers it.
+    return value as T;
+  }
+  ask(
+    threadId: string,
+    id: string,
+    turnId = this.turns.get(threadId)!.id,
+    url = "https://example.org/docs",
+  ) {
+    this.emit("request", {
+      id,
+      method: "item/tool/requestApproval",
+      params: {
+        threadId,
+        turnId,
+        toolName: "WebFetch",
+        reason: "Read the requested page",
+        source: agentToolName(this.tool),
+        nativeCall: {
+          kind: "fetch",
+          name: "WebFetch",
+          rawInput: { url },
+        },
+        availableDecisions: [
+          "accept",
+          {
+            nativeApproval: {
+              id: "source-persistent-id",
+              label: "Native saved rule",
+              detail: "exact native rule",
+              kind: "persistent",
+            },
+          },
+          "decline",
+        ],
+      },
+    });
+  }
+  finish(threadId: string, status = "interrupted") {
+    const turn = this.turns.get(threadId)!;
+    turn.status = status;
+    this.emit("notification", {
+      method: "turn/completed",
+      params: { threadId, turn },
+    });
+  }
+}
+async function until(predicate: () => boolean) {
+  const deadline = Date.now() + 5000;
+  while (!predicate()) {
+    assert.ok(Date.now() < deadline, "approval fixture timed out");
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+for (const tool of AGENT_TOOL_IDS)
+  test(`${tool}: native scopes, request retry, pause race, completion and stale answers`, async () => {
+    const root = await realpath(
+      await mkdtemp(path.join(os.tmpdir(), "selfme-approval-lifecycle-")),
+    );
+    const client = new ApprovalFixture(tool);
+    const options: RuntimeOptions = {
+      workspaceRoot: path.join(root, "workspaces"),
+    };
+    if (tool === "codex")
+      Object.assign(options, {
+        client,
+        toolInfo: { path: process.execPath, version: "fixture" },
+      });
+    else
+      Object.assign(options, {
+        [tool + "Client"]: client,
+        [tool + "ToolInfo"]: { path: process.execPath, version: "fixture" },
+      });
+    const runtime = new Runtime(new Store(":memory:"), options);
+    try {
+      const project = await runtime.command({
+        type: "project.add",
+        path: root,
+      });
+      const started = await runtime.command({
+        type: "conversation.start",
+        projectId: project.projectId,
+        toolId: tool,
+        text: "Owned approval lifecycle fixture.",
+        commandId: randomUUID(),
+      });
+      const current = () =>
+        runtime.snapshot().runs.find((v) => v.id === started.runId)!;
+      await until(() => !!current()?.turnId);
+      const threadId = current().threadId!,
+        firstTurn = current().turnId!;
+      client.ask(threadId, "persist");
+      client.ask(threadId, "persist");
+      await until(() => current().prompts.length === 1);
+      const original = current().prompts[0];
+      assert.equal(original.source, agentToolName(tool));
+      const live = runtime.store.run(started.runId!);
+      runtime.store.putRun({
+        ...live,
+        permissionSnapshot: {
+          selection: "plan",
+          policy: { ...live.permissionSnapshot!.policy, readOnly: true },
+        },
+      });
+      await assert.rejects(
+        runtime.command({
+          type: "prompt.answer",
+          runId: live.id,
+          promptId: original.id,
+          decisionKey: "0",
+          commandId: randomUUID(),
+        }),
+        /只读/,
+      );
+      client.ask(threadId, "out-of-scope");
+      await until(() => !!client.responses.get("out-of-scope")?.error);
+      assert.equal(
+        current().prompts.length,
+        1,
+        "a new approval cannot escape a read-only role",
+      );
+      assert.equal(client.responses.has("persist"), false);
+      runtime.store.putRun({
+        ...live,
+        permissionSnapshot: {
+          selection: "inherited",
+          policy: { ...live.permissionSnapshot!.policy, readOnly: true },
+        },
+      });
+      client.emit("request", {
+        id: "native-desktop",
+        method: "mcpServer/elicitation/request",
+        params: {
+          threadId,
+          turnId: firstTurn,
+          serverName: "cua_repl",
+          mode: "form",
+          message: "Allow desktop access?",
+          requestedSchema: { type: "object", properties: {} },
+        },
+      });
+      await until(() => client.responses.has("native-desktop"));
+      assert.match(client.responses.get("native-desktop").error, /只读/);
+      const verifyBrowserScope = async (id: string) => {
+        const send = (suffix: string, args: object) =>
+          client.emit("request", {
+            id: id + suffix,
+            method: "item/tool/call",
+            params: {
+              threadId,
+              turnId: firstTurn,
+              tool: "selfme_browser",
+              itemId: id + suffix,
+              arguments: args,
+            },
+          });
+        send("-pages", { operation: "pages" });
+        await until(() => client.responses.has(id + "-pages"));
+        assert.equal(client.responses.get(id + "-pages").success, true);
+        send("-fill", {
+          operation: "fill",
+          pageId: randomUUID(),
+          revision: 1,
+          target: { label: "Title" },
+          value: "Draft",
+        });
+        await until(() => client.responses.has(id + "-fill"));
+        const result = client.responses.get(id + "-fill");
+        assert.equal(result.success, false);
+        assert.equal(
+          JSON.parse(result.contentItems[0].text).code,
+          "read_only_permission",
+        );
+      };
+      await verifyBrowserScope("inherited-read-only");
+      runtime.store.putRun({
+        ...live,
+        agent: { id: randomUUID(), rootRunId: live.id, access: "read" },
+      });
+      await verifyBrowserScope("delegated-read-only");
+      runtime.store.putRun({ ...live, status: "pausing" });
+      await assert.rejects(
+        runtime.command({
+          type: "prompt.answer",
+          runId: started.runId!,
+          promptId: original.id,
+          decisionKey: "0",
+          commandId: randomUUID(),
+        }),
+        /已失效/,
+      );
+      assert.equal(
+        client.responses.has("persist"),
+        false,
+        "a racing answer cannot grant after a stop latch",
+      );
+      runtime.store.putRun(live);
+      const saved = original.choices!.find((v) => v.kind === "persistent")!;
+      await runtime.command({
+        type: "prompt.answer",
+        runId: started.runId!,
+        promptId: original.id,
+        decisionKey: saved.key,
+        commandId: randomUUID(),
+      });
+      assert.equal(
+        client.responses.get("persist").decision.nativeApproval.id,
+        "source-persistent-id",
+      );
+      assert.equal(current().prompts.length, 0);
+      const mutable = {
+        threadId,
+        turnId: firstTurn,
+        reason: "original reason",
+        availableDecisions: [
+          "accept",
+          {
+            nativeApproval: {
+              id: "original-option",
+              label: "Original native rule",
+              detail: "original scope",
+              kind: "persistent",
+            },
+          },
+          "decline",
+        ],
+      };
+      client.emit("request", {
+        id: "immutable",
+        method: "item/tool/requestApproval",
+        params: mutable,
+      });
+      await until(() => current().prompts.length === 1);
+      const immutable = current().prompts[0];
+      (
+        mutable.availableDecisions[1] as { nativeApproval: { id: string } }
+      ).nativeApproval.id = "changed-after-delivery";
+      await runtime.command({
+        type: "prompt.answer",
+        runId: started.runId!,
+        promptId: immutable.id,
+        decisionKey: immutable.choices!.find((c) => c.kind === "persistent")!
+          .key,
+        commandId: randomUUID(),
+      });
+      assert.equal(
+        client.responses.get("immutable").decision.nativeApproval.id,
+        "original-option",
+        "the delivered native request is immutable",
+      );
+      // Native ids can be reused after the first request has actually resolved.
+      client.ask(threadId, "persist");
+      await until(() => current().prompts.length === 1);
+      const cancelled = current().prompts[0];
+      client.emit("notification", {
+        method: "serverRequest/resolved",
+        params: { threadId, requestId: "persist" },
+      });
+      await until(() => current().prompts.length === 0);
+      await assert.rejects(
+        runtime.command({
+          type: "prompt.answer",
+          runId: started.runId!,
+          promptId: cancelled.id,
+          decisionKey: "0",
+          commandId: randomUUID(),
+        }),
+        /已失效/,
+      );
+      client.ask(threadId, "changed-native-request");
+      await until(() => current().prompts.length === 1);
+      const collision = current().prompts[0];
+      client.ask(
+        threadId,
+        "changed-native-request",
+        current().turnId!,
+        "https://other.example.org/",
+      );
+      await until(
+        () => !!client.responses.get("changed-native-request")?.error,
+      );
+      assert.equal(
+        current().prompts.length,
+        0,
+        "changed content invalidates the old native request",
+      );
+      await assert.rejects(
+        runtime.command({
+          type: "prompt.answer",
+          runId: started.runId!,
+          promptId: collision.id,
+          decisionKey: "0",
+          commandId: randomUUID(),
+        }),
+        /已失效/,
+      );
+      client.ask(threadId, "before-pause");
+      await until(() => current().prompts.length === 1);
+      const beforePause = current().prompts[0];
+      await runtime.command({
+        type: "run.pause",
+        runId: started.runId!,
+        commandId: randomUUID(),
+      });
+      assert.equal(current().status, "pausing");
+      assert.equal(current().prompts.length, 0);
+      assert.equal(client.responses.get("before-pause").decision, "cancel");
+      client.ask(threadId, "late-during-pause");
+      await until(() => client.responses.has("late-during-pause"));
+      assert.match(
+        client.responses.get("late-during-pause").error,
+        /当前在途回合/,
+      );
+      await assert.rejects(
+        runtime.command({
+          type: "prompt.answer",
+          runId: started.runId!,
+          promptId: beforePause.id,
+          decisionKey: "0",
+          commandId: randomUUID(),
+        }),
+        /已失效/,
+      );
+      client.finish(threadId);
+      await until(() => current().status === "paused");
+      client.ask(threadId, "late-after-pause");
+      await until(() => client.responses.has("late-after-pause"));
+      assert.ok(client.responses.get("late-after-pause").error);
+      await runtime.command({
+        type: "run.resume",
+        runId: started.runId!,
+        commandId: randomUUID(),
+      });
+      await until(
+        () =>
+          !!current().turnId &&
+          current().turnId !== firstTurn &&
+          current().status === "running",
+      );
+      client.ask(threadId, "old-turn", firstTurn);
+      await until(() => client.responses.has("old-turn"));
+      assert.ok(client.responses.get("old-turn").error);
+      client.ask(threadId, "before-end");
+      await until(() => current().prompts.length === 1);
+      client.finish(threadId);
+      await until(() => current().status === "recoverable");
+      assert.equal(current().prompts.length, 0);
+      assert.equal(client.responses.get("before-end").decision, "cancel");
+      assert.ok(current().error?.startsWith(agentToolName(tool)));
+      client.ask(threadId, "late-after-end");
+      await until(() => client.responses.has("late-after-end"));
+      assert.ok(client.responses.get("late-after-end").error);
+      client.malformedTurn = true;
+      await runtime.command({
+        type: "run.resume",
+        runId: started.runId!,
+        commandId: randomUUID(),
+      });
+      await until(() => current().status === "failed");
+      assert.equal(
+        current().error,
+        `${agentToolName(tool)} 没有返回有效执行回合。`,
+      );
+    } finally {
+      await runtime.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+const computerStops = [
+  { tool: "codex" as const, reason: "pause" },
+  ...AGENT_TOOL_IDS.map((tool) => ({ tool, reason: "screen lock" })),
+];
+for (const { tool, reason } of computerStops) {
+  test(`${tool}: ${reason} drains computer input, explicit resume rebinds, and final results need evidence`, async () => {
+    const root = await realpath(
+      await mkdtemp(path.join(os.tmpdir(), "selfme-computer-lifecycle-")),
+    );
+    const client = new ApprovalFixture(tool);
+    const window = {
+      id: "owned-window",
+      pid: 42,
+      instance: "owned-process-start",
+      application: "Fixture",
+      title: "Fixture window",
+      bounds: { x: 50, y: 50, width: 500, height: 300 },
+    };
+    let releaseAction: (() => void) | undefined;
+    let failAction = false;
+    let actions = 0;
+    const driver: ComputerDriver = {
+      platform: "darwin",
+      async call<T>(request: NativeComputerRequest): Promise<T> {
+        switch (request.operation) {
+          case "permissions":
+            return { screen: true, input: true } as T;
+          case "list":
+            return [window] as T;
+          case "observe":
+            return {
+              window,
+              elements: [
+                {
+                  path: [0],
+                  name: "Run",
+                  role: "AXButton",
+                  press: true,
+                  editable: false,
+                  bounds: { x: 135, y: 155, width: 64, height: 24 },
+                },
+              ],
+            } as T;
+          case "act":
+            actions++;
+            if (failAction)
+              throw new ComputerDriverError(
+                "input_focus",
+                "尚未确认目标窗口的键盘输入位置。请重新观察。",
+              );
+            await new Promise<void>((resolve) => {
+              releaseAction = resolve;
+            });
+            return {} as T;
+          default:
+            assert.fail("Unexpected operation: " + request.operation);
+        }
+      },
+      close() {},
+    };
+    const configured =
+      tool === "codex"
+        ? { client, toolInfo: { path: process.execPath, version: "fixture" } }
+        : {
+            [tool + "Client"]: client,
+            [tool + "ToolInfo"]: { path: process.execPath, version: "fixture" },
+          };
+    const runtime = new Runtime(new Store(":memory:"), {
+      ...configured,
+      computer: driver,
+    });
+    try {
+      const project = await runtime.command({
+        type: "project.add",
+        path: root,
+      });
+      const started = await runtime.command({
+        type: "conversation.start",
+        toolId: tool,
+        projectId: project.projectId,
+        text: "Verify the owned desktop fixture.",
+        commandId: randomUUID(),
+      });
+      const runId = started.runId!;
+      const current = () =>
+        runtime.snapshot().runs.find((value) => value.id === runId)!;
+      const session = () => runtime.computerUse?.view().session;
+      await until(() => !!current()?.turnId);
+      const threadId = current().threadId!;
+      const firstTurn = current().turnId!;
+      function call(
+        id: string,
+        operation: string,
+        args: Record<string, unknown> = {},
+      ) {
+        client.emit("request", {
+          id,
+          method: "item/tool/call",
+          params: {
+            threadId,
+            turnId: current().turnId,
+            tool: "selfme_computer",
+            itemId: id,
+            arguments: { operation, ...args },
+          },
+        });
+      }
+      const result = async (id: string) => {
+        await until(() => client.responses.has(id));
+        return client.responses.get(id);
+      };
+      const payload = async (id: string) =>
+        JSON.parse((await result(id)).contentItems[0].text);
+      const open = { application: "Fixture", access: "control" };
+      call("open", "open", open);
+      await until(() => session()?.state === "confirm");
+      const control = async (action: "allow" | "pause" | "end") => {
+        const view = session()!;
+        await runtime.command({
+          type: "computer.session.control",
+          runId,
+          action,
+          sessionId: view.id,
+          revision: view.revision,
+          windowId: window.id,
+        });
+      };
+      await control("allow");
+      const original = (await payload("open")).sessionId;
+      call("look", "observe", { sessionId: original, screenshot: false });
+      const first = await payload("look");
+      const writable = runtime.store.run(runId);
+      runtime.store.putRun({
+        ...writable,
+        permissionSnapshot: {
+          selection: "plan",
+          policy: { ...writable.permissionSnapshot!.policy, readOnly: true },
+        },
+      });
+      call("restricted-control", "closeWindow", {
+        sessionId: original,
+        observationId: first.observationId,
+      });
+      const denied = await result("restricted-control");
+      assert.equal(denied.success, false);
+      assert.match(denied.contentItems[0].text, /只允许观察/);
+      assert.equal(actions, 0);
+      runtime.store.putRun(writable);
+      call("first-input", "repeat", {
+        sessionId: original,
+        observationId: first.observationId,
+        repeat: { refs: ["control-1"], count: 3, intervalMs: 250 },
+      });
+      await until(() => !!releaseAction);
+      client.ask(threadId, "shell-fallback");
+      await until(() => current().prompts.length === 1);
+      const screenLock = reason === "screen lock";
+      if (screenLock) await runtime.computerUse!.setScreenLocked(true);
+      else await control("pause");
+      client.finish(threadId);
+      assert.equal(
+        current().status,
+        "pausing",
+        "The native input is still draining",
+      );
+      assert.equal((await result("shell-fallback")).decision, "cancel");
+      call("late-input", "act", {
+        sessionId: original,
+        observationId: first.observationId,
+        action: { kind: "key", key: "b" },
+      });
+      assert.ok((await result("late-input")).error);
+      releaseAction!();
+      await until(() => current().status === "paused");
+      const stopped = await payload("first-input");
+      assert.equal(stopped.code, "work_stopped");
+      assert.equal(stopped.repeat.completed, 1);
+      assert.equal(stopped.repeat.count, 3);
+      assert.equal(actions, 1);
+      assert.equal(runtime.computerUse?.view().pointer, null);
+      if (screenLock) {
+        assert.equal(current().computerPause, COMPUTER_PAUSED_BY_LOCK);
+        assert.equal(runtime.snapshot().computerUse?.screenLocked, true);
+        await assert.rejects(
+          runtime.command({
+            type: "run.resume",
+            runId,
+            commandId: randomUUID(),
+          }),
+          { message: COMPUTER_REQUIRES_UNLOCK },
+        );
+        await runtime.computerUse!.setScreenLocked(false);
+        assert.equal(current().status, "paused");
+        assert.equal(actions, 1);
+      }
+      await runtime.command({
+        type: "run.resume",
+        runId,
+        commandId: randomUUID(),
+      });
+      await until(
+        () => current().status === "running" && current().turnId !== firstTurn,
+      );
+      call("rebind", "open", open);
+      const rebound = (await payload("rebind")).sessionId;
+      assert.notEqual(rebound, original);
+      call("stale", "act", {
+        sessionId: rebound,
+        observationId: first.observationId,
+        action: { kind: "key", key: "b" },
+      });
+      assert.equal((await payload("stale")).code, "stale_observation");
+      assert.equal(actions, 1);
+      call("look-again", "observe", { sessionId: rebound, screenshot: false });
+      failAction = true;
+      call("input-without-focus", "act", {
+        sessionId: rebound,
+        observationId: (await payload("look-again")).observationId,
+        action: { kind: "key", key: "b" },
+      });
+      assert.equal((await payload("input-without-focus")).code, "input_focus");
+      assert.equal(
+        session()?.state,
+        "active",
+        "Missing input focus is not protected input",
+      );
+      const update = (method: string, item: Record<string, unknown>) =>
+        client.emit("notification", {
+          method,
+          params: { threadId, turnId: current().turnId, item },
+        });
+      const note = {
+        type: "agentMessage",
+        id: "unverified-native-reply",
+        text: "The input has not reached a verified destination.",
+      };
+      update("item/started", { ...note, text: "" });
+      update("item/completed", note);
+      client.finish(threadId, "completed");
+      await until(() => current().status === "paused");
+      assert.equal(current().summary, "电脑操作的结果还未核对。");
+      const stored = current().items.find((item) => item.id === note.id)!;
+      assert.equal(stored.text, note.text);
+      assert.equal(JSON.parse(stored.details).computerNote, true);
+
+      const failedTurn = current().turnId;
+      await runtime.command({
+        type: "run.resume",
+        runId,
+        commandId: randomUUID(),
+      });
+      await until(
+        () =>
+          current().status === "running" &&
+          !!current().turnId &&
+          current().turnId !== failedTurn,
+      );
+      update("item/completed", {
+        type: "agentMessage",
+        id: "ordinary-reply",
+        text: "Here is the English answer you asked for.",
+      });
+      client.finish(threadId, "completed");
+      await until(() => current().status === "completed");
+      assert.equal(
+        current().summary,
+        "Here is the English answer you asked for.",
+      );
+    } finally {
+      releaseAction?.();
+      await runtime.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
+
+test("a first desktop request while locked pauses only its own conversation", async () => {
+  const directory = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "selfme-computer-locked-")),
+  );
+  const first = await mkdtemp(path.join(directory, "first-"));
+  const second = await mkdtemp(path.join(directory, "second-"));
+  const client = new ApprovalFixture("codex");
+  const nativeCalls: NativeComputerRequest[] = [];
+  const driver: ComputerDriver = {
+    platform: "darwin",
+    async call<T>(request: NativeComputerRequest): Promise<T> {
+      nativeCalls.push(request);
+      assert.equal(request.operation, "permissions");
+      return { screen: true, input: true } as T;
+    },
+    close() {},
+  };
+  const runtime = new Runtime(new Store(":memory:"), {
+    client,
+    toolInfo: { path: process.execPath, version: "fixture" },
+    computer: driver,
+  });
+  try {
+    const start = async (cwd: string) => {
+      const { projectId } = await runtime.command({
+        type: "project.add",
+        path: cwd,
+      });
+      const { runId } = await runtime.command({
+        type: "conversation.start",
+        projectId,
+        text: "Run the fixture.",
+        commandId: randomUUID(),
+      });
+      const current = () =>
+        runtime.snapshot().runs.find((value) => value.id === runId)!;
+      await until(() => current()?.status === "running" && !!current().turnId);
+      return current;
+    };
+    const desktop = await start(first);
+    const ordinary = await start(second);
+    await runtime.computerUse!.setScreenLocked(true);
+    client.emit("request", {
+      id: "open-while-locked",
+      method: "item/tool/call",
+      params: {
+        threadId: desktop().threadId,
+        turnId: desktop().turnId,
+        tool: "selfme_computer",
+        itemId: "open-while-locked",
+        arguments: {
+          operation: "open",
+          application: "Fixture",
+          access: "control",
+          launch: true,
+        },
+      },
+    });
+    await until(() => client.responses.has("open-while-locked"));
+    assert.equal(
+      JSON.parse(client.responses.get("open-while-locked").contentItems[0].text)
+        .code,
+      "screen_locked",
+    );
+    assert.equal(runtime.computerUse?.view().session, null);
+    assert.deepEqual(nativeCalls, []);
+    client.finish(desktop().threadId!);
+    await until(() => desktop().status === "paused");
+    assert.equal(desktop().computerPause, COMPUTER_PAUSED_BY_LOCK);
+    assert.equal(ordinary().status, "running");
+    client.finish(ordinary().threadId!, "completed");
+    await until(() => ordinary().status === "completed");
+    assert.equal(runtime.computerUse?.screenLocked, true);
+    await runtime.computerUse!.setScreenLocked(false);
+    assert.equal(desktop().status, "paused");
+  } finally {
+    await runtime.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+for (const tool of AGENT_TOOL_IDS) {
+  test(`${tool}: the lock preference pauses ordinary tasks and requires explicit resumption`, async () => {
+    const root = await realpath(
+      await mkdtemp(path.join(os.tmpdir(), "selfme-locked-work-")),
+    );
+    const client = new ApprovalFixture(tool);
+    const toolInfo = { path: process.execPath, version: "fixture" };
+    const options =
+      tool === "codex"
+        ? { client, toolInfo }
+        : { [tool + "Client"]: client, [tool + "ToolInfo"]: toolInfo };
+    const runtime = new Runtime(new Store(":memory:"), options);
+    try {
+      const { projectId } = await runtime.command({
+        type: "project.add",
+        path: root,
+      });
+      const { runId, conversationId } = await runtime.command({
+        type: "conversation.start",
+        toolId: tool,
+        projectId,
+        text: "Continue the ordinary fixture task.",
+        commandId: randomUUID(),
+      });
+      const current = () =>
+        runtime.snapshot().runs.find((value) => value.id === runId)!;
+      await until(() => current()?.status === "running" && !!current().turnId);
+      const firstTurn = current().turnId;
+      const originalThread = current().threadId!;
+      const nextText = "Do the next queued task.";
+      await runtime.command({
+        type: "conversation.message.queue",
+        conversationId,
+        afterRunId: runId,
+        text: nextText,
+        draft: { text: nextText },
+        commandId: randomUUID(),
+      });
+
+      await runtime.setScreenWorkState({ locked: true, pauseTasks: false });
+      assert.equal(current().status, "running");
+      await runtime.setScreenWorkState({ locked: true, pauseTasks: true });
+      assert.equal(current().status, "pausing");
+      assert.equal(runtime.snapshot().tasksSuspendedByLock, true);
+      client.finish(originalThread);
+      await until(() => current().status === "paused");
+      assert.equal(current().pausedForScreenLock, true);
+      assert.equal(current().computerPause, undefined);
+      const resume = { type: "run.resume", runId, commandId: randomUUID() };
+      await assert.rejects(runtime.command(resume), {
+        message: TASK_REQUIRES_UNLOCK,
+      });
+      await assert.rejects(
+        runtime.command({
+          type: "conversation.start",
+          toolId: tool,
+          projectId,
+          text: "Don't start yet.",
+          commandId: randomUUID(),
+        }),
+        { message: TASK_REQUIRES_UNLOCK },
+      );
+
+      await runtime.setScreenWorkState({ locked: false, pauseTasks: false });
+      assert.equal(current().status, "paused");
+      assert.equal(runtime.snapshot().runs.length, 1);
+      await runtime.command(resume);
+      await until(
+        () =>
+          current().status === "running" &&
+          !!current().turnId &&
+          current().turnId !== firstTurn,
+      );
+      assert.equal(current().pausedForScreenLock, undefined);
+      client.finish(current().threadId!, "completed");
+      await until(() => current().status === "completed");
+      await until(() =>
+        runtime
+          .snapshot()
+          .runs.some(
+            (value) => value.goal === nextText && value.status === "running",
+          ),
+      );
+    } finally {
+      await runtime.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}

@@ -1,0 +1,128 @@
+.composer-attachments.attachment-tray {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 6px;
+  max-height: 142px;
+  overflow-y: auto;
+  padding: 0 0 8px;
+  margin: 0;
+  overscroll-behavior: contain;
+}
+.composer-attachment.attachment-card {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: min(235px, 100%);
+  height: 40px;
+  padding: 4px 7px 4px 5px;
+  gap: 7px;
+  border: 1px solid var(--color-line);
+  border-radius: 9px;
+  background: var(--color-group);
+  line-height: 1.2;
+}
+.attachment-open > .attachment-artwork {
+  display: grid;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 5px;
+  overflow: hidden;
+  color: var(--color-muted);
+  background: var(--color-field);
+}
+.attachment-artwork > .ui-icon {
+  width: 17px;
+  height: 17px;
+}
+.attachment-artwork img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.attachment-artwork[data-kind="folder"] {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+.attachment-caption {
+  overflow: hidden;
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.attachment-caption strong,
+.attachment-caption small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-caption strong {
+  color: var(--color-text);
+  font-size: 11.5px;
+  font-weight: 550;
+}
+.attachment-caption small {
+  font-size: 10px;
+  color: var(--color-subtle);
+}
+.attachment-card > .icon-button {
+  flex: none;
+  width: 20px;
+  height: 22px;
+  color: var(--color-subtle);
+}
+.attachment-card > .icon-button .ui-icon {
+  width: 12px;
+  height: 12px;
+}
+.composer[data-attachment-dragging="true"] {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  background: color-mix(
+    in srgb,
+    var(--color-accent-soft) 45%,
+    var(--color-surface)
+  );
+}
+
+.attachment-open {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-width: 0;
+  height: 100%;
+  padding: 0 3px;
+  border: 0;
+  color: var(--color-muted);
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+.attachment-open:hover strong {
+  color: var(--color-accent);
+}
+.attachment-caption strong {
+  display: flex;
+}
+.attachment-caption strong > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attachment-caption strong > :nth-child(2) {
+  flex: none;
+}
+.attachment-open:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  border-radius: 4px;
+}
+.sample-material-issue {
+  margin: 0 8px 5px;
+  color: var(--color-muted);
+  font-size: 12px;
+}

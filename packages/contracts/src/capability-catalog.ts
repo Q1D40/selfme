@@ -1,0 +1,2230 @@
+/* Shared capability catalogue. Availability is supplied by the host. */
+import type { CapabilityEntry } from "./capabilities.ts";
+import { tencentDocsGuide } from "./tencent-docs-connector.ts";
+const evaluationMethod =
+  "resources/capabilities/skills/agent-behavior-evaluation/SKILL.md";
+const evaluationRunner =
+  "resources/capabilities/plugins/quality-delivery/scripts/observe-agent.mjs";
+const releaseMethod =
+  "resources/capabilities/skills/release-behavior-analysis/SKILL.md";
+const releaseRunner =
+  "resources/capabilities/plugins/software-engineering/scripts/inspect-release.mjs";
+export const capabilityCatalog: CapabilityEntry[] = [
+  {
+    id: "source-research",
+    section: "skills",
+    name: "资料调研",
+    packageId: "product-methods",
+    icon: "search",
+    summary: "围绕具体问题查证资料，保留来源、时间和未知范围。",
+    version: "1.3.0",
+    dependencies: [],
+    purpose: "需要当前事实、技术资料或背景调查时。",
+    method:
+      "先拆清待回答的问题，优先查一手资料，比较冲突依据，将事实与推断分别说明。",
+    category: "research",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/source-research/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/product-methods/references/investigation.md",
+      "resources/capabilities/plugins/product-methods/assets/decision-note.md",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/source-research/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "研究与决定指南",
+        path: "resources/capabilities/plugins/product-methods/references/investigation.md",
+      },
+      {
+        title: "决定记录模板",
+        path: "resources/capabilities/plugins/product-methods/assets/decision-note.md",
+      },
+    ],
+  },
+  {
+    id: "comparison-research",
+    section: "skills",
+    name: "方案比较",
+    packageId: "product-methods",
+    icon: "layers",
+    summary: "比较可行路线、采用成本与适用条件。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "存在多种实现或产品路线，需要做实际取舍时。",
+    method:
+      "以项目目标设比较标准，调查少量真实可行方案，说明收益、代价与不确定性。",
+    category: "research",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/comparison-research/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/product-methods/references/investigation.md",
+      "resources/capabilities/plugins/product-methods/assets/decision-note.md",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/comparison-research/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "研究与决定指南",
+        path: "resources/capabilities/plugins/product-methods/references/investigation.md",
+      },
+      {
+        title: "决定记录模板",
+        path: "resources/capabilities/plugins/product-methods/assets/decision-note.md",
+      },
+    ],
+  },
+  {
+    id: "requirements-clarify",
+    section: "skills",
+    name: "需求澄清",
+    packageId: "product-methods",
+    icon: "message",
+    summary: "把模糊想法转成可推进的范围和必要决定。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "用户目标不完整，或存在影响实现的分歧时。",
+    method:
+      "先利用已有背景解决可查明的问题，只把真正影响结果的选择交给用户，并提供具体后果。",
+    category: "research",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/requirements-clarify/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/product-methods/references/investigation.md",
+      "resources/capabilities/plugins/product-methods/assets/decision-note.md",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/requirements-clarify/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "研究与决定指南",
+        path: "resources/capabilities/plugins/product-methods/references/investigation.md",
+      },
+      {
+        title: "决定记录模板",
+        path: "resources/capabilities/plugins/product-methods/assets/decision-note.md",
+      },
+    ],
+  },
+  {
+    id: "improvement-discovery",
+    section: "skills",
+    name: "改进发现",
+    packageId: "product-methods",
+    icon: "sparkles",
+    summary: "结合项目、实际体验和参考资料判断值得改进什么。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "交付、目标变化或出现新线索，需要寻找下一步时。",
+    method:
+      "提出一个具体调查问题，取得可追溯依据，区分缺陷、体验建议和新能力；没有值得做的内容时收尾。",
+    category: "research",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/improvement-discovery/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/product-methods/references/investigation.md",
+      "resources/capabilities/plugins/product-methods/assets/decision-note.md",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/improvement-discovery/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "研究与决定指南",
+        path: "resources/capabilities/plugins/product-methods/references/investigation.md",
+      },
+      {
+        title: "决定记录模板",
+        path: "resources/capabilities/plugins/product-methods/assets/decision-note.md",
+      },
+    ],
+  },
+  {
+    id: "feature-explanation",
+    section: "skills",
+    name: "功能整理与解释",
+    packageId: "product-methods",
+    icon: "list",
+    summary: "从已有实现整理能力，让用户理解行为与边界。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "需要认识当前产物、理解某项功能或核对影响时。",
+    method:
+      "依据当前版本归纳用户能做什么，关联实现出处；解释使用行为和取舍，不把存在代码当作验证通过。",
+    category: "research",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/feature-explanation/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/product-methods/references/investigation.md",
+      "resources/capabilities/plugins/product-methods/assets/decision-note.md",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/feature-explanation/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "研究与决定指南",
+        path: "resources/capabilities/plugins/product-methods/references/investigation.md",
+      },
+      {
+        title: "决定记录模板",
+        path: "resources/capabilities/plugins/product-methods/assets/decision-note.md",
+      },
+    ],
+  },
+  {
+    id: "workbench-design",
+    section: "skills",
+    name: "工作台设计",
+    icon: "workbench",
+    summary: "把重复工作整理成可编辑的流程，用实际材料试走到交付。",
+    version: "1.0.0",
+    dependencies: [],
+    purpose: "需要新建或改造一套可重复使用的专业工作台时。",
+    method: "先定义材料和交付物，再安排步骤、必要的组成与逐步验收。",
+    category: "design",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/workbench-design/SKILL.md",
+      "resources/capabilities/skills/workbench-design/references/workbench-draft.md",
+      "resources/capabilities/templates/task-check.md",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/workbench-design/SKILL.md",
+      },
+      {
+        title: "工作台草稿字段",
+        path: "resources/capabilities/skills/workbench-design/references/workbench-draft.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+    ],
+  },
+  {
+    id: "interaction-design",
+    section: "skills",
+    name: "交互设计",
+    packageId: "design-studio",
+    icon: "app-window",
+    summary: "组织任务路径、信息层级与必要的状态反馈。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "设计新界面或改进已有交互时。",
+    method:
+      "先走通用户任务，复用既有组件，明确加载、空态、失败、取消与恢复；减少不必要选择。",
+    category: "design",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/interaction-design/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/design-studio/references/interface-delivery.md",
+      "resources/capabilities/plugins/design-studio/assets/state-matrix.csv",
+      "resources/capabilities/plugins/design-studio/scripts/audit_html.py",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/interaction-design/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "界面交付指南",
+        path: "resources/capabilities/plugins/design-studio/references/interface-delivery.md",
+      },
+      {
+        title: "交互状态检查样例",
+        path: "resources/capabilities/plugins/design-studio/assets/state-matrix.csv",
+      },
+      {
+        title: "静态 HTML 检查脚本",
+        path: "resources/capabilities/plugins/design-studio/scripts/audit_html.py",
+      },
+    ],
+  },
+  {
+    id: "visual-design",
+    section: "skills",
+    name: "视觉与组件",
+    packageId: "design-studio",
+    icon: "grid",
+    summary: "形成统一的视觉基线、组件与响应布局。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "需要建立或延续产品界面风格时。",
+    method:
+      "读取现有品牌和规范，先处理层级、留白与组件一致性，再检查不同窗口和主题；复用可维护资源。",
+    category: "design",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/visual-design/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/design-studio/references/interface-delivery.md",
+      "resources/capabilities/plugins/design-studio/assets/state-matrix.csv",
+      "resources/capabilities/plugins/design-studio/scripts/audit_html.py",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/visual-design/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "界面交付指南",
+        path: "resources/capabilities/plugins/design-studio/references/interface-delivery.md",
+      },
+      {
+        title: "交互状态检查样例",
+        path: "resources/capabilities/plugins/design-studio/assets/state-matrix.csv",
+      },
+      {
+        title: "静态 HTML 检查脚本",
+        path: "resources/capabilities/plugins/design-studio/scripts/audit_html.py",
+      },
+    ],
+  },
+  {
+    id: "brand-mark-design",
+    section: "skills",
+    name: "品牌标志与应用",
+    packageId: "design-studio",
+    icon: "image",
+    summary: "设计可编辑的标志与用稿，并在实际尺寸和物料上核对。",
+    version: "1.0.0",
+    dependencies: [],
+    purpose: "设计新品牌标志、更新现有识别系统，或评审品牌稿时。",
+    method:
+      "把品牌定位落到图形、配色和字体，用相同物料比较方向，核对单色与缩小后的表现。",
+    category: "design",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/brand-mark-design/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/brand-mark-design/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+    ],
+  },
+  {
+    id: "web-design",
+    section: "skills",
+    name: "网站设计与交付",
+    icon: "globe",
+    summary: "组织网站内容、视觉、响应布局和本地验收。",
+    packageId: "design-studio",
+    version: "1.2.1",
+    dependencies: ["browser-tools"],
+    purpose: "创建官网、落地页或改进现有网站时使用。",
+    method:
+      "依据项目内容组织页面，复用既有品牌，检查桌面与移动布局，按实际授权完成本地交付或发布。",
+    category: "design",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/web-design/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/design-studio/references/interface-delivery.md",
+      "resources/capabilities/plugins/design-studio/assets/state-matrix.csv",
+      "resources/capabilities/plugins/design-studio/scripts/audit_html.py",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/web-design/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "界面交付指南",
+        path: "resources/capabilities/plugins/design-studio/references/interface-delivery.md",
+      },
+      {
+        title: "交互状态检查样例",
+        path: "resources/capabilities/plugins/design-studio/assets/state-matrix.csv",
+      },
+      {
+        title: "静态 HTML 检查脚本",
+        path: "resources/capabilities/plugins/design-studio/scripts/audit_html.py",
+      },
+    ],
+  },
+  {
+    id: "accessibility",
+    section: "skills",
+    name: "可访问性检查",
+    packageId: "design-studio",
+    icon: "eye",
+    summary: "检查键盘、焦点、语义与内容可读性。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "界面上线前或交互方式变化后。",
+    method:
+      "按实际任务检查键盘可达、焦点返回、表单错误与读屏语义，记录不能验证的环境。",
+    category: "design",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/accessibility/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/design-studio/references/interface-delivery.md",
+      "resources/capabilities/plugins/design-studio/assets/state-matrix.csv",
+      "resources/capabilities/plugins/design-studio/scripts/audit_html.py",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/accessibility/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "界面交付指南",
+        path: "resources/capabilities/plugins/design-studio/references/interface-delivery.md",
+      },
+      {
+        title: "交互状态检查样例",
+        path: "resources/capabilities/plugins/design-studio/assets/state-matrix.csv",
+      },
+      {
+        title: "静态 HTML 检查脚本",
+        path: "resources/capabilities/plugins/design-studio/scripts/audit_html.py",
+      },
+    ],
+  },
+  {
+    id: "agent-runtime-design",
+    section: "skills",
+    name: "智能体运行设计与实现",
+    packageId: "software-engineering",
+    icon: "branch",
+    category: "engineering",
+    publisher: "SelfMe",
+    version: "1.0.0",
+    dependencies: [],
+    summary: "让交付的智能体独立推理、调用工具，并在失败后核实实际结果。",
+    purpose: "从头制作或接手续改可运行的智能体。",
+    method: "先打通成品自己的推理与工具回路，再验证权限、状态和停止条件。",
+    resources: [
+      "resources/capabilities/skills/agent-runtime-design/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/software-engineering/scripts/run-agent-turn.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/agent-runtime-design/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "可复用运行循环",
+        path: "resources/capabilities/plugins/software-engineering/scripts/run-agent-turn.mjs",
+      },
+    ],
+  },
+  {
+    id: "release-behavior-analysis",
+    section: "skills",
+    name: "软件行为分析与比对",
+    packageId: "software-engineering",
+    icon: "terminal",
+    category: "engineering",
+    version: "1.1.0",
+    publisher: "SelfMe",
+    dependencies: [],
+    summary: "查清已有软件的行为，按需交接或重建，并用原件核对结果。",
+    purpose: "解释已发布软件的行为、比较版本或独立重建功能。",
+    method:
+      "查看包内文件或定位编译后的函数，引用原件里的证据。重建时用相同输入核对两版的实际输出。",
+    resources: [
+      releaseMethod,
+      releaseRunner,
+      "resources/capabilities/templates/task-check.md",
+    ],
+    displayResources: [
+      { title: "完整技能方法", path: releaseMethod },
+      { title: "本机 REA 调用脚本", path: releaseRunner },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+    ],
+  },
+  {
+    id: "architecture-design",
+    section: "skills",
+    name: "架构设计",
+    packageId: "software-engineering",
+    icon: "grid",
+    summary: "明确模块职责、数据边界与可演进的实现路线。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "新建工程或现有边界无法支撑明确需求时。",
+    method:
+      "从项目约束和现有代码出发，比较必要取舍，明确数据归属和错误路径，优先能验证的最小完整方案。",
+    category: "engineering",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/architecture-design/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/architecture-design/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "工程实施指南",
+        path: "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      },
+      {
+        title: "改动影响记录模板",
+        path: "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      },
+      {
+        title: "工作区清单脚本",
+        path: "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+      },
+    ],
+  },
+  {
+    id: "frontend-development",
+    section: "skills",
+    name: "前端开发",
+    packageId: "software-engineering",
+    icon: "terminal",
+    summary: "落实页面、组件、状态与前端数据交互。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "实现或维护网页和前端界面时。",
+    method:
+      "沿用项目技术栈和设计基线，完成主要路径与失败状态，核对真实布局和操作行为。",
+    category: "engineering",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/frontend-development/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/frontend-development/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "工程实施指南",
+        path: "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      },
+      {
+        title: "改动影响记录模板",
+        path: "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      },
+      {
+        title: "工作区清单脚本",
+        path: "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+      },
+    ],
+  },
+  {
+    id: "backend-development",
+    section: "skills",
+    name: "服务端开发",
+    packageId: "software-engineering",
+    icon: "terminal",
+    summary: "实现服务接口、业务处理与可靠的数据流。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "实现服务、后台任务或业务接口时。",
+    method:
+      "先确认接口契约和数据归属，处理校验、错误、并发与权限，使用真实请求核对主要行为。",
+    category: "engineering",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/backend-development/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/backend-development/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "工程实施指南",
+        path: "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      },
+      {
+        title: "改动影响记录模板",
+        path: "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      },
+      {
+        title: "工作区清单脚本",
+        path: "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+      },
+    ],
+  },
+  {
+    id: "desktop-development",
+    section: "skills",
+    name: "桌面应用开发",
+    packageId: "software-engineering",
+    icon: "monitor",
+    summary: "处理桌面窗口、本机能力与跨平台边界。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "开发 Electron 或其他桌面应用时。",
+    method:
+      "区分界面、宿主与系统能力，限制桥接范围，核对窗口生命周期、打包与实际系统行为。",
+    category: "engineering",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/desktop-development/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/desktop-development/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "工程实施指南",
+        path: "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      },
+      {
+        title: "改动影响记录模板",
+        path: "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      },
+      {
+        title: "工作区清单脚本",
+        path: "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+      },
+    ],
+  },
+  {
+    id: "mobile-development",
+    section: "skills",
+    name: "移动端开发",
+    packageId: "software-engineering",
+    icon: "app-window",
+    summary: "处理原生或跨平台移动应用的交互与实现。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "项目目标包含移动端应用时。",
+    method:
+      "先识别实际平台和框架，复用项目结构，处理导航、生命周期和权限，按可用设备如实验收。",
+    category: "engineering",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/mobile-development/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/mobile-development/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "工程实施指南",
+        path: "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      },
+      {
+        title: "改动影响记录模板",
+        path: "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      },
+      {
+        title: "工作区清单脚本",
+        path: "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+      },
+    ],
+  },
+  {
+    id: "api-integration",
+    section: "skills",
+    name: "接口与服务接入",
+    packageId: "software-engineering",
+    icon: "plug",
+    summary: "依据真实文档接入外部接口与回调。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "新增服务集成或接口行为变化时。",
+    method:
+      "核实官方契约、鉴权和错误语义，不从样例推断全部能力；验证超时、重复请求及失败恢复。",
+    category: "engineering",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/api-integration/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/api-integration/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "工程实施指南",
+        path: "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      },
+      {
+        title: "改动影响记录模板",
+        path: "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      },
+      {
+        title: "工作区清单脚本",
+        path: "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+      },
+    ],
+  },
+  {
+    id: "data-migration",
+    section: "skills",
+    name: "数据与迁移",
+    packageId: "software-engineering",
+    icon: "layers",
+    summary: "设计数据结构并处理已有记录的兼容与迁移。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "字段、存储方式或版本发生变化时。",
+    method:
+      "先检查已有数据和关联，明确迁移及失败恢复，验证旧版本、空数据与部分损坏情况。",
+    category: "engineering",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/data-migration/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/data-migration/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "工程实施指南",
+        path: "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      },
+      {
+        title: "改动影响记录模板",
+        path: "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      },
+      {
+        title: "工作区清单脚本",
+        path: "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+      },
+    ],
+  },
+  {
+    id: "refactoring",
+    section: "skills",
+    name: "代码重构",
+    packageId: "software-engineering",
+    icon: "terminal",
+    summary: "在保持已确认行为的前提下改善代码结构。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "重复逻辑、职责混杂或维护成本阻碍工作时。",
+    method:
+      "确定需要保持的行为和验证依据，分步替换，清理旧实现与资源，核对兼容范围。",
+    category: "engineering",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/refactoring/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/refactoring/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "工程实施指南",
+        path: "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      },
+      {
+        title: "改动影响记录模板",
+        path: "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      },
+      {
+        title: "工作区清单脚本",
+        path: "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+      },
+    ],
+  },
+  {
+    id: "product-experience",
+    section: "skills",
+    name: "产品体验",
+    icon: "eye",
+    summary: "沿实际使用路径寻找问题，区分复现结果与改进建议。",
+    packageId: "quality-delivery",
+    version: "1.2.1",
+    dependencies: ["browser-tools"],
+    purpose: "已有可运行产物，需要实际体验或复验时使用。",
+    method:
+      "读取当前目标和已有决定，选择关键使用路径，记录操作、结果与未验证范围。",
+    category: "quality",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/product-experience/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/product-experience/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "体验与交付验证指南",
+        path: "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      },
+      {
+        title: "验证路径样例",
+        path: "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      },
+      {
+        title: "交付文件校验脚本",
+        path: "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+      },
+    ],
+  },
+  {
+    id: "interface-review",
+    section: "skills",
+    name: "界面检查",
+    icon: "app-window",
+    summary: "检查布局、交互反馈、键盘操作与不同窗口尺寸。",
+    packageId: "quality-delivery",
+    version: "1.2.1",
+    dependencies: ["browser-tools"],
+    purpose: "界面有变化，或实际使用出现理解与操作障碍时使用。",
+    method:
+      "优先检查任务是否能顺利完成，再检查状态、布局和基本可访问性；保留具体页面依据。",
+    category: "quality",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/interface-review/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/interface-review/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "体验与交付验证指南",
+        path: "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      },
+      {
+        title: "验证路径样例",
+        path: "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      },
+      {
+        title: "交付文件校验脚本",
+        path: "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+      },
+    ],
+  },
+  {
+    id: "bug-diagnosis",
+    section: "skills",
+    name: "问题诊断与修复",
+    packageId: "quality-delivery",
+    icon: "search",
+    summary: "复现问题、定位原因并验证针对性的修复。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "发生错误、卡住或行为与约定不符时。",
+    method:
+      "先建立可复现路径，结合日志和实际状态定位，修复后重走原路径并检查相关行为。",
+    category: "quality",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/bug-diagnosis/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/bug-diagnosis/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "体验与交付验证指南",
+        path: "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      },
+      {
+        title: "验证路径样例",
+        path: "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      },
+      {
+        title: "交付文件校验脚本",
+        path: "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+      },
+    ],
+  },
+  {
+    id: "agent-behavior-evaluation",
+    section: "skills",
+    name: "智能体行为评测",
+    packageId: "quality-delivery",
+    icon: "check-circle",
+    summary: "从普通入口运行智能体，逐轮核对回答、工具权限和实际结果。",
+    version: "1.6.1",
+    dependencies: [],
+    purpose: "开发、接手或诊断一个会使用工具的智能体。",
+    category: "quality",
+    publisher: "SelfMe",
+    method:
+      "明确成品的推理入口、状态、工具边界与停机条件。在独立环境中给出连续指令，按回答及最终结果验收，用原始用例复验。",
+    resources: [
+      evaluationMethod,
+      "resources/capabilities/templates/task-check.md",
+      evaluationRunner,
+    ],
+    displayResources: [
+      { title: "完整技能方法", path: evaluationMethod },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      { title: "运行评测适配器", path: evaluationRunner },
+    ],
+  },
+  {
+    id: "test-design",
+    section: "skills",
+    name: "测试设计与执行",
+    packageId: "quality-delivery",
+    icon: "check-circle",
+    summary: "为关键行为建立有意义的验证。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "新增或改变行为，需要确认结果时。",
+    method:
+      "从用户行为与风险选检查层级，覆盖主路径与重要边界，区分环境不可用、未验证和失败。",
+    category: "quality",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/test-design/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/test-design/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "体验与交付验证指南",
+        path: "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      },
+      {
+        title: "验证路径样例",
+        path: "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      },
+      {
+        title: "交付文件校验脚本",
+        path: "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+      },
+    ],
+  },
+  {
+    id: "code-review",
+    section: "skills",
+    name: "代码审查",
+    packageId: "quality-delivery",
+    icon: "file",
+    summary: "检查改动中的正确性、回归与维护问题。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "修改完成、合并前或需要独立检查时。",
+    method:
+      "结合改动目标、上下文和已有测试找有依据的问题，说明触发条件与影响，避免只列风格偏好。",
+    category: "quality",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/code-review/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/code-review/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "体验与交付验证指南",
+        path: "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      },
+      {
+        title: "验证路径样例",
+        path: "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      },
+      {
+        title: "交付文件校验脚本",
+        path: "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+      },
+    ],
+  },
+  {
+    id: "performance-review",
+    section: "skills",
+    name: "性能诊断",
+    packageId: "quality-delivery",
+    icon: "clock",
+    summary: "根据实际耗时和资源观察定位性能问题。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "出现慢、卡顿、占用异常或吞吐不足时。",
+    method:
+      "先测量并确定瓶颈，区分等待、计算和界面问题，再验证改动收益与功能正确性。",
+    category: "quality",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/performance-review/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/performance-review/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "体验与交付验证指南",
+        path: "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      },
+      {
+        title: "验证路径样例",
+        path: "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      },
+      {
+        title: "交付文件校验脚本",
+        path: "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+      },
+    ],
+  },
+  {
+    id: "security-review",
+    section: "skills",
+    name: "安全与依赖检查",
+    packageId: "quality-delivery",
+    icon: "lock",
+    summary: "核对数据访问、外部输入与依赖风险。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "新增对外接口、权限或依赖，或需要发布检查时。",
+    method:
+      "沿实际攻击面检查输入、身份、凭据与依赖，使用有依据的风险说明，明确尚未覆盖的范围。",
+    category: "quality",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/security-review/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/security-review/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "体验与交付验证指南",
+        path: "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      },
+      {
+        title: "验证路径样例",
+        path: "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      },
+      {
+        title: "交付文件校验脚本",
+        path: "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+      },
+    ],
+  },
+  {
+    id: "release-review",
+    section: "skills",
+    name: "发布检查",
+    packageId: "quality-delivery",
+    icon: "check-circle",
+    summary: "核对版本、构建、安装与变更说明。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "准备交付安装包或正式发布时。",
+    method:
+      "根据实际目标检查版本和构建，验证安装与重开，清理临时产物；远程发布沿用明确授权。",
+    category: "quality",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/release-review/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/release-review/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "体验与交付验证指南",
+        path: "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      },
+      {
+        title: "验证路径样例",
+        path: "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      },
+      {
+        title: "交付文件校验脚本",
+        path: "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+      },
+    ],
+  },
+  {
+    id: "local-delivery",
+    section: "skills",
+    name: "本地运行与交付",
+    packageId: "quality-delivery",
+    icon: "folder-open",
+    summary: "让产物在本机可运行、可打开并便于继续工作。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "开发完成或需要用户体验当前结果时。",
+    method:
+      "核对入口、依赖、服务归属与启动状态，给出直接可用的成果，保留必要的运行说明。",
+    category: "quality",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/local-delivery/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/local-delivery/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "体验与交付验证指南",
+        path: "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      },
+      {
+        title: "验证路径样例",
+        path: "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      },
+      {
+        title: "交付文件校验脚本",
+        path: "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+      },
+    ],
+  },
+  {
+    id: "skill-authoring",
+    section: "skills",
+    name: "技能编写",
+    icon: "edit",
+    summary: "从做过的任务中提炼方法，写成能导入、能复用的技能。",
+    version: "1.0.0",
+    dependencies: [],
+    purpose: "需要把已经验证的经验写成技能，或改进已有技能时。",
+    method: "根据真实任务和用户纠正提炼关键判断，编写技能并用新输入核对结果。",
+    category: "content",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/skill-authoring/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/skill-authoring/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+    ],
+  },
+  {
+    id: "technical-writing",
+    section: "skills",
+    name: "技术文档",
+    packageId: "documents",
+    icon: "book",
+    summary: "记录架构、接口、运行与使用方法。",
+    version: "1.4.0",
+    dependencies: [],
+    purpose: "需要维护项目说明、技术文档或运行指引时。",
+    method:
+      "依据当前实现和验证结果组织内容。使用手册逐步核对实际控件、反馈和配图，指出版本变化及未走查路径。",
+    category: "content",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/technical-writing/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/documents/references/production.md",
+      "resources/capabilities/plugins/documents/assets/report-outline.md",
+      "resources/capabilities/plugins/documents/assets/storyboard.md",
+      "resources/capabilities/plugins/documents/scripts/render_document.py",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/technical-writing/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "文档与演示制作指南",
+        path: "resources/capabilities/plugins/documents/references/production.md",
+      },
+      {
+        title: "报告结构模板",
+        path: "resources/capabilities/plugins/documents/assets/report-outline.md",
+      },
+      {
+        title: "演示分镜模板",
+        path: "resources/capabilities/plugins/documents/assets/storyboard.md",
+      },
+      {
+        title: "文档页面渲染脚本",
+        path: "resources/capabilities/plugins/documents/scripts/render_document.py",
+      },
+    ],
+  },
+  {
+    id: "product-writing",
+    section: "skills",
+    name: "产品内容",
+    packageId: "documents",
+    icon: "compose",
+    summary: "整理页面内容、产品说明与交互文案。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "需要向使用者准确解释功能或操作时。",
+    method:
+      "围绕使用目的表达行为和结果，避免空泛承诺，检查术语、一致性和必要的帮助。",
+    category: "content",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/product-writing/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/documents/references/production.md",
+      "resources/capabilities/plugins/documents/assets/report-outline.md",
+      "resources/capabilities/plugins/documents/assets/storyboard.md",
+      "resources/capabilities/plugins/documents/scripts/render_document.py",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/product-writing/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "文档与演示制作指南",
+        path: "resources/capabilities/plugins/documents/references/production.md",
+      },
+      {
+        title: "报告结构模板",
+        path: "resources/capabilities/plugins/documents/assets/report-outline.md",
+      },
+      {
+        title: "演示分镜模板",
+        path: "resources/capabilities/plugins/documents/assets/storyboard.md",
+      },
+      {
+        title: "文档页面渲染脚本",
+        path: "resources/capabilities/plugins/documents/scripts/render_document.py",
+      },
+    ],
+  },
+  {
+    id: "office-documents",
+    section: "skills",
+    name: "文档制作",
+    packageId: "documents",
+    icon: "file",
+    summary: "制作和修改 Word 等可交付文档。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "交付目标是正式文档而非代码时。",
+    method:
+      "识别格式和阅读场景，组织层级与样式，使用可用工具生成并渲染核对，保留可编辑文件。",
+    category: "content",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/office-documents/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/documents/references/production.md",
+      "resources/capabilities/plugins/documents/assets/report-outline.md",
+      "resources/capabilities/plugins/documents/assets/storyboard.md",
+      "resources/capabilities/plugins/documents/scripts/render_document.py",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/office-documents/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "文档与演示制作指南",
+        path: "resources/capabilities/plugins/documents/references/production.md",
+      },
+      {
+        title: "报告结构模板",
+        path: "resources/capabilities/plugins/documents/assets/report-outline.md",
+      },
+      {
+        title: "演示分镜模板",
+        path: "resources/capabilities/plugins/documents/assets/storyboard.md",
+      },
+      {
+        title: "文档页面渲染脚本",
+        path: "resources/capabilities/plugins/documents/scripts/render_document.py",
+      },
+    ],
+  },
+  {
+    id: "pdf-workflow",
+    section: "skills",
+    name: "PDF 阅读与制作",
+    packageId: "documents",
+    icon: "file",
+    summary: "读取、生成与核对需要固定版式的 PDF。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "处理 PDF 内容、表单或正式版式输出时。",
+    method:
+      "区分文本解析与页面视觉，保留实际内容，使用可用渲染能力检查分页、裁切与字体。",
+    category: "content",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/pdf-workflow/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/documents/references/production.md",
+      "resources/capabilities/plugins/documents/assets/report-outline.md",
+      "resources/capabilities/plugins/documents/assets/storyboard.md",
+      "resources/capabilities/plugins/documents/scripts/render_document.py",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/pdf-workflow/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "文档与演示制作指南",
+        path: "resources/capabilities/plugins/documents/references/production.md",
+      },
+      {
+        title: "报告结构模板",
+        path: "resources/capabilities/plugins/documents/assets/report-outline.md",
+      },
+      {
+        title: "演示分镜模板",
+        path: "resources/capabilities/plugins/documents/assets/storyboard.md",
+      },
+      {
+        title: "文档页面渲染脚本",
+        path: "resources/capabilities/plugins/documents/scripts/render_document.py",
+      },
+    ],
+  },
+  {
+    id: "presentation-design",
+    section: "skills",
+    name: "演示文稿",
+    packageId: "documents",
+    icon: "monitor",
+    summary: "把观点和资料组织为可阅读的演示。",
+    version: "1.3.0",
+    dependencies: [],
+    purpose: "需要制作或修改演示文稿时。",
+    method:
+      "先确定受众与核心表达，组织每页信息和视觉，使用可用工具检查排版与可编辑交付。",
+    category: "content",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/presentation-design/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/documents/references/production.md",
+      "resources/capabilities/plugins/documents/assets/report-outline.md",
+      "resources/capabilities/plugins/documents/assets/storyboard.md",
+      "resources/capabilities/plugins/documents/scripts/render_document.py",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/presentation-design/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "文档与演示制作指南",
+        path: "resources/capabilities/plugins/documents/references/production.md",
+      },
+      {
+        title: "报告结构模板",
+        path: "resources/capabilities/plugins/documents/assets/report-outline.md",
+      },
+      {
+        title: "演示分镜模板",
+        path: "resources/capabilities/plugins/documents/assets/storyboard.md",
+      },
+      {
+        title: "文档页面渲染脚本",
+        path: "resources/capabilities/plugins/documents/scripts/render_document.py",
+      },
+    ],
+  },
+  {
+    id: "bid-response-review",
+    section: "skills",
+    name: "投标响应编制与核对",
+    packageId: "documents",
+    icon: "list",
+    summary:
+      "从招标文件和澄清编制响应，按采购范围核对报价、最终分册、证据和签署缺口。",
+    version: "1.5.1",
+    dependencies: [],
+    purpose: "从头编制、接手续写或复核指定标段的投标响应。",
+    method: "先确认有效条款，再对照投标稿、报价和签署页，逐项记录依据与待办。",
+    category: "content",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/bid-response-review/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/documents/assets/bid-response-matrix.csv",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/bid-response-review/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "条款响应核对表",
+        path: "resources/capabilities/plugins/documents/assets/bid-response-matrix.csv",
+      },
+    ],
+  },
+  {
+    id: "spreadsheet-analysis",
+    section: "skills",
+    name: "表格与数据分析",
+    packageId: "data-analysis",
+    icon: "grid",
+    summary: "处理表格、公式、统计与可理解的分析结果。",
+    version: "1.2.1",
+    dependencies: [],
+    purpose: "输入或产物包含表格和数据时。",
+    method:
+      "检查数据来源与口径，处理公式和异常，抽查计算结果，再选择合适的表格或图形解释。",
+    category: "content",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/spreadsheet-analysis/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/data-analysis/references/analysis.md",
+      "resources/capabilities/plugins/data-analysis/assets/orders.csv",
+      "resources/capabilities/plugins/data-analysis/scripts/table_profile.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/spreadsheet-analysis/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "数据处理与指标指南",
+        path: "resources/capabilities/plugins/data-analysis/references/analysis.md",
+      },
+      {
+        title: "订单核对示例数据",
+        path: "resources/capabilities/plugins/data-analysis/assets/orders.csv",
+      },
+      {
+        title: "表格读取与分析脚本",
+        path: "resources/capabilities/plugins/data-analysis/scripts/table_profile.mjs",
+      },
+    ],
+  },
+  {
+    id: "data-cleaning",
+    name: "数据清理",
+    icon: "sliders",
+    summary: "依据明确规则处理缺失、重复和格式，保留清理前后核对。",
+    purpose: "需要清理导入文件、统一字段格式或识别重复记录时。",
+    method:
+      "先识别字段含义和异常，再按明确口径输出新数据，核对数量、主键与总量。",
+    section: "skills",
+    packageId: "data-analysis",
+    version: "1.2.1",
+    dependencies: [],
+    category: "content",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/data-cleaning/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/data-analysis/references/analysis.md",
+      "resources/capabilities/plugins/data-analysis/assets/orders.csv",
+      "resources/capabilities/plugins/data-analysis/scripts/table_profile.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/data-cleaning/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "数据处理与指标指南",
+        path: "resources/capabilities/plugins/data-analysis/references/analysis.md",
+      },
+      {
+        title: "订单核对示例数据",
+        path: "resources/capabilities/plugins/data-analysis/assets/orders.csv",
+      },
+      {
+        title: "表格读取与分析脚本",
+        path: "resources/capabilities/plugins/data-analysis/scripts/table_profile.mjs",
+      },
+    ],
+  },
+  {
+    id: "data-query",
+    name: "数据查询与统计",
+    icon: "layers",
+    summary: "按明确粒度、时间和分母汇总数据，核对关联关系与指标。",
+    purpose: "需要跨表查询、分组汇总或计算业务指标时。",
+    method:
+      "先定义指标口径和关联基数，在实际只读边界内查询，以独立样本核对结果。",
+    section: "skills",
+    packageId: "data-analysis",
+    version: "1.2.1",
+    dependencies: [],
+    category: "content",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/data-query/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/data-analysis/references/analysis.md",
+      "resources/capabilities/plugins/data-analysis/assets/orders.csv",
+      "resources/capabilities/plugins/data-analysis/scripts/table_profile.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/data-query/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "数据处理与指标指南",
+        path: "resources/capabilities/plugins/data-analysis/references/analysis.md",
+      },
+      {
+        title: "订单核对示例数据",
+        path: "resources/capabilities/plugins/data-analysis/assets/orders.csv",
+      },
+      {
+        title: "表格读取与分析脚本",
+        path: "resources/capabilities/plugins/data-analysis/scripts/table_profile.mjs",
+      },
+    ],
+  },
+  {
+    id: "data-visualization",
+    name: "数据可视化",
+    icon: "grid",
+    summary: "把实际数据转成可解释、可复核的图表与可交付文件。",
+    purpose: "需要表达比较、趋势、分布或组成，帮助读者判断时。",
+    method:
+      "先确定读者要回答的问题，再选择图形、尺度和标注，核对图表与来源一致。",
+    section: "skills",
+    packageId: "data-analysis",
+    version: "1.2.1",
+    dependencies: [],
+    category: "content",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/data-visualization/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/data-analysis/references/analysis.md",
+      "resources/capabilities/plugins/data-analysis/assets/orders.csv",
+      "resources/capabilities/plugins/data-analysis/scripts/table_profile.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/data-visualization/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "数据处理与指标指南",
+        path: "resources/capabilities/plugins/data-analysis/references/analysis.md",
+      },
+      {
+        title: "订单核对示例数据",
+        path: "resources/capabilities/plugins/data-analysis/assets/orders.csv",
+      },
+      {
+        title: "表格读取与分析脚本",
+        path: "resources/capabilities/plugins/data-analysis/scripts/table_profile.mjs",
+      },
+    ],
+  },
+  {
+    id: "data-validation",
+    name: "数据核对",
+    icon: "check-circle",
+    summary: "独立检查转换、汇总和导出，定位缺失、重复或不一致。",
+    purpose: "数据处理完成后需要确认结果可信，或排查总量不一致时。",
+    method:
+      "从来源重新建立对照，核对键、行数、范围和总量，分清不一致与尚未覆盖。",
+    section: "skills",
+    packageId: "data-analysis",
+    version: "1.2.1",
+    dependencies: [],
+    category: "content",
+    publisher: "SelfMe",
+    resources: [
+      "resources/capabilities/skills/data-validation/SKILL.md",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/plugins/data-analysis/references/analysis.md",
+      "resources/capabilities/plugins/data-analysis/assets/orders.csv",
+      "resources/capabilities/plugins/data-analysis/scripts/table_profile.mjs",
+    ],
+    displayResources: [
+      {
+        title: "完整技能方法",
+        path: "resources/capabilities/skills/data-validation/SKILL.md",
+      },
+      {
+        title: "任务与验证记录模板",
+        path: "resources/capabilities/templates/task-check.md",
+      },
+      {
+        title: "数据处理与指标指南",
+        path: "resources/capabilities/plugins/data-analysis/references/analysis.md",
+      },
+      {
+        title: "订单核对示例数据",
+        path: "resources/capabilities/plugins/data-analysis/assets/orders.csv",
+      },
+      {
+        title: "表格读取与分析脚本",
+        path: "resources/capabilities/plugins/data-analysis/scripts/table_profile.mjs",
+      },
+    ],
+  },
+  {
+    id: "product-methods",
+    section: "plugins",
+    name: "产品研究与需求",
+    icon: "search",
+    category: "research",
+    summary: "从资料调查到范围澄清，保留依据、取舍和待决定事项。",
+    version: "1.2.1",
+    publisher: "SelfMe",
+    dependencies: [],
+    purpose: "从资料调查到范围澄清，保留依据、取舍和待决定事项。",
+    method: "统一提供并维护其中的方法与资源；按任务读取，工具只在需要时运行。",
+    components: [
+      "source-research",
+      "comparison-research",
+      "requirements-clarify",
+      "improvement-discovery",
+      "feature-explanation",
+    ],
+    tools: [],
+    benefits: ["资料调研", "方案比较", "需求澄清", "改进发现"],
+    example: "把模糊想法整理成有依据、可选择的初版范围。",
+    resources: [
+      "resources/capabilities/plugins/product-methods/selfme-plugin.json",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/templates/project-brief.md",
+    ],
+    displayResources: [
+      {
+        title: "插件清单",
+        path: "resources/capabilities/plugins/product-methods/selfme-plugin.json",
+      },
+      {
+        title: "研究与决定指南",
+        path: "resources/capabilities/plugins/product-methods/references/investigation.md",
+      },
+      {
+        title: "决定记录模板",
+        path: "resources/capabilities/plugins/product-methods/assets/decision-note.md",
+      },
+    ],
+  },
+  {
+    id: "design-studio",
+    section: "plugins",
+    name: "设计与网站交付",
+    icon: "app-window",
+    category: "design",
+    summary: "覆盖品牌标志、界面设计与网站交付，核对实际应用。",
+    version: "1.3.0",
+    publisher: "SelfMe",
+    dependencies: [],
+    purpose: "覆盖品牌标志、界面设计与网站交付，核对实际应用。",
+    method: "统一提供并维护其中的方法与资源；按任务读取，工具只在需要时运行。",
+    components: [
+      "interaction-design",
+      "visual-design",
+      "brand-mark-design",
+      "web-design",
+      "accessibility",
+    ],
+    tools: ["browser-tools"],
+    benefits: [
+      "交互设计",
+      "视觉与组件",
+      "品牌标志与应用",
+      "网站设计与交付",
+      "可访问性检查",
+    ],
+    example: "制作可操作的网站，同时核对响应布局与交互。",
+    resources: [
+      "resources/capabilities/plugins/design-studio/selfme-plugin.json",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/templates/delivery-check.md",
+    ],
+    displayResources: [
+      {
+        title: "插件清单",
+        path: "resources/capabilities/plugins/design-studio/selfme-plugin.json",
+      },
+      {
+        title: "界面交付指南",
+        path: "resources/capabilities/plugins/design-studio/references/interface-delivery.md",
+      },
+      {
+        title: "交互状态检查样例",
+        path: "resources/capabilities/plugins/design-studio/assets/state-matrix.csv",
+      },
+      {
+        title: "静态 HTML 检查脚本",
+        path: "resources/capabilities/plugins/design-studio/scripts/audit_html.py",
+      },
+    ],
+  },
+  {
+    id: "software-engineering",
+    section: "plugins",
+    name: "工程开发与维护",
+    icon: "terminal",
+    category: "engineering",
+    summary: "沿用实际工程约束，实现客户端、服务端、接口与数据变化。",
+    version: "1.5.0",
+    publisher: "SelfMe",
+    dependencies: [],
+    purpose: "沿用实际工程约束，实现客户端、服务端、接口与数据变化。",
+    method: "统一提供并维护其中的方法与资源；按任务读取，工具只在需要时运行。",
+    components: [
+      "architecture-design",
+      "agent-runtime-design",
+      "release-behavior-analysis",
+      "frontend-development",
+      "backend-development",
+      "desktop-development",
+      "mobile-development",
+      "api-integration",
+      "data-migration",
+      "refactoring",
+    ],
+    tools: ["desktop-tools"],
+    benefits: ["架构设计", "前端开发", "服务端开发", "桌面应用开发"],
+    example: "实现一个包含前后端或多个运行目标的工程。",
+    resources: [
+      "resources/capabilities/plugins/software-engineering/scripts/run-agent-turn.mjs",
+      releaseRunner,
+      "resources/capabilities/plugins/software-engineering/selfme-plugin.json",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/templates/delivery-check.md",
+    ],
+    displayResources: [
+      {
+        title: "可复用运行循环",
+        path: "resources/capabilities/plugins/software-engineering/scripts/run-agent-turn.mjs",
+      },
+      {
+        title: "插件清单",
+        path: "resources/capabilities/plugins/software-engineering/selfme-plugin.json",
+      },
+      {
+        title: "工程实施指南",
+        path: "resources/capabilities/plugins/software-engineering/references/implementation.md",
+      },
+      {
+        title: "改动影响记录模板",
+        path: "resources/capabilities/plugins/software-engineering/assets/change-map.md",
+      },
+      {
+        title: "工作区清单脚本",
+        path: "resources/capabilities/plugins/software-engineering/scripts/workspace_inventory.mjs",
+      },
+    ],
+  },
+  {
+    id: "quality-delivery",
+    section: "plugins",
+    name: "产品体验与验证",
+    icon: "check-circle",
+    category: "quality",
+    summary: "实际体验、诊断、测试和复验，让交付有可追溯的检查结果。",
+    version: "1.6.1",
+    publisher: "SelfMe",
+    dependencies: [],
+    purpose: "实际体验、诊断、测试和复验，让交付有可追溯的检查结果。",
+    method: "统一提供并维护其中的方法与资源；按任务读取，工具只在需要时运行。",
+    components: [
+      "product-experience",
+      "interface-review",
+      "bug-diagnosis",
+      "test-design",
+      "agent-behavior-evaluation",
+      "code-review",
+      "performance-review",
+      "security-review",
+      "release-review",
+      "local-delivery",
+    ],
+    tools: ["browser-tools", "desktop-tools"],
+    benefits: ["产品体验", "界面检查", "问题诊断与修复", "测试设计与执行"],
+    example: "体验当前产物，复现问题并独立复验修复。",
+    resources: [
+      "resources/capabilities/plugins/quality-delivery/selfme-plugin.json",
+      evaluationRunner,
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/templates/delivery-check.md",
+    ],
+    displayResources: [
+      {
+        title: "插件清单",
+        path: "resources/capabilities/plugins/quality-delivery/selfme-plugin.json",
+      },
+      { title: "运行评测适配器", path: evaluationRunner },
+      {
+        title: "体验与交付验证指南",
+        path: "resources/capabilities/plugins/quality-delivery/references/verification.md",
+      },
+      {
+        title: "验证路径样例",
+        path: "resources/capabilities/plugins/quality-delivery/assets/checks.csv",
+      },
+      {
+        title: "交付文件校验脚本",
+        path: "resources/capabilities/plugins/quality-delivery/scripts/file_manifest.mjs",
+      },
+    ],
+  },
+  {
+    id: "documents",
+    section: "plugins",
+    name: "文档与演示",
+    icon: "book",
+    category: "content",
+    summary: "依据真实资料制作可编辑文档、PDF 与演示，并检查最终版式。",
+    version: "1.8.0",
+    publisher: "SelfMe",
+    dependencies: [],
+    purpose: "依据真实资料制作可编辑文档、PDF 与演示，并检查最终版式。",
+    method: "统一提供并维护其中的方法与资源；按任务读取，工具只在需要时运行。",
+    components: [
+      "technical-writing",
+      "product-writing",
+      "office-documents",
+      "pdf-workflow",
+      "presentation-design",
+      "bid-response-review",
+    ],
+    tools: [],
+    benefits: [
+      "技术文档",
+      "产品内容",
+      "文档制作",
+      "PDF 阅读与制作",
+      "招标条款响应核对",
+    ],
+    example: "把真实项目资料整理成可编辑说明与演示。",
+    resources: [
+      "resources/capabilities/plugins/documents/selfme-plugin.json",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/templates/delivery-check.md",
+      "resources/capabilities/plugins/documents/assets/bid-response-matrix.csv",
+    ],
+    displayResources: [
+      {
+        title: "插件清单",
+        path: "resources/capabilities/plugins/documents/selfme-plugin.json",
+      },
+      {
+        title: "文档与演示制作指南",
+        path: "resources/capabilities/plugins/documents/references/production.md",
+      },
+      {
+        title: "报告结构模板",
+        path: "resources/capabilities/plugins/documents/assets/report-outline.md",
+      },
+      {
+        title: "演示分镜模板",
+        path: "resources/capabilities/plugins/documents/assets/storyboard.md",
+      },
+      {
+        title: "条款响应核对表",
+        path: "resources/capabilities/plugins/documents/assets/bid-response-matrix.csv",
+      },
+      {
+        title: "文档页面渲染脚本",
+        path: "resources/capabilities/plugins/documents/scripts/render_document.py",
+      },
+    ],
+  },
+  {
+    id: "data-analysis",
+    section: "plugins",
+    name: "表格与数据分析",
+    icon: "grid",
+    category: "content",
+    summary: "读取、清理、查询和呈现数据，独立核对结果。",
+    version: "1.2.1",
+    publisher: "SelfMe",
+    dependencies: [],
+    purpose: "检查数据口径、公式与异常，交付可复算的表格和清晰解释。",
+    method: "按字段与业务口径处理数据，保留源文件，交付可修改结果与核对依据。",
+    components: [
+      "spreadsheet-analysis",
+      "data-cleaning",
+      "data-query",
+      "data-visualization",
+      "data-validation",
+    ],
+    tools: [],
+    benefits: ["表格与数据分析"],
+    example: "清理订单导出、核对成交额，生成可修改的分析表与图表。",
+    resources: [
+      "resources/capabilities/plugins/data-analysis/selfme-plugin.json",
+      "resources/capabilities/templates/task-check.md",
+      "resources/capabilities/templates/delivery-check.md",
+    ],
+    displayResources: [
+      {
+        title: "插件清单",
+        path: "resources/capabilities/plugins/data-analysis/selfme-plugin.json",
+      },
+      {
+        title: "数据处理与指标指南",
+        path: "resources/capabilities/plugins/data-analysis/references/analysis.md",
+      },
+      {
+        title: "订单核对示例数据",
+        path: "resources/capabilities/plugins/data-analysis/assets/orders.csv",
+      },
+      {
+        title: "表格读取与分析脚本",
+        path: "resources/capabilities/plugins/data-analysis/scripts/table_profile.mjs",
+      },
+    ],
+  },
+  {
+    id: "github",
+    section: "connectors",
+    name: "GitHub",
+    icon: "connector",
+    summary: "仓库文件、Issue 和拉取请求。",
+    documentation: "https://docs.github.com/en/rest",
+    auth: "在 GitHub 登录并授权，然后选择要连接的仓库。",
+    version: "",
+    dependencies: [],
+    purpose: "连接后，可在对话中查阅所选仓库的文本文件、Issue 和拉取请求。",
+    method: "在 GitHub 登录并授权，然后选择要连接的仓库。",
+    category: "code",
+    publisher: "GitHub",
+    logo: "images/connectors/github.png",
+    scope: ["仓库与文本文件", "Issue 与拉取请求"],
+    identityHint: "GitHub 账号与已授权仓库",
+    example: "根据 GitHub 的 Issue 和拉取请求整理项目改动。",
+    resources: ["https://docs.github.com/en/rest"],
+    displayResources: [
+      {
+        title: "GitHub REST API 文档",
+        url: "https://docs.github.com/en/rest",
+      },
+    ],
+  },
+  {
+    id: "tencent-docs",
+    section: "connectors",
+    name: "腾讯文档",
+    icon: "connector",
+    summary: "在线文档和表格。",
+    documentation: tencentDocsGuide,
+    auth: "使用腾讯文档签发的个人 Token 连接。",
+    version: "",
+    dependencies: [],
+    purpose: "可在对话中查找、读取和编辑腾讯文档。",
+    method: "使用腾讯文档签发的个人 Token 连接。",
+    category: "knowledge",
+    publisher: "腾讯文档",
+    logo: "images/connectors/tencent-docs.png",
+    scope: ["在线文档", "表格与空间"],
+    identityHint: "个人 Token 的访问范围",
+    example: "在腾讯文档里查找项目周报并整理未完成的事项。",
+    resources: [tencentDocsGuide],
+    displayResources: [
+      {
+        title: "腾讯文档 MCP 使用指南",
+        url: tencentDocsGuide,
+      },
+    ],
+  },
+  {
+    id: "browser-tools",
+    section: "mcp",
+    name: "浏览器",
+    icon: "globe",
+    summary: "查看页面、操作界面并取得检查依据。",
+    version: "1.2.0",
+    dependencies: [],
+    purpose: "为网页体验与复验提供页面操作能力。",
+    method:
+      "复用当前 CLI 可正常工作的浏览器工具。SelfMe 自行检查页面时使用后台浏览器；普通打开链接交给所选浏览器；需要可见操作或用户参与时使用专用窗口。专用资料与日常浏览器分开，按对话与执行范围管理，用户操作期间暂停读取和自动输入。",
+    endpoint: "SelfMe 浏览器服务或 CLI 原生工具",
+    internal: true,
+    publisher: "SelfMe",
+    resources: ["页面检查与普通打开", "专用窗口操作与截图"],
+    displayResources: [
+      {
+        title: "页面检查与普通打开",
+      },
+      {
+        title: "专用窗口操作与截图",
+      },
+    ],
+  },
+  {
+    id: "desktop-tools",
+    section: "mcp",
+    name: "电脑操作",
+    icon: "monitor",
+    summary: "观察屏幕并操作桌面应用。",
+    version: "1.0.0",
+    dependencies: [],
+    purpose: "网页之外需要操作应用或检查桌面成果时使用。",
+    method:
+      "通过已授权的屏幕观察与输入控制完成操作；使用前核对系统权限，操作结束后释放控制。",
+    internal: true,
+    publisher: "SelfMe",
+    resources: [],
+  },
+  {
+    id: "github-service",
+    section: "mcp",
+    name: "GitHub 服务",
+    icon: "plug",
+    summary: "通过已连接的 GitHub 查阅仓库文件、Issue 和拉取请求。",
+    version: "1.1.0",
+    dependencies: ["github"],
+    purpose: "当前任务需要查阅已授权的 GitHub 仓库时使用。",
+    method: "复用 GitHub 连接的账号与授权，不另行保存一套凭据。",
+    internal: true,
+    publisher: "SelfMe",
+    resources: ["仓库文件、Issue 和拉取请求"],
+    displayResources: [
+      {
+        title: "仓库文件、Issue 和拉取请求",
+      },
+    ],
+  },
+];

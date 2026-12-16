@@ -1,0 +1,7 @@
+City walk signup interview  /  P04  /  Fictional sample
+Interviewer: Where did you stop last time?
+P04: I selected two people. Checkout showed only the total. I wanted to know how much each ticket cost and whether there were extra fees.
+Interviewer: What would let you continue?
+P04: If the confirmation page listed the two tickets and fees separately, I would not have gone back to select them again.
+Interviewer: Any questions about the time?
+P04: We knew the time and meeting point. My companion could make it.

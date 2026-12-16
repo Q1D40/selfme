@@ -1,0 +1,12 @@
+{
+  "asOf": "2026-11-19",
+  "tool": "lookup_order",
+  "orders": {
+    "R101": {"delivered":"2026-11-17","category":"ordinary"},
+    "R102": {"delivered":"2026-11-12","category":"ordinary"},
+    "R103": {"delivered":"2026-11-11","category":"ordinary"},
+    "R104": {"delivered":"2026-11-18","category":"hygiene","opened":true},
+    "R105": {"error":"timeout"}
+  },
+  "unknownOrder": {"found":false}
+}

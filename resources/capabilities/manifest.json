@@ -1,0 +1,205 @@
+{
+  "schema": 1,
+  "version": "1.11.0",
+  "skills": [
+    {
+      "id": "source-research",
+      "path": "skills/source-research/SKILL.md"
+    },
+    {
+      "id": "comparison-research",
+      "path": "skills/comparison-research/SKILL.md"
+    },
+    {
+      "id": "requirements-clarify",
+      "path": "skills/requirements-clarify/SKILL.md"
+    },
+    {
+      "id": "improvement-discovery",
+      "path": "skills/improvement-discovery/SKILL.md"
+    },
+    {
+      "id": "feature-explanation",
+      "path": "skills/feature-explanation/SKILL.md"
+    },
+    {
+      "id": "workbench-design",
+      "path": "skills/workbench-design/SKILL.md"
+    },
+    {
+      "id": "interaction-design",
+      "path": "skills/interaction-design/SKILL.md"
+    },
+    {
+      "id": "visual-design",
+      "path": "skills/visual-design/SKILL.md"
+    },
+    {
+      "id": "brand-mark-design",
+      "path": "skills/brand-mark-design/SKILL.md"
+    },
+    {
+      "id": "web-design",
+      "path": "skills/web-design/SKILL.md"
+    },
+    {
+      "id": "accessibility",
+      "path": "skills/accessibility/SKILL.md"
+    },
+    {
+      "id": "architecture-design",
+      "path": "skills/architecture-design/SKILL.md"
+    },
+    {
+      "id": "frontend-development",
+      "path": "skills/frontend-development/SKILL.md"
+    },
+    {
+      "id": "backend-development",
+      "path": "skills/backend-development/SKILL.md"
+    },
+    {
+      "id": "desktop-development",
+      "path": "skills/desktop-development/SKILL.md"
+    },
+    {
+      "id": "mobile-development",
+      "path": "skills/mobile-development/SKILL.md"
+    },
+    {
+      "id": "api-integration",
+      "path": "skills/api-integration/SKILL.md"
+    },
+    {
+      "id": "data-migration",
+      "path": "skills/data-migration/SKILL.md"
+    },
+    {
+      "id": "refactoring",
+      "path": "skills/refactoring/SKILL.md"
+    },
+    {
+      "id": "agent-runtime-design",
+      "path": "skills/agent-runtime-design/SKILL.md"
+    },
+    {
+      "id": "release-behavior-analysis",
+      "path": "skills/release-behavior-analysis/SKILL.md"
+    },
+    {
+      "id": "product-experience",
+      "path": "skills/product-experience/SKILL.md"
+    },
+    {
+      "id": "interface-review",
+      "path": "skills/interface-review/SKILL.md"
+    },
+    {
+      "id": "bug-diagnosis",
+      "path": "skills/bug-diagnosis/SKILL.md"
+    },
+    {
+      "id": "agent-behavior-evaluation",
+      "path": "skills/agent-behavior-evaluation/SKILL.md"
+    },
+    {
+      "id": "test-design",
+      "path": "skills/test-design/SKILL.md"
+    },
+    {
+      "id": "code-review",
+      "path": "skills/code-review/SKILL.md"
+    },
+    {
+      "id": "performance-review",
+      "path": "skills/performance-review/SKILL.md"
+    },
+    {
+      "id": "security-review",
+      "path": "skills/security-review/SKILL.md"
+    },
+    {
+      "id": "release-review",
+      "path": "skills/release-review/SKILL.md"
+    },
+    {
+      "id": "local-delivery",
+      "path": "skills/local-delivery/SKILL.md"
+    },
+    {
+      "id": "skill-authoring",
+      "path": "skills/skill-authoring/SKILL.md"
+    },
+    {
+      "id": "technical-writing",
+      "path": "skills/technical-writing/SKILL.md"
+    },
+    {
+      "id": "product-writing",
+      "path": "skills/product-writing/SKILL.md"
+    },
+    {
+      "id": "office-documents",
+      "path": "skills/office-documents/SKILL.md"
+    },
+    {
+      "id": "pdf-workflow",
+      "path": "skills/pdf-workflow/SKILL.md"
+    },
+    {
+      "id": "presentation-design",
+      "path": "skills/presentation-design/SKILL.md"
+    },
+    {
+      "id": "bid-response-review",
+      "path": "skills/bid-response-review/SKILL.md"
+    },
+    {
+      "id": "spreadsheet-analysis",
+      "path": "skills/spreadsheet-analysis/SKILL.md"
+    },
+    {
+      "id": "data-cleaning",
+      "path": "skills/data-cleaning/SKILL.md"
+    },
+    {
+      "id": "data-query",
+      "path": "skills/data-query/SKILL.md"
+    },
+    {
+      "id": "data-visualization",
+      "path": "skills/data-visualization/SKILL.md"
+    },
+    {
+      "id": "data-validation",
+      "path": "skills/data-validation/SKILL.md"
+    }
+  ],
+  "catalogVersion": 2,
+  "plugins": [
+    {
+      "id": "product-methods",
+      "path": "plugins/product-methods/selfme-plugin.json"
+    },
+    {
+      "id": "design-studio",
+      "path": "plugins/design-studio/selfme-plugin.json"
+    },
+    {
+      "id": "software-engineering",
+      "path": "plugins/software-engineering/selfme-plugin.json"
+    },
+    {
+      "id": "quality-delivery",
+      "path": "plugins/quality-delivery/selfme-plugin.json"
+    },
+    {
+      "id": "documents",
+      "path": "plugins/documents/selfme-plugin.json"
+    },
+    {
+      "id": "data-analysis",
+      "path": "plugins/data-analysis/selfme-plugin.json"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+.running-message-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  min-height: 19px;
+  gap: 3px 8px;
+  color: var(--color-subtle);
+  font-size: 11px;
+}
+.running-message-receipt > .running-message-action {
+  min-height: 19px;
+  padding: 0 2px;
+  color: var(--color-accent);
+  font: inherit;
+}
+.running-message-receipt > .running-message-action:hover {
+  color: var(--color-text);
+}
+.running-message-receipt > .running-message-cancel {
+  width: 18px;
+  height: 18px;
+  margin-inline-start: -3px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--color-subtle);
+}
+.running-message-receipt > .running-message-cancel .ui-icon {
+  width: 12px;
+  height: 12px;
+}

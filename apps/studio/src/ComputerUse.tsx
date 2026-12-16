@@ -1,0 +1,373 @@
+import { ErrorNotice } from "./ErrorNotice.tsx";
+import { useRef, useState } from "react";
+import type { RendererCommand } from "../../../packages/contracts/src/contracts.ts";
+import type {
+  ComputerPermission,
+  ComputerSessionCommand,
+  ComputerSessionView,
+  ComputerUseView,
+} from "../../../packages/contracts/src/computer-use.ts";
+import { DesignIcon } from "./DesignIcon.tsx";
+import { SettingSelect } from "./SettingSelect.tsx";
+import { useT } from "./localization.tsx";
+import "./computer-use.css";
+
+type Command = (value: RendererCommand) => Promise<unknown>;
+const labels = { screen: "屏幕录制", input: "辅助功能" } as const;
+const permissionState = {
+  checking: "正在检查…",
+  granted: "已授权",
+  required: "需要授权",
+  unavailable: "暂不可用",
+} as const;
+
+function useComputerCommand(command: Command) {
+  const lock = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  async function send(value: RendererCommand) {
+    if (lock.current) return;
+    lock.current = true;
+    setPending(true);
+    setError("");
+    try {
+      await command(value);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      lock.current = false;
+      setPending(false);
+    }
+  }
+  return { pending, error, send };
+}
+
+function ComputerPermissionButton({
+  permission,
+  pending,
+  send,
+  className,
+}: {
+  permission: ComputerPermission;
+  pending: boolean;
+  send: Command;
+  className: string;
+}) {
+  const tr = useT();
+  return (
+    <button
+      type="button"
+      className={className}
+      disabled={pending}
+      aria-label={tr("打开{0}设置", tr(labels[permission]))}
+      onClick={() =>
+        void send({
+          type: "computer.permissions.open",
+          permission,
+        })
+      }
+    >
+      {tr("打开系统设置")}
+    </button>
+  );
+}
+
+export function ComputerSettings({
+  view,
+  command,
+}: {
+  view?: ComputerUseView;
+  command: Command;
+}) {
+  const tr = useT();
+  const { pending, error, send } = useComputerCommand(command);
+  return (
+    <section
+      className="settings-group computer-settings"
+      aria-label={tr("电脑操作设置")}
+    >
+      {view ? (
+        <>
+          <div className="ui-group">
+            {(["screen", "input"] as const).map((permission) => {
+              const state = view.permissions[permission];
+              const name =
+                view.platform === "darwin"
+                  ? labels[permission]
+                  : permission === "screen"
+                    ? "窗口捕获"
+                    : "鼠标和键盘";
+              return (
+                <div className="ui-setting-row" key={permission}>
+                  <div>
+                    <span className="ui-setting-title">{tr(name)}</span>
+                    <p className="ui-hint">
+                      {tr(
+                        permission === "screen"
+                          ? "查看本次选定的窗口。"
+                          : "在你确认后操作目标窗口。",
+                      )}
+                    </p>
+                  </div>
+                  <div className="computer-permission-state" data-state={state}>
+                    <span>
+                      {tr(
+                        view.platform === "win32" && state === "granted"
+                          ? "可用"
+                          : permissionState[state],
+                      )}
+                    </span>
+                    {state === "required" && view.platform === "darwin" && (
+                      <ComputerPermissionButton
+                        permission={permission}
+                        pending={pending}
+                        send={send}
+                        className="ui-button ui-button--ghost ui-button--small"
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="computer-settings-footer">
+            <button
+              type="button"
+              className="text-button"
+              disabled={pending}
+              onClick={() =>
+                void send({ type: "computer.permissions.refresh" })
+              }
+            >
+              {tr("检查权限")}
+            </button>
+          </div>
+        </>
+      ) : (
+        <p className="ui-hint">{tr("当前应用无法使用电脑操作。")}</p>
+      )}
+      {(error || view?.error) && (
+        <ErrorNotice
+          error={error || view?.error}
+          className="ui-error"
+          role="alert"
+        />
+      )}
+    </section>
+  );
+}
+
+export function ComputerSession({
+  view,
+  session,
+  command,
+}: {
+  view: ComputerUseView;
+  session: ComputerSessionView;
+  command: Command;
+}) {
+  const tr = useT();
+  const { pending, error, send } = useComputerCommand(command);
+  const [selected, setSelected] = useState("");
+  const { state, access } = session;
+  const target =
+    session.window?.title || session.window?.application || session.application;
+  const input = access === "control";
+  const required = (
+    ["screen", ...(input ? ["input" as const] : [])] as ComputerPermission[]
+  ).find((permission) => view.permissions[permission] === "required");
+  const selectedWindow =
+    session.windows.find((window) => window.id === selected) ??
+    (session.windows.length === 1 ? session.windows[0] : undefined);
+  const control = (action: ComputerSessionCommand["action"]) =>
+    send({
+      type: "computer.session.control",
+      action,
+      runId: session.runId,
+      sessionId: session.id,
+      revision: session.revision,
+      ...(action === "allow" && selectedWindow
+        ? { windowId: selectedWindow.id }
+        : {}),
+    });
+  const title = tr(
+    {
+      permission: "需要电脑操作权限",
+      confirm: input ? "允许操作窗口？" : "允许查看窗口？",
+      launch: "允许打开 {0}？",
+      launching: "正在打开 {0}…",
+      stop: "允许退出 {0}？",
+      stopping: "正在退出 {0}…",
+      foreground: "需要使用前台鼠标和键盘",
+      active: input ? "正在操作 {0}" : "正在查看 {0}",
+      resuming: "正在确认目标窗口…",
+      paused: "电脑操作已暂停",
+      handoff: "等你操作完再继续",
+    }[state],
+    target,
+  );
+  const inputNotice =
+    !session.applicationAction && input && view.platform === "win32"
+      ? tr("电脑操作将使用当前桌面的鼠标和键盘。")
+      : undefined;
+  const detail =
+    state === "permission"
+      ? required
+        ? tr(
+            "授予{0}权限后，回来确认「{1}」窗口。",
+            tr(labels[required]),
+            target,
+          )
+        : tr("正在核对「{0}」所需的权限。", target)
+      : state === "confirm" ||
+          (state === "launch" && !session.applicationAction)
+        ? tr("本轮 AI 工具会收到所选窗口的内容。")
+        : session.reason;
+  return (
+    <section
+      className="computer-session"
+      data-state={state}
+      aria-label={tr("电脑操作")}
+    >
+      <div className="computer-session-icon" aria-hidden="true">
+        {state === "resuming" ||
+        state === "launching" ||
+        state === "stopping" ? (
+          <span className="ui-spinner" />
+        ) : (
+          <DesignIcon name="ai-pointer" />
+        )}
+      </div>
+      <div className="computer-session-content">
+        <div role="status" aria-live="polite">
+          <div className="computer-session-title">{title}</div>
+          {state === "confirm" &&
+            selectedWindow &&
+            session.windows.length <= 1 && (
+              <p
+                className="computer-session-window"
+                title={selectedWindow.title}
+              >
+                {selectedWindow.title || selectedWindow.application}
+              </p>
+            )}
+          {detail && <p className="ui-hint">{tr(detail)}</p>}
+          {inputNotice && (state === "confirm" || state === "launch") && (
+            <p className="ui-hint">{inputNotice}</p>
+          )}
+        </div>
+        {state === "confirm" && session.windows.length > 1 && (
+          <SettingSelect
+            label={tr("目标窗口")}
+            value={selectedWindow?.id ?? ""}
+            disabled={pending}
+            options={[
+              { value: "", label: tr("选择窗口"), disabled: true },
+              ...session.windows.map((window) => ({
+                value: window.id,
+                label: window.title || window.application,
+              })),
+            ]}
+            onSelect={setSelected}
+          />
+        )}
+        <div className="computer-session-actions">
+          {state === "permission" && required && view.platform === "darwin" && (
+            <ComputerPermissionButton
+              permission={required}
+              pending={pending}
+              send={send}
+              className="ui-button ui-button--small"
+            />
+          )}
+          {state === "confirm" && (
+            <button
+              type="button"
+              className="ui-button ui-button--small"
+              disabled={pending || !selectedWindow}
+              onClick={() => void control("allow")}
+            >
+              {tr(input ? "允许操作" : "允许查看")}
+            </button>
+          )}
+          {state === "active" && (
+            <button
+              type="button"
+              className="ui-button ui-button--ghost ui-button--small"
+              disabled={pending}
+              onClick={() => void control("pause")}
+            >
+              <DesignIcon name="pause" />
+              {tr("暂停")}
+            </button>
+          )}
+          {state === "foreground" && (
+            <button
+              type="button"
+              className="ui-button ui-button--small"
+              disabled={pending}
+              onClick={() => void control("foreground")}
+            >
+              {tr("允许使用前台")}
+            </button>
+          )}
+          {state === "launch" && (
+            <button
+              type="button"
+              className="ui-button ui-button--small"
+              disabled={pending}
+              onClick={() => void control("launch")}
+            >
+              {tr(
+                session.applicationAction === "start"
+                  ? "打开应用"
+                  : "允许打开并操作",
+              )}
+            </button>
+          )}
+          {state === "stop" && (
+            <button
+              type="button"
+              className="ui-button ui-button--small"
+              disabled={pending}
+              onClick={() => void control("stop")}
+            >
+              {tr("退出应用")}
+            </button>
+          )}
+          {(state === "paused" || state === "handoff") && (
+            <button
+              type="button"
+              className="ui-button ui-button--small"
+              disabled={pending}
+              onClick={() => void control("resume")}
+            >
+              {tr("继续操作")}
+            </button>
+          )}
+          <button
+            type="button"
+            className="text-button"
+            disabled={pending}
+            onClick={() => void control("end")}
+          >
+            {tr(
+              [
+                "permission",
+                "confirm",
+                "foreground",
+                "launch",
+                "stop",
+              ].includes(state)
+                ? "取消"
+                : "结束操作",
+            )}
+          </button>
+        </div>
+        {error && (
+          <ErrorNotice error={error} className="ui-error" role="alert" />
+        )}
+      </div>
+    </section>
+  );
+}
