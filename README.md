@@ -93,7 +93,7 @@ You only need **one** of the tools below. No SelfMe account is required. Your to
 </picture>
 </p>
 
-1. **Open SelfMe.** Check [GitHub Releases](https://github.com/Q1D40/selfme/releases) for available builds and system requirements, or [run from source](#development).
+1. **Open SelfMe.** [Download SelfMe](https://selfme.ai/en/#get) and follow the [installation guide](https://selfme.ai/en/docs/install.html), or [run from source](#development).
 2. **Connect a tool.** In **Settings → AI tools**, select a tool and choose **Detect**. If it’s missing, choose **Install** where available. Use **Open in Terminal** to sign in if needed, then **Recheck** in SelfMe.
 3. **Start a conversation.** Ask for what you need. To work in an existing folder, create a project and link the folder. Future conversations in that project can draw on its context.
 
