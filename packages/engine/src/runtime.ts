@@ -4561,6 +4561,11 @@ export class Runtime extends EventEmitter {
             permission();
             if (original.computerPause || original.pausedForScreenLock) {
               const resumed = this.store.run(command.runId);
+              if (
+                resumed.computerPause &&
+                resumed.summary === resumed.computerPause
+              )
+                resumed.summary = "";
               delete resumed.computerPause;
               delete resumed.pausedForScreenLock;
               this.store.putRun(resumed);
@@ -11306,6 +11311,8 @@ export class Runtime extends EventEmitter {
           value.prompts = [];
           value.handoff = null;
           value.waitingForRunId = null;
+          if (value.computerPause && value.summary === value.computerPause)
+            value.summary = "";
           delete value.computerPause;
           delete value.pausedForScreenLock;
           delete value.nativeSessionIssue;
@@ -11434,6 +11441,8 @@ export class Runtime extends EventEmitter {
         value.error = null;
         value.handoff = null;
         value.prompts = [];
+        if (value.computerPause && value.summary === value.computerPause)
+          value.summary = "";
         delete value.computerPause;
         delete value.pausedForScreenLock;
         save?.(value);
@@ -12744,6 +12753,15 @@ export class Runtime extends EventEmitter {
       this.stopComputerTurn(context, run, SELFME_PROTECTED_TARGET);
       return;
     }
+    if (
+      nativeComputerPermission(request) &&
+      this.computerUse?.ownsWindow(run.id)
+    ) {
+      // A second, independent desktop controller must not inherit the
+      // selected window's consent, or prompt in the middle of a gesture.
+      this.client?.respond(request.id, { action: "decline", content: null });
+      return;
+    }
     if (request.method === "item/tool/call") {
       if (!context.turnId || context.interrupt || run.status !== "running") {
         this.client?.reject(request.id, "这项调用已不属于当前在途回合。");
@@ -12800,6 +12818,9 @@ export class Runtime extends EventEmitter {
             ...(error ? { text: error } : {}),
             ...(windowOperation && result
               ? { verified: result.verified === true }
+              : {}),
+            ...(result?.hover
+              ? { result: { structuredContent: { hover: result.hover } } }
               : {}),
             ...(computerRepeat
               ? { result: { structuredContent: { repeat: computerRepeat } } }
@@ -13123,7 +13144,10 @@ export class Runtime extends EventEmitter {
           computerRecord = {
             id: "selfme-computer:" + invocation.id,
             operation: operation.operation,
-            kind: operation.action?.kind,
+            kind:
+              operation.operation === "act" && operation.action?.durationMs
+                ? "hover"
+                : operation.action?.kind,
           };
           const repetition = operation.repeat
             ? Promise.withResolvers<void>()
@@ -13751,7 +13775,8 @@ export class Runtime extends EventEmitter {
         } else throw new Error("SelfMe 尚未提供这个工具。");
         this.capabilityRegistry.completeCall(
           invocation.id,
-          true,
+          !computerRecord ||
+            (value as Record<string, unknown>).performed !== false,
           computerRecord ? { operation: computerRecord.operation } : value,
         );
         this.client?.respond(request.id, {
@@ -13781,6 +13806,9 @@ export class Runtime extends EventEmitter {
             ? "interrupted"
             : "failed",
           errorText(error),
+          typeof failure === "object" && failure && "hover" in failure
+            ? { hover: failure.hover }
+            : undefined,
         );
         if (
           computerRecord &&

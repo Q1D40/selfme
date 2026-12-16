@@ -242,6 +242,24 @@ test("existing MiniMax task results and interrupted timed clicks remain readable
       { status: "interrupted" },
     ),
   );
+  const interruptedHover = activityAction(
+    item(
+      "dynamicToolCall",
+      {
+        tool: "selfme_computer",
+        arguments: { operation: "act", kind: "hover" },
+        success: false,
+        result: {
+          structuredContent: {
+            hover: { completed: false, durationMs: 300000, elapsedMs: 21400 },
+          },
+        },
+      },
+      { status: "interrupted" },
+    ),
+  );
+  assert.equal(interruptedHover.label, "持续悬停 · 0:21 / 5:00");
+  assert.equal(interruptedHover.status, "interrupted");
   assert.equal(stopped.label, "连续点击窗口控件 · 5/20");
   assert.equal(stopped.status, "interrupted");
 });

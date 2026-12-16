@@ -617,6 +617,46 @@ for (const { tool, reason } of computerStops) {
       };
       await control("allow");
       const original = (await payload("open")).sessionId;
+      client.emit("request", {
+        id: "overlapping-cua",
+        method: "mcpServer/elicitation/request",
+        params: {
+          threadId,
+          turnId: firstTurn,
+          serverName: "cua_repl",
+          mode: "form",
+          message: "Allow desktop access?",
+          requestedSchema: { type: "object", properties: {} },
+        },
+      });
+      assert.deepEqual(await result("overlapping-cua"), {
+        action: "decline",
+        content: null,
+      });
+      assert.equal(current().prompts.length, 0);
+      assert.equal(session()?.id, original);
+      if (tool === "dsh") {
+        client.emit("request", {
+          id: "overlapping-dsh",
+          method: "mcpServer/elicitation/request",
+          params: {
+            threadId,
+            turnId: firstTurn,
+            serverName: "DeepSeek Harness",
+            selfmeAgentSource: "dsh",
+            computerConsent: {
+              field: "cua-app-access",
+              target: "Fixture",
+              choices: [{ value: "yes", label: "Allow once", allows: true }],
+            },
+          },
+        });
+        assert.deepEqual(await result("overlapping-dsh"), {
+          action: "decline",
+          content: null,
+        });
+        assert.equal(session()?.id, original);
+      }
       call("look", "observe", { sessionId: original, screenshot: false });
       const first = await payload("look");
       const writable = runtime.store.run(runId);
@@ -691,8 +731,25 @@ for (const { tool, reason } of computerStops) {
       await until(
         () => current().status === "running" && current().turnId !== firstTurn,
       );
-      call("rebind", "open", open);
-      const rebound = (await payload("rebind")).sessionId;
+      assert.notEqual(current().summary, COMPUTER_PAUSED_BY_LOCK);
+      if (screenLock) {
+        call("old-session-act", "act", {
+          sessionId: original,
+          observationId: first.observationId,
+          action: { kind: "key", key: "b" },
+        });
+        const ignored = await payload("old-session-act");
+        assert.equal(ignored.performed, false);
+        assert.equal(ignored.observeAgain, true);
+        assert.equal(actions, 1);
+        call("rebind", "observe", { sessionId: original, screenshot: false });
+      } else call("rebind", "open", open);
+      const reboundResult = await payload("rebind");
+      const rebound = reboundResult.sessionId;
+      if (screenLock) {
+        assert.equal(reboundResult.resumed, true);
+        assert.notEqual(reboundResult.observationId, first.observationId);
+      }
       assert.notEqual(rebound, original);
       call("stale", "act", {
         sessionId: rebound,

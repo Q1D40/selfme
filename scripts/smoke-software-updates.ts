@@ -303,8 +303,8 @@ try {
     manifest,
     new RegExp(`version: ${targetVersion.replaceAll(".", "\\.")}`),
   );
-  // Both ends of this native-updater exercise are disposable. The regular
-  // development and release builds only use browser downloads.
+  // Both ends of this native-updater exercise are disposable. Direct
+  // releases use the signed installer path and have their own smoke test.
   const baseline = path.join(scratch, "native-base");
   await builder.build({
     projectDir: root,

@@ -1,5 +1,5 @@
 import { ErrorNotice } from "./ErrorNotice.tsx";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { RendererCommand } from "../../../packages/contracts/src/contracts.ts";
 import type {
   ComputerPermission,
@@ -148,7 +148,7 @@ export function ComputerSettings({
                       view.permissionRequests?.[permission] === "retried" && (
                         <p className="ui-hint computer-recovery">
                           {tr(
-                            "若已开启，请退出并重开应用。仍无效时，在系统设置中移除此应用，再回来请求授权。",
+                            "开启后会自动检查。若仍未生效，请按系统提示退出并重新打开 SelfMe。",
                           )}
                         </p>
                       )}
@@ -203,6 +203,26 @@ export function ComputerSettings({
         />
       )}
     </section>
+  );
+}
+
+function HoverCountdown({ until }: { until: number }) {
+  const tr = useT();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 500);
+    return () => clearInterval(timer);
+  }, [until]);
+  const seconds = Math.max(0, Math.ceil((until - now) / 1000));
+  return (
+    <p className="ui-hint" role="timer">
+      {seconds
+        ? tr(
+            "正在悬停，剩余 {0}",
+            `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`,
+          )
+        : tr("正在核对悬停结果…")}
+    </p>
   );
 }
 
@@ -319,6 +339,9 @@ export function ComputerSession({
             ]}
             onSelect={setSelected}
           />
+        )}
+        {state === "active" && session.hoverUntil && (
+          <HoverCountdown until={session.hoverUntil} />
         )}
         <div className="computer-session-actions">
           {state === "permission" && required && view.platform === "darwin" && (

@@ -303,11 +303,135 @@
 .update-action {
   margin-left: auto;
 }
-.update-release,
-.update-download {
-  margin-left: 0;
-}
 .tools-update-replay {
   justify-self: start;
   margin-left: -8px;
+}
+
+.update-settings .update-download-meta b {
+  margin-right: 12px;
+  font-weight: 550;
+  color: var(--color-text);
+}
+.update-download-meta {
+  flex-wrap: wrap;
+  gap: 5px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.update-download {
+  gap: 6px;
+}
+.update-release-meta > span + span::before {
+  content: "·";
+  margin-left: -8px;
+  margin-right: 6px;
+}
+.update-details .update-status > div {
+  min-width: 0;
+}
+.update-details .update-status .ui-hint {
+  overflow-wrap: anywhere;
+}
+.update-settings .update-status .error-diagnostic {
+  max-width: 100%;
+}
+.ui-dialog.release-notes-dialog {
+  --notes-gutter: clamp(18px, 3vw, 26px);
+  width: min(572px, calc(100vw - 36px));
+  max-height: min(720px, calc(100dvh - 64px));
+  border-radius: var(--radius-group);
+  overflow: hidden;
+}
+.ui-dialog.release-notes-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.release-notes-dialog .ui-dialog-header {
+  padding: 20px var(--notes-gutter) 18px;
+  flex: 0 0 auto;
+  align-items: flex-start;
+  gap: 16px;
+}
+.release-notes-dialog .ui-dialog-header h2 {
+  font-size: 17px;
+  line-height: 1.4;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.release-notes-dialog .ui-dialog-header time {
+  display: block;
+  font-size: 12px;
+  color: var(--color-muted);
+  margin-top: 4px;
+}
+.release-notes-dialog .ui-dialog-header .ui-icon-button {
+  margin: -3px -7px 0 0;
+}
+.release-notes-dialog .release-notes-content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  padding: 20px var(--notes-gutter) 24px;
+  color: var(--color-text);
+  line-height: 1.75;
+  font-size: 13px;
+  outline-offset: -3px;
+}
+.release-notes-content :is(h2, h3, h4) {
+  margin: 22px 0 7px;
+  line-height: 1.5;
+  font-size: 14px;
+  font-weight: 600;
+}
+.release-notes-content :is(p, ul, ol, blockquote) {
+  margin: 0 0 12px;
+}
+.release-notes-content :is(ul, ol) {
+  padding-inline-start: 1.35em;
+}
+.release-notes-content li + li {
+  margin-top: 7px;
+}
+.release-notes-content li::marker {
+  color: var(--color-subtle);
+}
+.release-notes-content li p {
+  margin: 0;
+}
+.release-notes-content code {
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
+.release-notes-content > :first-child {
+  margin-top: 0;
+}
+.release-notes-content > :last-child {
+  margin-bottom: 0;
+}
+.release-notes-dialog footer {
+  flex: 0 0 auto;
+  border-top: 1px solid var(--color-line);
+  padding: 13px var(--notes-gutter) 14px;
+}
+.release-notes-dialog footer .update-github {
+  margin: 0;
+  line-height: 1.6;
+}
+@container (max-width:410px) {
+  .update-release,
+  .update-download {
+    margin-left: 0;
+  }
+  .app-settings-page .update-card-header {
+    gap: 12px;
+  }
+  .app-settings-page .update-card {
+    padding: 16px;
+  }
+  .app-settings-page .update-action {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+  }
 }

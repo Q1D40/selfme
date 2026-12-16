@@ -68,6 +68,29 @@ interface Observation {
   window: NativeComputerWindow;
   elements: Map<string, NativeComputerElement>;
 }
+interface HoverProgress {
+  durationMs: number;
+  elapsedMs: number;
+  completed: boolean;
+}
+class HoverStopped extends ComputerDriverError {
+  constructor(
+    message: string,
+    readonly hover: HoverProgress,
+  ) {
+    super("work_stopped", message);
+  }
+
+  override result() {
+    return {
+      ...super.result(),
+      performed: false,
+      observeAgain: true,
+      hover: this.hover,
+    };
+  }
+}
+
 interface Session {
   view: ComputerSessionView;
   owner: ComputerOwner;
@@ -82,6 +105,8 @@ interface Session {
   busy: boolean;
   repeating?: AbortController;
   repeated?: true;
+  hovering?: AbortController;
+  hover?: HoverProgress;
   checkingFocus?: boolean;
   admission: Promise<ComputerResult>;
   accept(value: ComputerResult): void;
@@ -89,6 +114,9 @@ interface Session {
   waiting: Set<() => void>;
 }
 interface PausedWindow {
+  sessionId: string;
+  applicationRun?: ApplicationRun;
+  hover?: HoverProgress;
   scopeKey: string;
   query: string;
   title?: string;
@@ -118,6 +146,8 @@ export class ComputerUseService {
   private nativeActions = new Map<string, Promise<void>>();
   private pausedWindows = new Map<string, PausedWindow>();
   private checking?: Promise<void>;
+  private recheck?: NodeJS.Timeout;
+  private closed = false;
   private timer?: NodeJS.Timeout;
   private locked = false;
   private lockRevision = 0;
@@ -152,6 +182,7 @@ export class ComputerUseService {
   async setScreenLocked(locked: boolean) {
     if (locked === this.locked) return;
     this.locked = locked;
+    clearTimeout(this.recheck);
     this.lockRevision++;
     if (!locked) {
       this.publish();
@@ -168,8 +199,8 @@ export class ComputerUseService {
     } else this.publish();
   }
 
-  refresh(): Promise<void> {
-    if (this.locked) return Promise.resolve();
+  refresh(attempt = 0): Promise<void> {
+    if (this.closed || this.locked) return Promise.resolve();
     if (this.systemPrompt) {
       // The native helper processes requests serially. Do not queue a short
       // preflight timeout behind a system dialog that is awaiting a person.
@@ -177,6 +208,7 @@ export class ComputerUseService {
       return Promise.resolve();
     }
     if (this.checking) return this.checking;
+    clearTimeout(this.recheck);
     const revision = this.lockRevision;
     this.checking = (async () => {
       try {
@@ -217,9 +249,29 @@ export class ComputerUseService {
         this.checking = undefined;
         this.publish();
         if (!this.locked && revision !== this.lockRevision) void this.refresh();
+        else this.schedulePermissionCheck(attempt);
       }
     })();
     return this.checking;
+  }
+
+  // Settings may regain focus before macOS has propagated a new decision.
+  // Only recheck an outstanding user grant. Never reset or re-prompt on a timer.
+  private schedulePermissionCheck(attempt: number) {
+    const wait = [500, 1200, 2500][attempt];
+    if (
+      wait === undefined ||
+      this.closed ||
+      this.locked ||
+      this.asking ||
+      this.driver.platform !== "darwin" ||
+      this.error ||
+      (!this.permissionRequests.screen && !this.permissionRequests.input)
+    )
+      return;
+    clearTimeout(this.recheck);
+    this.recheck = setTimeout(() => void this.refresh(attempt + 1), wait);
+    this.recheck.unref();
   }
 
   private requestMissingPermission(session: Session) {
@@ -259,6 +311,7 @@ export class ComputerUseService {
   ) {
     const revision = this.lockRevision;
     const checking = this.checking;
+    clearTimeout(this.recheck);
     this.asking = permission;
     this.publish();
     let granted = false;
@@ -297,7 +350,7 @@ export class ComputerUseService {
     if (refresh) {
       await checking;
       if (!session || this.current(session)) await this.refresh();
-    }
+    } else this.schedulePermissionCheck(0);
   }
 
   private hasPermission(access: ComputerAccess) {
@@ -346,6 +399,7 @@ export class ComputerUseService {
       );
       if (match) {
         session.view.inputMode = grant.inputMode;
+        session.hover = grant.hover;
         await this.bind(session, match);
         return;
       }
@@ -471,6 +525,51 @@ export class ComputerUseService {
     )
       return this.prepareApplicationAction(owner, call);
     if (call.operation === "open") return this.open(owner, call);
+    const grant = this.pausedWindows.get(owner.runId);
+    if (
+      !this.session &&
+      grant?.armed &&
+      !grant.adjustment &&
+      grant.sessionId === call.sessionId &&
+      grant.scopeKey === owner.scopeKey &&
+      (!call.access || call.access === grant.access) &&
+      (!call.application ||
+        [grant.query, grant.window.application, grant.app?.name].includes(
+          call.application,
+        )) &&
+      (!call.window ||
+        [grant.title, grant.window.title].includes(call.window)) &&
+      (grant.access === "observe" || owner.allowControl)
+    ) {
+      // Reattach only to observe. Old coordinates, refs and observations
+      // cannot authorize input even when the same window is still present.
+      if (call.operation === "observe") {
+        const admission = await this.open(owner, {
+          operation: "open",
+          access: grant.access,
+          window: grant.title,
+          ...(grant.applicationRun
+            ? { applicationRunId: grant.applicationRun.id }
+            : { application: grant.query }),
+        });
+        const result = await this.call(owner, {
+          operation: "observe",
+          sessionId: admission.value.sessionId,
+          screenshot: call.screenshot,
+        });
+        return { ...result, value: { ...result.value, resumed: true } };
+      }
+      if (["act", "repeat", "closeWindow"].includes(call.operation))
+        return {
+          value: {
+            performed: false,
+            observeAgain: true,
+            sessionId: grant.sessionId,
+            reason:
+              "任务已恢复。请用原会话标识重新观察窗口，再根据新结果决定下一步。",
+          },
+        };
+    }
     const session = this.session;
     if (
       !session ||
@@ -583,6 +682,7 @@ export class ComputerUseService {
       }
       if (
         call.operation !== "repeat" &&
+        !(error instanceof HoverStopped) &&
         this.current(session) &&
         ["foreground", "paused", "handoff"].includes(session.view.state)
       ) {
@@ -672,6 +772,7 @@ export class ComputerUseService {
       const session = this.session;
       if (
         session.owner.runId === owner.runId &&
+        session.owner.scopeKey === owner.scopeKey &&
         !session.view.applicationAction &&
         session.applicationQuery === query &&
         (!call.applicationRunId ||
@@ -880,7 +981,10 @@ export class ComputerUseService {
         }
         await delay(240);
       }
-      throw Error("应用已打开，但还没有可用窗口。");
+      throw new ComputerDriverError(
+        "window_unavailable",
+        "应用已打开，但还没有可用窗口。请打开目标窗口后再试。",
+      );
     } catch (error) {
       if (this.current(session) && session.view.state === "launching")
         this.end(
@@ -961,6 +1065,7 @@ export class ComputerUseService {
       value: {
         sessionId: session.view.id,
         window: session.view.window,
+        windowTool: "selfme_computer",
         access: session.view.access,
         ...(session.applicationRun
           ? { applicationRunId: session.applicationRun.id }
@@ -995,6 +1100,8 @@ export class ComputerUseService {
   ) {
     session.observation = undefined;
     session.repeating?.abort();
+    session.hovering?.abort();
+    delete session.view.hoverUntil;
     this.clearPointer();
     this.transition(session, state, reason);
   }
@@ -1009,12 +1116,25 @@ export class ComputerUseService {
     await session.owner.interrupt?.(reason, reuseWindow);
   }
 
+  ownsWindow(runId: string) {
+    const session = this.session;
+    return (
+      !!session &&
+      session.owner.runId === runId &&
+      !session.view.applicationAction &&
+      this.current(session)
+    );
+  }
+
   preparePause(runId: string, reason: string, reuseWindow: boolean) {
     const session = this.session;
     this.pausedWindows.delete(runId);
     if (session?.owner.runId !== runId) return false;
     if (reuseWindow && session.owner.scopeKey && session.window?.instance) {
       this.pausedWindows.set(runId, {
+        sessionId: session.view.id,
+        applicationRun: session.applicationRun,
+        hover: session.hover,
         scopeKey: session.owner.scopeKey,
         query: session.applicationQuery,
         title: session.title,
@@ -1140,8 +1260,11 @@ export class ComputerUseService {
       value: {
         sessionId: session.view.id,
         observationId: id,
+        ...(session.hover ? { lastHover: session.hover } : {}),
         window: session.view.window,
         coordinates: "normalized window coordinates",
+        guidance:
+          "Continue in selfme_computer only. Use a control ref or normalized point. For timed hover, use action.kind=move with durationMs. Do not use native CUA, shell, or sleep scripts.",
         width: result.width,
         height: result.height,
         elements: [...elements].map(
@@ -1223,6 +1346,15 @@ export class ComputerUseService {
     );
     this.assertRevision(session, revision);
     this.showActionPointer(result, action.kind);
+    if (action.kind === "move" && action.durationMs)
+      return this.holdPointer(
+        session,
+        revision,
+        observation.window,
+        element,
+        result,
+        action.durationMs,
+      );
     return {
       value: {
         performed: true,
@@ -1231,6 +1363,100 @@ export class ComputerUseService {
         observeAgain: true,
       },
     };
+  }
+
+  private async holdPointer(
+    session: Session,
+    revision: number,
+    window: NativeComputerWindow,
+    element: NativeComputerElement | undefined,
+    result: NativeComputerResult,
+    durationMs: number,
+  ): Promise<ComputerResult> {
+    const controller = new AbortController();
+    const progress: HoverProgress = {
+      durationMs,
+      elapsedMs: 0,
+      completed: false,
+    };
+    session.hovering = controller;
+    session.hover = progress;
+    // The duration starts with the first confirmed sample, not dispatch.
+    // Never move back automatically if the user takes the mouse.
+    let started: number | undefined;
+    let previous: number | undefined;
+    let reason = "悬停已中断，请重新确认目标位置。";
+    try {
+      if (!result.point) throw Error(reason);
+      while (true) {
+        await delay(
+          started === undefined
+            ? 65
+            : Math.min(250, durationMs - progress.elapsedMs),
+          undefined,
+          { signal: controller.signal },
+        );
+        this.assertRevision(session, revision);
+        this.requireUnlocked();
+        const state = await this.driver.call<{
+          focused: boolean;
+          pointerAtTarget?: boolean;
+        }>({
+          operation: "state",
+          window,
+          checkFocus: true,
+          trackPointer: true,
+          pointer: result.point,
+          element,
+        });
+        this.assertRevision(session, revision);
+        const now = performance.now();
+        if (
+          !state.focused ||
+          !state.pointerAtTarget ||
+          (previous !== undefined && now - previous > 2000)
+        ) {
+          if (!state.focused) reason = "目标窗口已失焦，电脑操作已暂停。";
+          else if (!state.pointerAtTarget)
+            reason = "鼠标已离开目标位置，悬停已暂停。";
+          throw Error(reason);
+        }
+        previous = now;
+        if (started === undefined) {
+          started = now;
+          session.view.hoverUntil = Date.now() + durationMs;
+          this.publish();
+        }
+        progress.elapsedMs = Math.min(durationMs, Math.floor(now - started));
+        if (progress.elapsedMs >= durationMs) break;
+      }
+      progress.completed = true;
+      return {
+        value: {
+          performed: true,
+          operation: "move",
+          hover: progress,
+          verified: true,
+          observeAgain: true,
+        },
+      };
+    } catch (error) {
+      if (
+        controller.signal.aborted ||
+        !this.current(session) ||
+        session.view.revision !== revision
+      )
+        reason = session.view.reason ?? "悬停已中断，请重新确认目标位置。";
+      else {
+        if (error instanceof ComputerDriverError) reason = error.message;
+        await this.interrupt(session, "handoff", reason);
+      }
+      throw new HoverStopped(reason, progress);
+    } finally {
+      session.hovering = undefined;
+      delete session.view.hoverUntil;
+      if (this.current(session)) this.publish();
+    }
   }
 
   private performAction(
@@ -1438,10 +1664,14 @@ export class ComputerUseService {
       const result = await this.driver.call<{
         focused: boolean;
         pointerVisible?: boolean;
+        pointerAtTarget?: boolean;
       }>({
         operation: "state",
         window: session.window,
         checkFocus: foreground,
+        ...(foreground && target?.mode === "hover"
+          ? { trackPointer: true }
+          : {}),
         pointer: target && { x: target.x, y: target.y },
       });
       if (!this.current(session) || revision !== session.view.revision) return;
@@ -1450,7 +1680,10 @@ export class ComputerUseService {
         this.pointerTarget === target &&
         result.pointerVisible !== undefined
       ) {
-        const visible = result.pointerVisible ? target : null;
+        const visible =
+          result.pointerVisible && result.pointerAtTarget !== false
+            ? target
+            : null;
         if (this.pointer !== visible) {
           this.pointer = visible;
           this.publish();
@@ -1487,6 +1720,8 @@ export class ComputerUseService {
     if (this.session !== session) return;
     this.session = undefined;
     session.repeating?.abort();
+    session.hovering?.abort();
+    delete session.view.hoverUntil;
     clearInterval(this.timer);
     this.timer = undefined;
     this.clearPointer();
@@ -1497,6 +1732,8 @@ export class ComputerUseService {
   }
 
   close() {
+    this.closed = true;
+    clearTimeout(this.recheck);
     if (this.session) this.end(this.session, "应用正在退出。");
     this.driver.close();
     this.pausedWindows.clear();

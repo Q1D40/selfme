@@ -1,14 +1,12 @@
-import {
-  localizedReleaseNotes,
-  selfMeRepository,
-} from "../../../packages/contracts/src/desktop-release.ts";
+import { selfMeRepository } from "../../../packages/contracts/src/desktop-release.ts";
 import { useLocale, useT } from "./localization.tsx";
 import { ErrorNotice } from "./ErrorNotice.tsx";
 import "./software-updates.css";
-import { useEffect, useRef, useState } from "react";
+import { useMemo, useEffect, useRef, useState } from "react";
 import { useAppClient } from "./runtime.tsx";
 import { DesignIcon } from "./DesignIcon.tsx";
-import { Markdown } from "./components.tsx";
+import ReactMarkdown from "react-markdown";
+import { updateCopy } from "../../../packages/contracts/src/update-copy.ts";
 import { useConfirmation } from "./OrganizationDialogs.tsx";
 import type {
   SoftwareUpdateClient,
@@ -38,12 +36,11 @@ export function SoftwareUpdateNotice({
     [dismissed, setDismissed] = useState<string | null>(null);
   const visible = [
     "available",
-    "downloading",
     "ready",
     "download-error",
     "install-error",
   ].includes(view.status);
-  const noticeKey = `${view.version}:${view.status === "ready" ? "ready" : view.status === "install-error" ? "install-error" : "available"}`;
+  const noticeKey = `${view.version}:${view.status === "ready" ? "ready" : view.status.endsWith("-error") ? view.status : "available"}`;
   useEffect(() => {
     if (!visible) setDismissed(null);
     else if (onUpdatePage) setDismissed(noticeKey);
@@ -60,14 +57,18 @@ export function SoftwareUpdateNotice({
             ? tr("更新已准备就绪")
             : view.status === "install-error"
               ? tr("更新未能安装")
-              : tr("SelfMe 有新版本")}
+              : view.status === "download-error"
+                ? tr("未能下载更新")
+                : tr("SelfMe 有新版本")}
         </h2>
         <p>
           {view.status === "ready"
             ? tr("可以在方便时重启安装。")
             : view.status === "install-error"
               ? tr("当前版本保持不变，可稍后重试。")
-              : tr("版本 ") + view.version}
+              : view.status === "download-error"
+                ? tr("可以重试下载，或前往 GitHub 手动安装。")
+                : tr("版本 ") + view.version}
         </p>
         <div className="update-notice-actions">
           <button
@@ -108,21 +109,33 @@ export function SoftwareUpdates({
     [actionError, setActionError] = useState(""),
     dialog = useRef<HTMLDialogElement>(null);
   const locale = useLocale();
-  const body = view.manual
-    ? localizedReleaseNotes(view.notes, locale)
-    : view.notes;
-  const summary = view.manual
-    ? body
-        .split(/\r?\n/)
-        .find((line) => line.trim())
-        ?.replace(/^#{1,6}\s+/, "")
-        .slice(0, 240) || view.summary
-    : view.summary;
+  const { platform } = useAppClient();
+  const { body, summary } = useMemo(
+    () => updateCopy(view.notes, locale, platform),
+    [view.notes, locale, platform],
+  );
+  const date =
+    view.publishedAt &&
+    /^\d{4}-\d{2}-\d{2}$/.test(view.publishedAt) &&
+    Number.isFinite(Date.parse(view.publishedAt))
+      ? new Intl.DateTimeFormat(locale, {
+          year: "numeric",
+          month: "short",
+          day: "numeric",
+          timeZone: "UTC",
+        }).format(new Date(view.publishedAt))
+      : view.publishedAt;
+  const exactRelease = /^\d+\.\d+\.\d+$/.test(view.version)
+    ? selfMeRepository + "/releases/tag/v" + view.version
+    : selfMeRepository + "/releases";
   const { confirm, confirmation } = useConfirmation();
   useEffect(() => {
-    if (notes) dialog.current?.showModal();
-    else dialog.current?.close();
+    if (notes) {
+      dialog.current?.showModal();
+      dialog.current?.querySelector(".ui-dialog-body")?.scrollTo(0, 0);
+    } else dialog.current?.close();
   }, [notes]);
+  const verifying = view.status === "downloading" && view.progress >= 100;
   const loading = ["checking", "downloading", "installing"].includes(
       view.status,
     ),
@@ -183,7 +196,9 @@ export function SoftwareUpdates({
               : view.status === "available"
                 ? "发现新版本"
                 : view.status === "downloading"
-                  ? "正在下载更新"
+                  ? verifying
+                    ? "正在校验更新"
+                    : "正在下载更新"
                   : view.status === "ready"
                     ? "更新已准备就绪"
                     : view.status === "check-error"
@@ -194,7 +209,7 @@ export function SoftwareUpdates({
   const label =
     view.status === "available"
       ? view.manual
-        ? "下载新版"
+        ? "在浏览器下载"
         : "下载更新"
       : view.status === "ready" || view.status === "install-error"
         ? "重启更新"
@@ -205,7 +220,9 @@ export function SoftwareUpdates({
             : view.status === "checking"
               ? "正在检查"
               : view.status === "downloading"
-                ? "正在下载"
+                ? verifying
+                  ? "正在校验更新"
+                  : "正在下载"
                 : view.status === "check-error"
                   ? "重试"
                   : "检查更新";
@@ -245,7 +262,7 @@ export function SoftwareUpdates({
               ) : (
                 <DesignIcon
                   name={
-                    view.status === "ready"
+                    view.status === "ready" || view.status === "install-error"
                       ? "refresh"
                       : hasRelease
                         ? "download"
@@ -258,7 +275,7 @@ export function SoftwareUpdates({
           </header>
           {view.status !== "idle" && (
             <div className="update-details">
-              <div className="update-status">
+              <div className="update-status" aria-live="polite">
                 <span className="update-status-mark" aria-hidden="true">
                   {loading ? (
                     <span className="ui-spinner" />
@@ -283,7 +300,7 @@ export function SoftwareUpdates({
                       detail={view.errorDetail}
                       role="status"
                     />
-                  ) : (
+                  ) : view.status === "downloading" ? null : (
                     <p className="ui-hint">
                       {view.status === "unpublished"
                         ? tr("发布新版本后，可在这里检查与获取更新。")
@@ -297,7 +314,8 @@ export function SoftwareUpdates({
                                 ? tr(
                                     "安装包将通过浏览器下载。请在工作结束后退出 SelfMe，再安装新版。",
                                   )
-                                : summary}
+                                : summary ||
+                                  tr("下载完成后，可在方便时重启更新。")}
                     </p>
                   )}
                   {(view.status.endsWith("-error") ||
@@ -320,9 +338,10 @@ export function SoftwareUpdates({
                 <div className="update-release">
                   <div className="update-release-meta">
                     <code>SelfMe {view.version}</code>
-                    <span>{view.publishedAt}</span>
+                    <span>{date}</span>
+                    {view.sizeMB > 0 && <span>{view.sizeMB} MB</span>}
                   </div>
-                  <p>{summary}</p>
+                  {view.manual && summary && <p>{summary}</p>}
                   <button
                     type="button"
                     className="ui-button ui-button--ghost ui-button--small update-notes-link"
@@ -343,6 +362,7 @@ export function SoftwareUpdates({
                   />
                   <div className="update-download-meta">
                     <span>
+                      <b>{Math.floor(view.progress)}%</b>
                       {Math.round(
                         (view.transferred ??
                           (view.sizeMB * 1024 * 1024 * view.progress) / 100) /
@@ -405,7 +425,19 @@ export function SoftwareUpdates({
         />
       </section>
       <dialog
-        className="ui-dialog"
+        className="ui-dialog release-notes-dialog"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            const box = event.currentTarget.getBoundingClientRect();
+            if (
+              event.clientX < box.left ||
+              event.clientX > box.right ||
+              event.clientY < box.top ||
+              event.clientY > box.bottom
+            )
+              setNotes(false);
+          }
+        }}
         ref={dialog}
         aria-labelledby="update-notes-title"
         onCancel={(e) => {
@@ -414,7 +446,10 @@ export function SoftwareUpdates({
         }}
       >
         <header className="ui-dialog-header">
-          <h2 id="update-notes-title">SelfMe {view.version}</h2>
+          <div>
+            <h2 id="update-notes-title">SelfMe {view.version}</h2>
+            {date && <time dateTime={view.publishedAt}>{date}</time>}
+          </div>
           <button
             type="button"
             className="ui-icon-button"
@@ -424,9 +459,41 @@ export function SoftwareUpdates({
             <DesignIcon name="x" />
           </button>
         </header>
-        <div className="ui-dialog-body">
-          <Markdown text={body || summary} />
+        <div className="ui-dialog-body release-notes-content" tabIndex={0}>
+          {notes && (
+            <ReactMarkdown
+              skipHtml
+              allowedElements={[
+                "p",
+                "strong",
+                "em",
+                "code",
+                "ul",
+                "ol",
+                "li",
+                "h2",
+                "h3",
+                "h4",
+                "br",
+                "blockquote",
+              ]}
+              unwrapDisallowed
+            >
+              {body || summary || view.summary}
+            </ReactMarkdown>
+          )}
         </div>
+        <footer>
+          <a
+            className="update-github"
+            href={exactRelease}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            {tr("在 GitHub 查看完整说明")}
+            <DesignIcon name="external" />
+          </a>
+        </footer>
       </dialog>
       {confirmation}
     </>

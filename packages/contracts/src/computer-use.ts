@@ -54,6 +54,7 @@ export interface ComputerSessionView {
   applicationAction?: "start" | "stop";
   state: ComputerSessionState;
   inputMode?: "window" | "foreground";
+  hoverUntil?: number;
   reason?: string;
 }
 
@@ -117,9 +118,19 @@ export const computerUseCommands = [
 const point = z
   .object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) })
   .strict();
+export const MAX_COMPUTER_HOVER_MS = 600_000;
 export const computerActionSchema = z
   .object({
     kind: z.enum(["click", "move", "drag", "scroll", "type", "key"]),
+    durationMs: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_COMPUTER_HOVER_MS)
+      .describe(
+        "For move only. Monitor continuous hover for this many milliseconds, up to ten minutes. Five minutes = 300000.",
+      )
+      .optional(),
     ref: z.string().min(1).max(80).optional(),
     point: point.optional(),
     destination: point.optional(),
@@ -132,7 +143,11 @@ export const computerActionSchema = z
     deltaX: z.number().int().min(-1080).max(1080).optional(),
     deltaY: z.number().int().min(-1080).max(1080).optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (action) => action.durationMs === undefined || action.kind === "move",
+    "只有移动鼠标时可以指定悬停时长。",
+  );
 export type ComputerAction = z.infer<typeof computerActionSchema>;
 
 export const MAX_COMPUTER_REPEAT_MS = 60_000;
@@ -281,7 +296,7 @@ export const COMPUTER_USE_TOOLS = [
     type: "function",
     name: "selfme_computer",
     description:
-      "Use for a user-requested desktop application task if suitable native Computer Use is unavailable or the user requests SelfMe. SelfMe and SelfMe Dev are protected targets. Never attempt to operate them, switch to a substitute app, or use shell scripts or the system pointer to work around a failed window action. A native denial, unanswered prompt or handoff is not unavailability. find checks installed apps by name, common short name, system ID or full application path. Exact matches take priority. If several apps match, ask the user which one they mean before starting or controlling an app. Results include available location, version and running information. For SelfMe-managed app work, startApplication opens or reuses just the app with confirmation for a new launch and returns an applicationRunId plus distinct process and window readiness. applicationStatus checks that record, and find can recover it in the same conversation. stopApplication requests a normal exit of an instance started and tracked by SelfMe after the user asks to exit it. Check whether it actually stopped. open binds one window for observe or control; pass applicationRunId to hand off a previously opened app after its window is ready, or use application and launch:true if the user asked to open and operate in one step. A reused app stays open when the window session is released. observe returns scoped controls and an optional screenshot. Pass sessionId from open on every subsequent call. For act, repeat and closeWindow send BOTH sessionId and observationId from the latest observe. Prefer control refs and consume each observationId once per act or repeat. For timed clicks use operation:repeat with repeat:{refs,count,intervalMs}. Use pressable control refs from the same observation, in click order (cycling if count exceeds the list), up to 20 clicks and one minute; e.g. 20 clicks at 3000 ms. The tool schedules and tracks each click. Do not substitute Shell, separate model turns, or coordinate input for this timing. Check repeat.completed before acting again after a stop or error. Normalized coordinates and global keys may require separate foreground consent. Observe after acting, including after repeat; accepted clicks alone do not prove the requested outcome. closeWindow closes only the selected window after a fresh observation. For a verified result, call close with the observationId from the latest observe of the requested outcome. If close returns closed:false, follow its observation guidance and retry close while the session is still open. To release the window with an unverified result, omit observationId and give a reason. Use handoff for protected input or external side effects requiring the user. Do not use shell, scripts or other tools to bypass app scope, a denial, a paused session or a pending approval. Report separately what happened and what still needs verification.",
+      "Use for a user-requested desktop application task if suitable native Computer Use is unavailable or the user requests SelfMe. SelfMe and SelfMe Dev are protected targets. Never attempt to operate them, switch to a substitute app, or use shell scripts or the system pointer to work around a failed window action. A native denial, unanswered prompt or handoff is not unavailability. find checks installed apps by name, common short name, system ID or full application path. Exact matches take priority. If several apps match, ask the user which one they mean before starting or controlling an app. Results include available location, version and running information. For SelfMe-managed app work, startApplication opens or reuses just the app with confirmation for a new launch and returns an applicationRunId plus distinct process and window readiness. applicationStatus checks that record, and find can recover it in the same conversation. stopApplication requests a normal exit of an instance started and tracked by SelfMe after the user asks to exit it. Check whether it actually stopped. open binds one window for observe or control; pass applicationRunId to hand off a previously opened app after its window is ready, or use application and launch:true if the user asked to open and operate in one step. A reused app stays open when the window session is released. observe returns scoped controls and an optional screenshot. Use only selfme_computer for this window until close. Do not switch back to native tools or use scripts to locate or verify the pointer. After resume, observe with the prior sessionId and use the returned sessionId and observationId. Never replay input. For act, repeat and closeWindow send BOTH sessionId and observationId from the latest observe. Prefer control refs and consume each observationId once per act or repeat. For timed hover use one act with action.kind=move, ref or point and action.durationMs (5 min = 300000). Wait for hover.completed. Never infer elapsed time from a move alone. For timed clicks use operation:repeat with repeat:{refs,count,intervalMs}. Use pressable control refs from the same observation, in click order (cycling if count exceeds the list), up to 20 clicks and one minute; e.g. 20 clicks at 3000 ms. The tool schedules and tracks each click. Do not substitute Shell, separate model turns, or coordinate input for this timing. Check repeat.completed before acting again after a stop or error. Normalized coordinates and global keys may require separate foreground consent. Observe after acting, including after repeat; accepted clicks alone do not prove the requested outcome. closeWindow closes only the selected window after a fresh observation. For a verified result, call close with the observationId from the latest observe of the requested outcome. If close returns closed:false, follow its observation guidance and retry close while the session is still open. To release the window with an unverified result, omit observationId and give a reason. Use handoff for protected input or external side effects requiring the user. Do not use shell, scripts or other tools to bypass app scope, a denial, a paused session or a pending approval. Report separately what happened and what still needs verification.",
     inputSchema: z.toJSONSchema(computerUseCallSchema, { target: "draft-7" }),
   },
 ];

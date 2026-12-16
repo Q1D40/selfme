@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { NativeComputerDriver } from "../packages/engine/src/computer-driver.ts";
+import { computerUseCallSchema } from "../packages/contracts/src/computer-use.ts";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { ComputerAccess } from "../packages/contracts/src/computer-use.ts";
@@ -479,3 +485,246 @@ test("unlock refreshes permissions without applying a check from before the lock
   assert.equal(service.view().permissions.screen, "granted");
   assert.ok(!seen.includes("unavailable"));
 });
+
+test("a delayed macOS grant updates settings without another request or reset", async (t) => {
+  const { service, permissions, calls } = fixture("darwin");
+  t.after(() => service.close());
+  await service.requestPermission("screen", false);
+  await service.requestPermission("screen", true);
+  assert.equal(service.view().permissions.screen, "required");
+  permissions.screen = true;
+  await delay(700);
+  assert.equal(service.view().permissions.screen, "granted");
+  assert.equal(service.view().permissionRequests?.screen, undefined);
+  assert.deepEqual(
+    calls.filter((c) => c.operation !== "permissions").map((c) => c.operation),
+    ["requestPermission", "resetPermission", "requestPermission"],
+  );
+});
+
+test(
+  "Mac capture retry refreshes the process while preserving application launch tickets",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "selfme-probe-"));
+    const executable = path.join(directory, "helper");
+    const driver = new NativeComputerDriver("darwin", executable);
+    t.after(async () => {
+      driver.close();
+      await rm(directory, { recursive: true, force: true });
+    });
+    await writeFile(
+      executable,
+      `#!/usr/bin/env node
+const lines=require("node:readline").createInterface({input:process.stdin});
+let ticket;
+lines.on("line", message=>{
+  const input=JSON.parse(message);
+  if(input.operation==="find") ticket="app";
+  console.log(JSON.stringify({id:input.id,ok:true,value:{pid:process.pid,screen:false,ticket}}));
+});`,
+      { mode: 0o700 },
+    );
+    const probe = () =>
+      driver.call<{ pid: number }>({ operation: "permissions" });
+    const first = await probe();
+    const app = await driver.call<{ pid: number }>({
+      operation: "find",
+      application: "App",
+    });
+    const reset = await driver.call<{ pid: number }>({
+      operation: "resetPermission",
+      permission: "screen",
+    });
+    const request = await driver.call<{ pid: number }>({
+      operation: "requestPermission",
+      permission: "screen",
+    });
+    const last = await probe();
+    assert.equal(
+      new Set([first.pid, reset.pid, request.pid, last.pid]).size,
+      4,
+    );
+    const launched = await driver.call<{ pid: number; ticket: string }>({
+      operation: "launch",
+      applicationId: "app",
+    });
+    assert.equal(launched.pid, app.pid);
+    assert.equal(launched.ticket, "app");
+  },
+);
+
+test("a duration belongs only to hover and is bounded", () => {
+  const move = {
+    operation: "act",
+    sessionId: randomUUID(),
+    observationId: randomUUID(),
+  };
+  for (const [kind, durationMs, expected] of [
+    ["move", 300000, true],
+    ["click", 300000, false],
+    ["move", 600001, false],
+    ["move", 0, false],
+  ] as const)
+    assert.equal(
+      computerUseCallSchema.safeParse({
+        ...move,
+        action: { kind, durationMs, ref: "control-1" },
+      }).success,
+      expected,
+    );
+});
+
+for (const platform of ["darwin", "win32"] as const) {
+  test(
+    platform +
+      ": sustained hover records elapsed time and stops on pointer takeover without replay",
+    async (t) => {
+      let moves = 0,
+        samples = 0,
+        atTarget = true;
+      const win = {
+        id: "selected",
+        application: "Test",
+        title: "Document",
+        pid: 23,
+        instance: "first",
+        bounds: { x: 0, y: 0, width: 480, height: 240 },
+      };
+      const owner = {
+        runId: randomUUID(),
+        scopeKey: "one",
+        alive: () => true,
+        allowControl: true,
+      };
+      const driver: ComputerDriver = {
+        platform,
+        close() {},
+        async call<T>(request: NativeComputerRequest) {
+          switch (request.operation) {
+            case "permissions":
+              return { screen: true, input: true } as T;
+            case "list":
+              return [win] as T;
+            case "focus":
+              return { focused: true } as T;
+            case "observe":
+              return { window: { ...win }, elements: [] } as T;
+            case "act":
+              moves++;
+              return { point: { x: 240, y: 120 } } as T;
+            case "state":
+              if (request.trackPointer) samples++;
+              return {
+                focused: true,
+                pointerAtTarget: atTarget,
+                pointerVisible: true,
+              } as T;
+            default:
+              throw Error(request.operation);
+          }
+        },
+      };
+      const service = new ComputerUseService(driver, () => {});
+      t.after(() => service.close());
+      const admission = service.call(owner, {
+        operation: "open",
+        application: "Test",
+        access: "control",
+      });
+      await delay(0);
+      const session = service.view().session!;
+      await service.control({
+        type: "computer.session.control",
+        action: "allow",
+        revision: session.revision,
+        sessionId: session.id,
+        runId: owner.runId,
+      });
+      await admission;
+      const hover = async (durationMs: number) => {
+        const { observationId } = (
+          await service.call(owner, {
+            operation: "observe",
+            sessionId: session.id,
+            screenshot: false,
+          })
+        ).value;
+        return service.call(owner, {
+          operation: "act",
+          sessionId: session.id,
+          observationId,
+          action: { kind: "move", point: { x: 0.5, y: 0.5 }, durationMs },
+        });
+      };
+      const start = performance.now();
+      const result = await hover(105);
+      assert.ok(performance.now() - start >= 105);
+      assert.deepEqual(result.value.hover, {
+        durationMs: 105,
+        elapsedMs: 105,
+        completed: true,
+      });
+      assert.equal(service.view().session?.hoverUntil, undefined);
+      assert.equal(moves, 1);
+      assert.ok(samples >= 2);
+      const long = hover(300000);
+      await delay(140);
+      assert.ok(service.view().session?.hoverUntil);
+      atTarget = false;
+      await assert.rejects(long, {
+        code: "work_stopped",
+        message: "鼠标已离开目标位置，悬停已暂停。",
+      });
+      assert.equal(service.view().session?.state, "handoff");
+      assert.equal(service.view().session?.hoverUntil, undefined);
+      assert.equal(service.view().pointer, null);
+      assert.equal(moves, 2);
+      service.preparePause(owner.runId, "pause", true);
+      owner.alive = () => false;
+      service.reconcile();
+      service.armResume(owner.runId, "one");
+      const observe = {
+        operation: "observe",
+        sessionId: session.id,
+        screenshot: false,
+      };
+      await assert.rejects(
+        service.call(
+          { ...owner, alive: () => true, scopeKey: "wrong" },
+          observe,
+        ),
+      );
+      await assert.rejects(
+        service.call(
+          { ...owner, alive: () => true },
+          { ...observe, application: "Other" },
+        ),
+      );
+      assert.equal(service.view().session, null);
+      const next = { ...owner, alive: () => true };
+      const rebound = await service.call(next, observe);
+      assert.equal(rebound.value.resumed, true);
+      assert.notEqual(rebound.value.sessionId, session.id);
+      assert.deepEqual(rebound.value.lastHover, {
+        durationMs: 300000,
+        elapsedMs: 0,
+        completed: false,
+      });
+      assert.equal(moves, 2);
+      atTarget = true;
+      const nextId = rebound.value.sessionId;
+      const active = service.call(next, {
+        operation: "act",
+        sessionId: nextId,
+        observationId: rebound.value.observationId,
+        action: { kind: "move", point: { x: 0.5, y: 0.5 }, durationMs: 300000 },
+      });
+      await delay(135);
+      service.endRun(next.runId);
+      await assert.rejects(active, { code: "work_stopped" });
+      assert.equal(service.view().session, null);
+      assert.equal(moves, 3);
+    },
+  );
+}

@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { extractFile } from "@electron/asar";
+import { updateKey as validateKey } from "../apps/desktop/src/update-proof.ts";
 import { desktopIdentity } from "../apps/desktop/src/desktop-identity.ts";
 import {
   checksumList,
@@ -32,7 +33,7 @@ import { prepareVoiceInput } from "./prepare-voice-input.mjs";
 
 const json = async (filename) => JSON.parse(await readFile(filename, "utf8"));
 const metadata = await json(path.join(appRoot, "package.json"));
-const { repository, minimumSystem } = await json(
+const { repository, minimumSystem, updateKey } = await json(
   path.join(appRoot, "release.json"),
 );
 const { version } = metadata;
@@ -52,6 +53,7 @@ const fileHash = async (name) => {
 // Release builds never import the configuration that discovers a developer's identity.
 export function releaseConfig(platform) {
   if (!desktopPlatforms.includes(platform)) throw Error("Unsupported platform");
+  validateKey(updateKey);
   const base = metadata.build;
   return {
     ...base,
@@ -60,9 +62,18 @@ export function releaseConfig(platform) {
       output: path.join(work, platform),
     },
     publish: null,
-    extraMetadata: { selfmeDistribution: { channel: "direct", repository } },
+    extraMetadata: {
+      selfmeDistribution: { channel: "direct", repository, updateKey },
+    },
     mac: {
       ...base.mac,
+      extraResources: [
+        ...base.mac.extraResources,
+        {
+          from: "dist/update/darwin/${arch}/SelfMeUpdate",
+          to: "update/SelfMeUpdate",
+        },
+      ],
       target: ["dmg"],
       identity: "-",
       notarize: false,
@@ -141,6 +152,7 @@ export async function inspectPayload(
     pkg.version !== version ||
     pkg.selfmeDistribution?.channel !== channel ||
     pkg.selfmeDistribution.repository !== repository ||
+    (channel === "direct" && pkg.selfmeDistribution.updateKey !== updateKey) ||
     (await readdir(resources)).includes("app-update.yml") ||
     (await readdir(resources)).includes("dev.png") !==
       (channel === "development")
@@ -168,6 +180,8 @@ export async function inspectPayload(
           ]),
     ].map((name) => path.join(voice, name)),
   ];
+  if (mac && channel === "direct")
+    binaries.push(path.join(resources, "update/SelfMeUpdate"));
   for (const file of binaries) {
     if (mac) {
       const actual = execFileSync("/usr/bin/lipo", ["-archs", file], {
@@ -277,8 +291,26 @@ async function buildPlatform(platform) {
   const out = config.directories.output;
   await mkdir(out, { recursive: true });
   await rm(path.join(out, "verified.json"), { force: true });
-  for (const arch of desktopArchitectures)
+  for (const arch of desktopArchitectures) {
     await buildComputerUse(platform, arch);
+    if (mac) {
+      const dir = path.join(appRoot, "dist/update/darwin", arch);
+      await mkdir(dir, { recursive: true });
+      execFileSync(
+        "/usr/bin/xcrun",
+        [
+          "swiftc",
+          "-O",
+          "-target",
+          (arch === "x64" ? "x86_64" : "arm64") + "-apple-macos14.0",
+          path.join(appRoot, "apps/desktop/native/macos/Update.swift"),
+          "-o",
+          path.join(dir, "SelfMeUpdate"),
+        ],
+        { stdio: "inherit" },
+      );
+    }
+  }
   await prepareVoiceInput(platform, ...desktopArchitectures);
   const artifacts = await builder.build({
     projectDir: appRoot,
@@ -310,7 +342,7 @@ async function buildPlatform(platform) {
   );
 }
 
-function source() {
+export function source() {
   return sourceDigest(
     appRoot,
     [

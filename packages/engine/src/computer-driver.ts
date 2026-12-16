@@ -100,6 +100,8 @@ export type NativeComputerRequest =
       operation: "state";
       window: NativeComputerWindow;
       checkFocus: boolean;
+      trackPointer?: boolean;
+      element?: NativeComputerElement;
       pointer?: { x: number; y: number };
     }
   | { operation: "observe"; window: NativeComputerWindow; screenshot: boolean }
@@ -140,7 +142,60 @@ export class ComputerDriverError extends Error {
   }
 }
 
+// macOS keeps screen capture authorization in the process that checked it.
+// Application resolution tickets, on the other hand, live in the helper that
+// issued them. Keep those tickets valid while recycling a stale capture helper.
 export class NativeComputerDriver implements ComputerDriver {
+  private readonly desktop: NativeComputerChannel;
+  private readonly applications: NativeComputerChannel;
+  private refreshCapture = false;
+
+  constructor(
+    readonly platform: "darwin" | "win32",
+    executable: string,
+  ) {
+    this.desktop = new NativeComputerChannel(executable);
+    this.applications =
+      platform === "darwin"
+        ? new NativeComputerChannel(executable)
+        : this.desktop;
+  }
+
+  async call<T>(request: NativeComputerRequest): Promise<T> {
+    if (
+      request.operation === "find" ||
+      request.operation === "launch" ||
+      request.operation === "applicationState" ||
+      request.operation === "stopApplication"
+    )
+      return this.applications.call<T>(request);
+
+    const check = request.operation === "permissions";
+    const screenPrompt =
+      (request.operation === "requestPermission" ||
+        request.operation === "resetPermission") &&
+      request.permission === "screen";
+    if (this.platform === "darwin" && (check || screenPrompt)) {
+      if (this.refreshCapture && this.desktop.recycleIfIdle())
+        this.refreshCapture = false;
+      // An explicit reset and the following request must not share the
+      // process which cached the old TCC decision, even if the request fails.
+      if (screenPrompt) this.refreshCapture = true;
+      const result = await this.desktop.call<T>(request);
+      if (check && !(result as { screen?: boolean })?.screen)
+        this.refreshCapture = true;
+      return result;
+    }
+    return this.desktop.call<T>(request);
+  }
+
+  close() {
+    this.desktop.close();
+    if (this.applications !== this.desktop) this.applications.close();
+  }
+}
+
+class NativeComputerChannel {
   private child?: ChildProcessWithoutNullStreams;
   private pending = new Map<
     string,
@@ -152,10 +207,13 @@ export class NativeComputerDriver implements ComputerDriver {
   >();
   private closed = false;
 
-  constructor(
-    readonly platform: "darwin" | "win32",
-    private readonly executable: string,
-  ) {}
+  constructor(private readonly executable: string) {}
+
+  recycleIfIdle() {
+    if (this.pending.size) return false;
+    if (this.child) this.disconnect(this.child, Error("电脑操作已关闭。"));
+    return true;
+  }
 
   async call<T>(request: NativeComputerRequest): Promise<T> {
     if (this.closed) throw Error("电脑操作已关闭。");

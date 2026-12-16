@@ -93,7 +93,22 @@ internal static partial class ComputerUse
                 var focused = Focused(window);
                 if (!request.TryGetProperty("pointer", out var pointer)) return new { focused };
                 var point = new Point(Integer(pointer, "x"), Integer(pointer, "y"));
-                return new { focused, pointerVisible = focused && live.Bounds.Contains(point) && Hits(window, point) };
+                var pointerVisible = focused && live.Bounds.Contains(point) && Hits(window, point);
+                if (!request.TryGetProperty("trackPointer", out var tracking) || tracking.ValueKind != JsonValueKind.True)
+                    return new { focused, pointerVisible };
+                var pointerAtTarget = GetCursorPos(out var cursor) && live.Bounds.Matches(expected.Bounds) &&
+                    Math.Abs(cursor.X - point.X) <= 2 && Math.Abs(cursor.Y - point.Y) <= 2 &&
+                    live.Bounds.Contains(cursor) && Hits(window, cursor);
+                if (pointerAtTarget && request.TryGetProperty("element", out var saved) && saved.ValueKind == JsonValueKind.Object)
+                {
+                    var prior = saved.Deserialize<ControlData>(Json);
+                    var control = prior == null ? null : FindControl(window, prior.Path);
+                    var current = control == null ? null : Describe(control, prior!.Path);
+                    pointerAtTarget = prior != null && current != null && !current.Protected &&
+                        current.Role == prior.Role && current.Name == prior.Name &&
+                        current.Bounds?.Contains(cursor) == true && !control!.Current.IsOffscreen;
+                }
+                return new { focused, pointerVisible, pointerAtTarget };
             case "focus":
                 if (IsIconic(window)) ShowWindow(window, 9);
                 SetForegroundWindow(window);
@@ -727,6 +742,7 @@ internal static partial class ComputerUse
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, int attr, out int value, int size);
     [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point cursor);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, [In] Input[] inputs, int size);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]

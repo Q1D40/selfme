@@ -639,6 +639,7 @@ export function activityAction(
         repeat: "连续点击窗口控件",
         click: "点击窗口控件",
         move: "移动操作指针",
+        hover: "持续悬停",
         drag: "拖动窗口控件",
         scroll: "滚动窗口",
         type: "输入文字",
@@ -653,6 +654,21 @@ export function activityAction(
         label = tr("已请求打开应用");
       else if (operation === "stopApplication" && value.stopped === false)
         label = tr(value.requested ? "已请求退出应用" : "应用仍在运行");
+      const hover = object(value.hover);
+      if (
+        operation === "hover" &&
+        Number.isInteger(hover.durationMs) &&
+        Number.isInteger(hover.elapsedMs)
+      ) {
+        const clock = (ms: unknown) => {
+          const seconds = Math.floor(Number(ms) / 1000);
+          return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+        };
+        label +=
+          hover.completed === true
+            ? ` · ${clock(hover.durationMs)}`
+            : ` · ${clock(hover.elapsedMs)} / ${clock(hover.durationMs)}`;
+      }
       const repeat = object(value.repeat);
       if (Number.isInteger(repeat.count) && Number.isInteger(repeat.completed))
         label += ` · ${repeat.completed}/${repeat.count}`;

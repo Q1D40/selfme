@@ -15,19 +15,22 @@ export interface UpdateRelease {
   summary: string;
   notes: string;
   size: number;
+  cached?: boolean;
+  previousFailure?: boolean;
 }
 export interface UpdateProgress {
   percent: number;
   transferred: number;
   total: number;
 }
-/** Direct releases only hand off a fixed installer URL. Native releases can install. */
+/** Only development builds and legacy browser channels require manual installation. */
 export interface UpdateDriver extends EventEmitter {
   readonly manual?: boolean;
+  readonly automaticByDefault?: boolean;
   check(): Promise<void>;
   download(): Promise<void>;
   cancel(): Promise<void>;
-  install(): void;
+  install(): void | Promise<void>;
   dispose(): void;
 }
 export interface UpdateLifecycle {
@@ -38,6 +41,12 @@ export interface UpdateLifecycle {
 export function updateError(error: unknown, installing = false): string {
   const e = error as { code?: string; message?: string };
   const text = `${e?.code ?? ""} ${e?.message ?? ""}`;
+  if (/UPDATE_LOCATION|EACCES|EPERM|EROFS/.test(text))
+    return "无法写入安装位置。请在可写的位置运行 SelfMe，或手动安装。";
+  if (/UPDATE_(?:MOUNT|COPY|WRONG_BUNDLE|PREPARE_FAILED)/.test(text))
+    return "未能准备新版应用。请重试，或前往 GitHub 手动安装。";
+  if (/ERR_UPDATE_SIGNATURE/.test(text))
+    return "无法验证新版的发布来源。已停止更新，请前往 GitHub 核对。";
   if (/ERR_UPDATER_NO_COMPATIBLE_PACKAGE/.test(text))
     return "新版暂未提供适合这台电脑的安装包。";
   if (/CHECKSUM|sha512|checksum|digest/i.test(text))
@@ -80,22 +89,31 @@ export class SoftwareUpdateService {
   ) {
     this.view = emptySoftwareUpdateView(options.version);
     this.driver = options.driver;
+    this.view.autoDownload = this.driver?.automaticByDefault ?? true;
     if (this.driver?.manual) {
       this.view.manual = true;
       this.view.autoDownload = false;
     }
     this.listen("available", (release: UpdateRelease) => {
       if (this.view.status !== "checking") return;
+      const { cached, previousFailure, ...info } = release;
       this.patch({
-        ...release,
+        ...info,
         sizeMB: Math.round(release.size / 1024 / 1024),
-        status: "available",
-        progress: 0,
+        status: cached
+          ? previousFailure
+            ? "install-error"
+            : "ready"
+          : "available",
+        progress: cached ? 100 : 0,
         total: release.size,
-        transferred: 0,
-        error: "",
+        transferred: cached ? release.size : 0,
+        error:
+          cached && previousFailure
+            ? "上次更新未完成。可重试，或前往 GitHub 手动安装。"
+            : "",
       });
-      if (this.view.autoDownload) this.beginDownload();
+      if (!cached && this.view.autoDownload) this.beginDownload();
     });
     this.listen("current", () => {
       if (this.view.status === "checking")
@@ -222,6 +240,7 @@ export class SoftwareUpdateService {
     if (
       !this.driver ||
       this.downloadJob ||
+      this.cancelJob ||
       !["available", "download-error"].includes(this.view.status)
     )
       return;
@@ -336,7 +355,7 @@ export class SoftwareUpdateService {
       this.installJob = (async () => {
         try {
           await this.options.lifecycle.prepareInstall();
-          if (!this.closed) this.driver!.install();
+          if (!this.closed) await this.driver!.install();
         } catch (e) {
           await this.installFailed(e);
         }
@@ -354,7 +373,10 @@ export class SoftwareUpdateService {
     } catch {
       e = new Error("运行核心未能恢复，请重新打开应用，已保存的记录仍会保留。");
     } finally {
-      this.fail("install-error", e);
+      this.fail(
+        /CHECKSUM/.test(String(e)) ? "download-error" : "install-error",
+        e,
+      );
       this.restoring = false;
     }
   }
@@ -367,6 +389,7 @@ export class SoftwareUpdateService {
     // Keep a no-op error listener until the owning Electron process exits.
     this.driver?.on("error", () => {});
     await this.driver?.cancel().catch(() => {});
+    await this.downloadJob?.catch(() => {});
     this.driver?.dispose();
     await this.saves.catch(() => {});
   }

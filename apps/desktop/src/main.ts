@@ -15,6 +15,8 @@ import {
 } from "electron";
 import path from "node:path";
 import { existsSync, readFileSync } from "node:fs";
+import { acknowledgeLaunch } from "./update-download.ts";
+import { startInstaller } from "./update-install.ts";
 import { DirectUpdateDriver } from "./direct-update-driver.ts";
 import { desktopIdentity, developmentIdentity } from "./desktop-identity.ts";
 import { fileURLToPath } from "node:url";
@@ -617,9 +619,14 @@ else {
           if (mainFrame && !inPage) files.clear();
         },
       );
+      const inAppUpdates =
+        distribution?.channel === "direct" && !!distribution.repository;
       updates = new SoftwareUpdateService({
         version: app.getVersion(),
-        preferences: path.join(dataDirectory, "updates.json"),
+        preferences: path.join(
+          dataDirectory,
+          inAppUpdates ? "release-downloads.json" : "updates.json",
+        ),
         driver:
           distribution?.channel === "direct" ||
           distribution?.channel === "development"
@@ -628,6 +635,20 @@ else {
                   distribution.repository,
                   app.getVersion(),
                   (url) => shell.openExternal(url),
+                  fetch,
+                  inAppUpdates
+                    ? {
+                        publicKey: distribution.updateKey,
+                        directory: path.join(dataDirectory, "installer-cache"),
+                        install: (file, installer) =>
+                          startInstaller(
+                            file,
+                            installer,
+                            process.resourcesPath,
+                            () => app.quit(),
+                          ),
+                      }
+                    : undefined,
                 )
               : null
             : createNativeUpdateDriver(app.isPackaged, process.resourcesPath),
@@ -1009,6 +1030,11 @@ else {
       tray.setToolTip(identity.name);
       refreshNativeMenus();
       bindTrayActions(tray, () => trayMenu!, menuActions, process.platform);
+      if (inAppUpdates)
+        await acknowledgeLaunch(
+          path.join(dataDirectory, "installer-cache"),
+          app.getVersion(),
+        ).catch(() => {});
       void updates.start();
     })
     .catch((error) => {

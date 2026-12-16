@@ -83,6 +83,12 @@ export class ApplicationService {
       managed: record.disposition === "started" && !!record.process,
       running: state.running,
       windowReady: state.windowReady,
+      ...(state.running && !state.windowReady
+        ? {
+            guidance:
+              "The application is running without an available window. If asked to open and control it, use open once with application, access=control and launch=true. If that fails, ask the user to open the window. Do not substitute a different app.",
+          }
+        : {}),
     };
   }
 

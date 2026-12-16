@@ -4,6 +4,13 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
+## [0.1.2](https://github.com/Q1D40/selfme/releases/tag/v0.1.2)
+
+- **应用内更新**　正式版可在应用内下载和校验新版。下载可取消或重试，已完成的下载可在下次打开时复用。重启安装前会检查进行中的工作。0.1.0 和 0.1.1 仍需手动安装一次新版。
+- **更新说明**　按界面语言和系统展示改动，提供对应版本的完整发布说明。
+- **电脑操作**　继续任务时重新核对授权窗口，避免重复请求控制。定时悬停显示倒计时，操作记录保留已核对的时长。结束任务后清除过期的暂停提示。
+- **macOS 权限**　授权后自动复查，避免屏幕录制沿用旧的检查结果。
+
 ## [0.1.1](https://github.com/Q1D40/selfme/releases/tag/v0.1.1)
 
 - **macOS 授权**　在「设置 → 电脑操作」中直接申请屏幕录制或辅助功能。若系统已开启权限但应用仍无法使用，可单独重新授权。检查权限不会清除已有记录。
@@ -35,6 +42,13 @@
 ## English
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### [0.1.2](https://github.com/Q1D40/selfme/releases/tag/v0.1.2)
+
+- **In-app updates.** Download and verify new releases in SelfMe. Cancel or retry a transfer and reuse a completed download after reopening. SelfMe checks for active tasks before restarting. Versions 0.1.0 and 0.1.1 still need one manual upgrade.
+- **Release notes.** Read changes for your language and platform, grouped by topic, with a link to the full release.
+- **Computer Use.** Recheck the authorized window on resume and avoid overlapping requests for control. Timed hovers show a countdown and record verified duration. Ending a task clears stale pause messages.
+- **macOS permissions.** Recheck access after a grant and refresh stale Screen Recording checks.
 
 ### [0.1.1](https://github.com/Q1D40/selfme/releases/tag/v0.1.1)
 

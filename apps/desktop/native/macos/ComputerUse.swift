@@ -756,7 +756,30 @@ private struct ComputerUse {
       var state: Object = ["focused": !backgroundState && target.focused]
       if let pointer = request["pointer"] as? Object,
         let x = pointer["x"] as? Double, let y = pointer["y"] as? Double
-      { state["pointerVisible"] = target.revealsPointer(at: CGPoint(x: x, y: y)) }
+      {
+        let point = CGPoint(x: x, y: y)
+        state["pointerVisible"] = target.revealsPointer(at: point)
+        if request["trackPointer"] as? Bool == true {
+          var matches = false
+          if let cursor = CGEvent(source: nil)?.location,
+            let bounds = decodeRect(window["bounds"]), matchesRect(bounds, target.rect)
+          {
+            matches = abs(cursor.x - x) <= 2 && abs(cursor.y - y) <= 2 && target.hits(cursor)
+            if let known = request["element"] as? Object {
+              if let path = known["path"] as? [Int], let root = target.axWindow,
+                let found = findElement(path, in: root)
+              {
+                let latest = describe(found, path: path, window: target.rect)
+                matches = matches && latest["protected"] as? Bool != true
+                  && (known["role"] as? String) == (latest["role"] as? String)
+                  && (known["name"] as? String) == (latest["name"] as? String)
+                  && decodeRect(latest["bounds"])?.contains(cursor) == true
+              } else { matches = false }
+            }
+          }
+          state["pointerAtTarget"] = matches
+        }
+      }
       return state
     case "focus":
       guard AXIsProcessTrusted() && CGPreflightPostEventAccess() else {
