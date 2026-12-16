@@ -244,6 +244,15 @@ private final class Fixture: NSObject {
     } }
     (observer ? secondary : primary).makeKeyAndOrderFront(nil)
     if observer { app.activate() }
+    if !readCommands {
+      let marker = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("hide-fixture")
+      Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { timer in
+        if FileManager.default.fileExists(atPath: marker.path) {
+          timer.invalidate()
+          DispatchQueue.main.async { NSApplication.shared.hide(nil) }
+        }
+      }
+    }
     app.run()
   }
 

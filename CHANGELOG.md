@@ -4,6 +4,12 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
+## [0.1.3](https://github.com/Q1D40/selfme/releases/tag/v0.1.3)
+
+- **电脑操作**　macOS 上，允许打开应用后，SelfMe 会尝试恢复隐藏的窗口。找不到窗口时会提示如何继续。连续两次无法确认输入位置时会暂停，等你选中输入框。
+- **浏览器操作**　可在同一目标上连续悬停，最长 10 分钟。操作记录显示已核对的时长。目标消失或页面被接手时，计时中断。
+- **执行记录**　修复部分 AI 工具返回非零退出码时，命令仍显示为已完成的问题。
+
 ## [0.1.2](https://github.com/Q1D40/selfme/releases/tag/v0.1.2)
 
 - **应用内更新**　正式版可在应用内下载和校验新版。下载可取消或重试，已完成的下载可在下次打开时复用。重启安装前会检查进行中的工作。0.1.0 和 0.1.1 仍需手动安装一次新版。
@@ -42,6 +48,12 @@
 ## English
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### [0.1.3](https://github.com/Q1D40/selfme/releases/tag/v0.1.3)
+
+- **Computer Use**　On macOS, SelfMe tries to restore hidden windows when you allow it to open an app. If no window is available, SelfMe tells you how to continue. After two unsuccessful focus checks, it pauses so you can select the input field.
+- **Browser control**　Hold the pointer over one target for up to 10 minutes. The activity log shows the verified duration. The timer stops if the target disappears or you take over the page.
+- **Activity log**　Fixed an issue where commands from some AI tools could appear successful despite a nonzero exit code.
 
 ### [0.1.2](https://github.com/Q1D40/selfme/releases/tag/v0.1.2)
 

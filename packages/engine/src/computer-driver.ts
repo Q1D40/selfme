@@ -138,7 +138,21 @@ export class ComputerDriverError extends Error {
       "input_focus",
       "input_unverified",
     ].includes(this.code);
-    return { code: this.code, message: this.message, observeAgain };
+    return {
+      code: this.code,
+      message: this.message,
+      observeAgain,
+      ...(this.code === "input_focus" && {
+        performed: false,
+        guidance:
+          "No input was sent. Observe once. Use the editable control ref for the intended non-sensitive field, or ask the user to focus it. Do not blindly retry, use shell or change apps.",
+      }),
+      ...(this.code === "window_unavailable" && {
+        performed: false,
+        guidance:
+          "No desktop window was bound. Never launch scripts to inspect or activate other apps. For an explicitly requested desktop interaction, ask the user to show the target window or offer a visible dedicated page with its own pointer and wait for their choice. Do not repeat the failed request without a change.",
+      }),
+    };
   }
 }
 

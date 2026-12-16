@@ -178,6 +178,34 @@ async function verifyApplicationLifecycle() {
       /已在运行/,
     );
     const permissions = await driver.call({ operation: "permissions" });
+    // Hide only our disposable app. A passive status request must leave it
+    // hidden, an explicitly approved reopen must return that same instance.
+    await writeFile(path.join(scratch, "hide-fixture"), "");
+    const currentApp = () =>
+      driver.call({
+        operation: "applicationState",
+        ...target,
+        process: status.process,
+      });
+    await waitFor(async () => {
+      const state = await currentApp();
+      return state.running && !state.windowReady;
+    }, "Fixture did not hide");
+    const [selected] = await driver.call({
+      operation: "find",
+      application: bundle,
+    });
+    const reopened = await driver.call({
+      operation: "launch",
+      ...target,
+      reopen: true,
+      resolution: selected.resolution,
+    });
+    assert.deepEqual(reopened.process, status.process);
+    await waitFor(
+      async () => (await currentApp()).windowReady,
+      "Hidden fixture did not return",
+    );
     if (permissions.screen) {
       const bind = service.call(owner, {
         operation: "open",
@@ -220,6 +248,7 @@ async function verifyApplicationLifecycle() {
           started: true,
           windowReady: true,
           reused: true,
+          hiddenWindowRecovered: true,
           gracefulExit: true,
           nativeWindowHandoff: permissions.screen,
         },

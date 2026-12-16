@@ -488,6 +488,80 @@ for (const tool of AGENT_TOOL_IDS)
     }
   });
 
+for (const tool of AGENT_TOOL_IDS) {
+  test(
+    tool + ": no window is a blocked start, not an unverified desktop action",
+    async (t) => {
+      const root = await realpath(
+        await mkdtemp(path.join(os.tmpdir(), "selfme-no-window-")),
+      );
+      const client = new ApprovalFixture(tool);
+      const runtime = new Runtime(new Store(":memory:"), {
+        workspaceRoot: path.join(root, "workspaces"),
+        computer: {
+          platform: "darwin",
+          async call<T>(request: NativeComputerRequest): Promise<T> {
+            if (request.operation === "permissions")
+              return { screen: true, input: true } as T;
+            if (request.operation === "find" || request.operation === "list")
+              return [] as T;
+            throw Error("unexpected desktop action");
+          },
+          close() {},
+        },
+        [tool === "codex" ? "client" : tool + "Client"]: client,
+        [tool === "codex" ? "toolInfo" : tool + "ToolInfo"]: {
+          path: process.execPath,
+          version: "fixture",
+        },
+      });
+      t.after(async () => {
+        await runtime.close();
+        await rm(root, { recursive: true, force: true });
+      });
+      const { projectId } = await runtime.command({
+        type: "project.add",
+        path: root,
+      });
+      const { runId } = await runtime.command({
+        type: "conversation.start",
+        projectId,
+        toolId: tool,
+        text: "Inspect the fixture window.",
+        commandId: randomUUID(),
+      });
+      const current = () =>
+        runtime.snapshot().runs.find((r) => r.id === runId)!;
+      await until(() => current()?.status === "running" && !!current().turnId);
+      const { threadId, turnId } = current();
+      const id = "no-window";
+      client.emit("request", {
+        id,
+        method: "item/tool/call",
+        params: {
+          threadId,
+          turnId,
+          tool: "selfme_computer",
+          itemId: id,
+          arguments: {
+            operation: "open",
+            application: "Fixture",
+            access: "control",
+          },
+        },
+      });
+      await until(() => client.responses.has(id));
+      const result = JSON.parse(client.responses.get(id).contentItems[0].text);
+      assert.equal(result.code, "window_unavailable");
+      assert.equal(result.performed, false);
+      client.finish(threadId!, "completed");
+      await until(() => current().status === "paused");
+      assert.match(current().summary ?? "", /尚未连接到目标窗口/);
+      assert.equal(runtime.computerUse?.view().session, null);
+    },
+  );
+}
+
 const computerStops = [
   { tool: "codex" as const, reason: "pause" },
   ...AGENT_TOOL_IDS.map((tool) => ({ tool, reason: "screen lock" })),

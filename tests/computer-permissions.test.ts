@@ -72,6 +72,7 @@ test("app launch and exit use one confirmation each, and only the original insta
     instance: "started-at-1",
   };
   let live: NativeApplicationProcess | undefined;
+  let registered = false;
   const calls: NativeComputerRequest[] = [];
   const driver: ComputerDriver = {
     platform: "darwin",
@@ -86,6 +87,11 @@ test("app launch and exit use one confirmation each, and only the original insta
           live = initial;
           return { launched: true, disposition: "started", process: live } as T;
         case "applicationState": {
+          if (live && !registered) {
+            registered = true;
+            assert.deepEqual(request.process, initial);
+            return { running: false, windowReady: false } as T;
+          }
           const running =
             !!live &&
             (!request.process || request.process.instance === live.instance);

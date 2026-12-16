@@ -103,6 +103,7 @@ interface Session {
   window?: NativeComputerWindow;
   observation?: Observation;
   busy: boolean;
+  focusMisses?: number;
   repeating?: AbortController;
   repeated?: true;
   hovering?: AbortController;
@@ -429,7 +430,10 @@ export class ComputerUseService {
       }
       this.end(
         session,
-        `找不到「${session.view.application}」的可用窗口。打开该窗口后可以重试。`,
+        new ComputerDriverError(
+          "window_unavailable",
+          `找不到「${session.view.application}」的可用窗口。打开该窗口后可以重试。`,
+        ),
       );
       return;
     }
@@ -663,7 +667,13 @@ export class ComputerUseService {
           call.repeat,
           owner.repeatProgress,
         );
-      return await this.act(session, revision, call);
+      const result = await this.act(session, revision, call);
+      if (
+        result.value.performed &&
+        ["type", "key"].includes(call.action?.kind ?? "")
+      )
+        session.focusMisses = 0;
+      return result;
     } catch (error) {
       if (
         this.current(session) &&
@@ -674,6 +684,16 @@ export class ComputerUseService {
           this.clearPointer();
           session.observation = undefined;
           this.transition(session, "foreground", error.message);
+        } else if (error.code === "input_focus") {
+          session.focusMisses = (session.focusMisses ?? 0) + 1;
+          if (session.focusMisses >= 2) {
+            session.focusMisses = 0;
+            await this.interrupt(
+              session,
+              "handoff",
+              "未能确认输入位置。请在目标窗口中选中输入框，再继续。",
+            );
+          }
         } else if (
           ["focus_changed", "protected", "permission"].includes(error.code)
         ) {
@@ -949,7 +969,11 @@ export class ComputerUseService {
         let value = await this.applications.status(record);
         while (
           !value.windowReady &&
-          (value.running || !record.process) &&
+          // A just-launched process can have an instance token before the
+          // desktop's running-app list catches up. Poll the same process only.
+          (value.running ||
+            !record.process ||
+            record.disposition === "started") &&
           Date.now() < deadline &&
           this.current(session) &&
           session.view.state === "launching"
@@ -965,7 +989,7 @@ export class ComputerUseService {
         }
         return;
       }
-      for (let attempt = 0; attempt < 12; attempt++) {
+      for (let attempt = 0; attempt < 20; attempt++) {
         if (!this.current(session) || session.view.state !== "launching")
           return;
         const windows = await this.windowsFor(session);
@@ -983,14 +1007,11 @@ export class ComputerUseService {
       }
       throw new ComputerDriverError(
         "window_unavailable",
-        "应用已打开，但还没有可用窗口。请打开目标窗口后再试。",
+        "应用正在运行，当前桌面没有可操作的窗口。请将目标窗口切到前台后继续。",
       );
     } catch (error) {
       if (this.current(session) && session.view.state === "launching")
-        this.end(
-          session,
-          error instanceof Error ? error.message : "应用未能打开。",
-        );
+        this.end(session, error instanceof Error ? error : "应用未能打开。");
     }
   }
 
@@ -1716,7 +1737,7 @@ export class ComputerUseService {
       this.end(this.session, "这次工作已经停下。");
   }
 
-  private end(session: Session, reason: string) {
+  private end(session: Session, reason: string | Error) {
     if (this.session !== session) return;
     this.session = undefined;
     session.repeating?.abort();
@@ -1725,7 +1746,7 @@ export class ComputerUseService {
     clearInterval(this.timer);
     this.timer = undefined;
     this.clearPointer();
-    session.reject(Error(reason));
+    session.reject(typeof reason === "string" ? Error(reason) : reason);
     for (const wake of session.waiting) wake();
     session.waiting.clear();
     this.publish();

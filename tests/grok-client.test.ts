@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
+import { acpActivity as projectAcpExecution } from "../packages/engine/src/acp/activity.ts";
 import { GrokClient } from "../packages/engine/src/grok/client.ts";
 import { GrokConnection } from "../packages/engine/src/grok/connection.ts";
 import { GrokRequestError } from "../packages/engine/src/grok/errors.ts";
@@ -642,5 +643,27 @@ test("Grok executable detection validates the native program and distinguishes a
     );
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("completed ACP shell calls preserve nonzero subprocess exits without parsing output", () => {
+  for (const field of ["exit_code", "exitCode"]) {
+    for (const code of [0, 1, 127]) {
+      const { item } = projectAcpExecution(
+        {
+          toolCallId: "example",
+          kind: "execute",
+          status: "completed",
+          rawInput: { command: "fixture" },
+          rawOutput: { [field]: code },
+          content: [{ type: "text", text: "error text is not a status" }],
+        },
+        ".",
+        "grok",
+        "Grok Build",
+      );
+      assert.equal(item.exitCode, code);
+      assert.equal(item.status, code === 0 ? "completed" : "failed");
+    }
   }
 });

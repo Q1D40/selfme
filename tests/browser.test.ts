@@ -45,6 +45,87 @@ const scope = (): BrowserScope => ({
   active: () => true,
 });
 
+test("continuous hover is distinct from repeating actions and retains page identity", () => {
+  const command = {
+    operation: "hover",
+    pageId: randomUUID(),
+    revision: 1,
+    target: { ref: "e3" },
+    durationMs: 300000,
+  };
+  assert.ok(browserCallSchema.safeParse(command).success);
+  for (const patch of [
+    { operation: "click" },
+    { durationMs: 0 },
+    { durationMs: 600001 },
+    { target: undefined },
+    { pageId: undefined },
+    { delayMs: 500 },
+    { repeat: { count: 3, intervalMs: 1000 } },
+  ])
+    assert.equal(
+      browserCallSchema.safeParse({ ...command, ...patch }).success,
+      false,
+    );
+});
+
+test("timed page hover verifies the same node without repeated input, cancels on pause and leaves other tasks free", async (t) => {
+  if (!installedBrowser()) return t.skip("No local Chromium browser");
+  const server = createServer((_request, response) => {
+    response.setHeader("Content-Type", "text/html");
+    response.end(`<button id="hold" onmouseenter="this.textContent='Entered '+(++window.entries)" onclick="this.textContent='Clicked'">Start</button>
+      <button id="replace" onmouseenter="setTimeout(()=>this.replaceWith(this.cloneNode(true)),160)">Replace</button>
+      <script>window.entries=0</script>`);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/`;
+  const store = new Store(":memory:");
+  const browser = new BrowserService(store, () => {});
+  t.after(async () => {
+    await browser.close();
+    store.close();
+    server.close();
+  });
+  const s = scope();
+  const call = async (args: object) =>
+    (await browser.call(s, randomUUID(), args)).value;
+  const opened = await call({ operation: "open", url, display: "background" });
+  const pageId = opened.pageId;
+  const hover = (revision: unknown, id: string, durationMs: number) =>
+    call({ operation: "hover", pageId, revision, target: { id }, durationMs });
+  const start = performance.now();
+  const held = await hover(opened.revision, "hold", 300);
+  assert.deepEqual(held.hover, {
+    completed: true,
+    elapsedMs: 300,
+    durationMs: 300,
+  });
+  assert.ok(performance.now() - start >= 300);
+  assert.match(String(held.snapshot), /Entered 1/);
+  await assert.rejects(hover(held.revision, "replace", 1300), {
+    code: "hover_interrupted",
+  });
+  const current = await call({ operation: "read", pageId });
+  const ready = Promise.withResolvers<void>();
+  s.progress = () => ready.resolve();
+  let active = true;
+  s.active = () => active;
+  const pending = assert.rejects(hover(current.revision, "hold", 5000), {
+    code: "work_stopped",
+  });
+  await Promise.race([
+    ready.promise,
+    pending.then(() => assert.fail("no hover progress")),
+  ]);
+  try {
+    await browser.call(scope(), randomUUID(), { operation: "status" });
+  } finally {
+    active = false;
+  }
+  await pending;
+});
+
 test("delivered app starts from a private source copy and keeps the same result through restart", async (t) => {
   if (!installedBrowser()) return t.skip("No local Chromium browser");
   const cwd = await mkdtemp(path.join(tmpdir(), "selfme-app-workflow-test-"));

@@ -192,6 +192,31 @@ private struct Target {
     return hits(CGPoint(x: rect.midX, y: rect.midY))
   }
 
+  // Embedded browser controls sometimes expose the window only via AXParent.
+  // Always require a positive match to the granted window, never just the app.
+  func keyboardTarget(_ requested: AXUIElement?) -> AXUIElement? {
+    guard let app = axApp, let window = axWindow,
+      let value = attribute(app, kAXFocusedUIElementAttribute),
+      CFGetTypeID(value) == AXUIElementGetTypeID()
+    else { return nil }
+    let field = value as! AXUIElement
+    guard requested.map({ CFEqual(field, $0) }) ?? true else { return nil }
+    var node = field
+    for _ in 0..<16 {
+      var owner: pid_t = 0
+      guard AXUIElementGetPid(node, &owner) == .success, owner == pid else { return nil }
+      if CFEqual(node, window) { return field }
+      if let containing = attribute(node, kAXWindowAttribute) {
+        return CFEqual(containing, window) ? field : nil
+      }
+      guard let parent = attribute(node, kAXParentAttribute),
+        CFGetTypeID(parent) == AXUIElementGetTypeID()
+      else { return nil }
+      node = parent as! AXUIElement
+    }
+    return nil
+  }
+
   func controls() -> [Object] {
     guard let axWindow else { return [] }
     var queue: [(AXUIElement, [Int])] = [(axWindow, [])]
@@ -506,13 +531,17 @@ private func perform(_ target: Target, _ request: Object) async throws -> Object
   }
   guard target.focused else { throw ControlFailure("focus_changed", "目标窗口已失焦。") }
   if kind == "type" || kind == "key" {
-    guard let ax = target.axApp, let focused = attribute(ax, kAXFocusedUIElementAttribute),
-      CFGetTypeID(focused) == AXUIElementGetTypeID(), let window = target.axWindow,
-      let containingWindow = attribute(focused as! AXUIElement, kAXWindowAttribute),
-      CFEqual(containingWindow, window),
-      element.map({ CFEqual(focused, $0) }) ?? true
+    // Wait for a click or activation to settle, without replaying input.
+    var candidate = target.keyboardTarget(element)
+    for _ in 0..<5 {
+      if candidate != nil { break }
+      try await Task.sleep(for: .milliseconds(55))
+      guard target.focused else { throw ControlFailure("focus_changed", "目标窗口已失焦。") }
+      candidate = target.keyboardTarget(element)
+    }
+    guard let focused = candidate
     else { throw ControlFailure("input_focus", "尚未确认目标窗口的键盘输入位置。请重新观察。") }
-    let focusEntry = describe(focused as! AXUIElement, path: [], window: target.rect)
+    let focusEntry = describe(focused, path: [], window: target.rect)
     guard focusEntry["protected"] as? Bool != true
     else { throw ControlFailure("protected", "请接手完成这个受保护的输入。") }
     if kind == "type", focusEntry["editable"] as? Bool != true,
@@ -540,6 +569,9 @@ private func perform(_ target: Target, _ request: Object) async throws -> Object
       up.flags = flags
     }
     guard target.focused else { throw ControlFailure("focus_changed", "目标窗口已失焦。") }
+    guard target.keyboardTarget(focused) != nil else {
+      throw ControlFailure("input_focus", "尚未确认目标窗口的键盘输入位置。请重新观察。")
+    }
     down.postToPid(target.pid)
     up.postToPid(target.pid)
     return [:]
@@ -729,10 +761,13 @@ private struct ComputerUse {
         url.pathExtension.lowercased() == "app", Bundle(url: url)?.bundleIdentifier == id
       else { throw ControlFailure("application", "未找到刚才确认的应用。") }
       let configuration = NSWorkspace.OpenConfiguration()
-      configuration.activates = false
+      // Reopening is requested only after "Allow opening and control".
+      // Discovery, status checks and startApplication don't bring apps forward.
+      let reopen = request["reopen"] as? Bool == true
+      configuration.activates = reopen
       configuration.allowsRunningApplicationSubstitution = false
       let existing = runningApplications(id: id, path: url.path)
-      if !existing.isEmpty && request["reopen"] as? Bool != true {
+      if !existing.isEmpty && !reopen {
         var result: Object = ["launched": true, "disposition": "reused"]
         if existing.count == 1 { result["process"] = applicationProcess(existing[0]) }
         return result
@@ -741,6 +776,20 @@ private struct ComputerUse {
       let app = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
       guard app.bundleIdentifier == id, app.bundleURL.map(applicationPath) == url.path else {
         throw ControlFailure("application", "系统未确认打开所选应用。")
+      }
+      if reopen && !existing.isEmpty {
+        if app.isHidden { _ = app.unhide() }
+        _ = app.activate()
+        // Don't unminimize an arbitrary window when there are multiple choices.
+        if AXIsProcessTrusted() {
+          let ax = AXUIElementCreateApplication(app.processIdentifier)
+          AXUIElementSetMessagingTimeout(ax, 0.35)
+          if let windows = attribute(ax, kAXWindowsAttribute) as? [AXUIElement], windows.count == 1,
+            let window = windows.first, attribute(window, kAXMinimizedAttribute) as? Bool == true
+          {
+            _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+          }
+        }
       }
       var result: Object = ["launched": true, "disposition": existing.isEmpty ? "started" : "reused"]
       result["process"] = applicationProcess(app)

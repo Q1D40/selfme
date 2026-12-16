@@ -86,7 +86,7 @@ export class ApplicationService {
       ...(state.running && !state.windowReady
         ? {
             guidance:
-              "The application is running without an available window. If asked to open and control it, use open once with application, access=control and launch=true. If that fails, ask the user to open the window. Do not substitute a different app.",
+              "The application is running without an available window. If asked to open and control it, use open once with application, access=control and launch=true. If that fails, stop probing and ask the user to show the target window. Do not substitute a different app, inspect other processes or invoke shell commands.",
           }
         : {}),
     };

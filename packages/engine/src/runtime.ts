@@ -416,7 +416,8 @@ interface LiveRun {
   agentMessageIds: string[];
   computer?: {
     turnId: string;
-    state: "working" | "unverified" | "verified";
+    state: "working" | "unverified" | "verified" | "unavailable";
+    windowBound?: boolean;
     notes: Set<string>;
     repeat?: ComputerRepeatWork;
   };
@@ -12510,10 +12511,15 @@ export class Runtime extends EventEmitter {
       context.computer?.turnId === turn.id &&
       context.computer.state !== "verified"
     ) {
-      const reason = "电脑操作的结果还未核对。";
+      const unavailable = context.computer.state === "unavailable";
+      const reason = unavailable
+        ? "尚未连接到目标窗口。请将窗口切到前台后继续。"
+        : "电脑操作的结果还未核对。";
       this.change(
         runId,
-        "computer.result.unverified",
+        unavailable
+          ? "computer.window.unavailable"
+          : "computer.result.unverified",
         { turnId: turn.id },
         (value) => {
           value.status = "paused";
@@ -13220,6 +13226,11 @@ export class Runtime extends EventEmitter {
           value = result.value;
           computerImage = result.image;
           if (computer) {
+            if (
+              operation.operation === "open" ||
+              operation.operation === "observe"
+            )
+              computer.windowBound = true;
             if (["close", "closeWindow"].includes(operation.operation))
               computer.state =
                 result.value.verified === true ? "verified" : "unverified";
@@ -13301,6 +13312,16 @@ export class Runtime extends EventEmitter {
               id: browserRecordId,
             },
           };
+          // A successful page interaction supersedes a failed admission, never
+          // an unverified action in an already authorized desktop window.
+          if (
+            !publicWebCall &&
+            context.computer?.turnId === context.turnId &&
+            context.computer?.state === "unavailable" &&
+            (browserResult.value.action as { applied?: boolean } | undefined)
+              ?.applied === true
+          )
+            context.computer = undefined;
           recordBrowser("completed", value);
         } else if (request.params.tool === "selfme_agents_delegate") {
           if (this.actionLoop.pending(run.id))
@@ -13815,7 +13836,13 @@ export class Runtime extends EventEmitter {
           isComputerWindowOperation(computerRecord.operation) &&
           context.computer?.turnId === context.turnId
         )
-          context.computer.state = "unverified";
+          context.computer.state =
+            computerRecord.operation === "open" &&
+            !context.computer.windowBound &&
+            error instanceof ComputerDriverError &&
+            error.code === "window_unavailable"
+              ? "unavailable"
+              : "unverified";
         if (invocation)
           this.capabilityRegistry.completeCall(invocation.id, false, failure);
         this.client?.respond(request.id, {

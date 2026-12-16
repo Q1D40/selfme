@@ -397,6 +397,20 @@ export function isStructuredActivityOutput(output: string): boolean {
 }
 
 /** Normalize recorded evidence only; missing fields never imply completion. */
+function hoverTime(value: unknown) {
+  const hover = object(value);
+  if (Number.isInteger(hover.durationMs) && Number.isInteger(hover.elapsedMs)) {
+    const clock = (ms: unknown) => {
+      const seconds = Math.floor(Number(ms) / 1000);
+      return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+    };
+    return hover.completed === true
+      ? ` · ${clock(hover.durationMs)}`
+      : ` · ${clock(hover.elapsedMs)} / ${clock(hover.durationMs)}`;
+  }
+  return "";
+}
+
 export function activityAction(
   item: WorkItem,
   ownerStatus?: string,
@@ -654,21 +668,7 @@ export function activityAction(
         label = tr("已请求打开应用");
       else if (operation === "stopApplication" && value.stopped === false)
         label = tr(value.requested ? "已请求退出应用" : "应用仍在运行");
-      const hover = object(value.hover);
-      if (
-        operation === "hover" &&
-        Number.isInteger(hover.durationMs) &&
-        Number.isInteger(hover.elapsedMs)
-      ) {
-        const clock = (ms: unknown) => {
-          const seconds = Math.floor(Number(ms) / 1000);
-          return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
-        };
-        label +=
-          hover.completed === true
-            ? ` · ${clock(hover.durationMs)}`
-            : ` · ${clock(hover.elapsedMs)} / ${clock(hover.durationMs)}`;
-      }
+      if (operation === "hover") label += hoverTime(value.hover);
       const repeat = object(value.repeat);
       if (Number.isInteger(repeat.count) && Number.isInteger(repeat.completed))
         label += ` · ${repeat.completed}/${repeat.count}`;
@@ -729,6 +729,8 @@ export function activityAction(
       };
       label = tr(labels[activityText(args.operation)] || "操作浏览器");
       const value = activityToolValue(raw);
+      if (args.operation === "hover" && args.durationMs)
+        label = tr("持续悬停") + hoverTime(value.hover);
       const repeated = object(args.repeat),
         progress = object(value.repeat);
       if (Number.isInteger(repeated.count) && Number(repeated.count) > 1)

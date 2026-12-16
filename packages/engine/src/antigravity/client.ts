@@ -956,8 +956,6 @@ export class AntigravityClient extends EventEmitter implements AgentClient {
     }
     if (item.type === "commandExecution") {
       const output = object(call.rawOutput);
-      if (Number.isSafeInteger(output.exit_code))
-        item.exitCode = output.exit_code;
       if (typeof output.output === "string")
         item.aggregatedOutput = output.output.replace(
           /^Created At: [^\n]*\nCompleted At: [^\n]*\nCommand exited with code [^\n]*\n\nCommand output:\r?\n/,

@@ -130,17 +130,24 @@ export function acpActivity(
         })),
       native: call,
     };
-  } else if (call.kind === "execute" && typeof input.command === "string")
+  } else if (call.kind === "execute" && typeof input.command === "string") {
+    // ACP completion confirms the tool returned. Its subprocess can still fail.
+    const output = object(call.rawOutput);
+    const exit = [output.exit_code, output.exitCode, call.exitCode].find(
+      (value): value is number =>
+        typeof value === "number" && Number.isSafeInteger(value),
+    );
     item = {
       id,
       type: "commandExecution",
-      status,
+      status: completed && exit !== undefined && exit !== 0 ? "failed" : status,
+      ...(completed && exit !== undefined ? { exitCode: exit } : {}),
       command: input.command,
       cwd: cwd,
       aggregatedOutput: contentText(call.content),
       native: call,
     };
-  else
+  } else
     item = {
       id,
       type: "mcpToolCall",

@@ -8,6 +8,7 @@ import {
   type BrowserContext,
   type Page,
   type Locator,
+  type JSHandle,
 } from "playwright-core";
 import {
   browserCallSchema,
@@ -81,6 +82,18 @@ type PreparedBrowserCall = BrowserCall & { context?: BrowserContext };
 export interface BrowserResult {
   value: Record<string, unknown>;
   image?: { type: "inputImage"; imageUrl: string };
+}
+type StartedAction = BrowserResult & { monitor?: () => Promise<BrowserResult> };
+interface HoverWitness {
+  node: Element;
+  controller: AbortController;
+  point: { x: number; y: number } | null;
+  lost: boolean;
+}
+
+async function releaseWitness(witness: JSHandle<HoverWitness>) {
+  await witness.evaluate((w) => w.controller.abort()).catch(() => {});
+  await witness.dispose().catch(() => {});
 }
 const mutations = new Set([
   "navigate",
@@ -649,7 +662,12 @@ export class BrowserService {
       return Promise.reject(
         new BrowserTaskError(
           "invalid_browser_request",
-          cause instanceof Error ? cause.message : String(cause),
+          cause &&
+            typeof cause === "object" &&
+            "issues" in cause &&
+            Array.isArray(cause.issues)
+            ? cause.issues.map((issue) => issue.message).join(" ")
+            : "请检查浏览器操作参数。",
           { action: "not_started" },
         ),
       );
@@ -701,6 +719,8 @@ export class BrowserService {
     }
     const promise = this.prepare(scope, args)
       .then((prepared) => this.serial(() => this.execute(scope, prepared)))
+      // Serialize the pointer input, not the minutes spent watching one page.
+      .then((started) => (started.monitor ? started.monitor() : started))
       .catch((cause) => {
         throw cause instanceof BrowserTaskError
           ? cause
@@ -719,7 +739,7 @@ export class BrowserService {
     scope: BrowserScope,
     args: PreparedBrowserCall,
     interactive = false,
-  ): Promise<BrowserResult> {
+  ): Promise<StartedAction> {
     const assertActive = () => {
       if (this.closed || !scope.active())
         throw new BrowserTaskError(
@@ -1180,6 +1200,71 @@ export class BrowserService {
           if (notify) e.page.off("dialog", notify);
           void click.catch(() => {});
         }
+      } else if (args.operation === "hover" && args.durationMs) {
+        const target = await locator!.elementHandle({ timeout: 3000 });
+        let witness: JSHandle<HoverWitness> | undefined;
+        try {
+          const navigation = e.navigation,
+            revision = e.revision;
+          // Chromium can report :hover=false after a real input in an
+          // unfocused tab. Observe the trusted event and hit-test its point.
+          witness = await target.evaluateHandle((node): HoverWitness => {
+            const state: HoverWitness = {
+              node,
+              controller: new AbortController(),
+              point: null,
+              lost: false,
+            };
+            const options = { capture: true, signal: state.controller.signal };
+            node.addEventListener(
+              "mousemove",
+              (event) => {
+                const mouse = event as MouseEvent;
+                if (mouse.isTrusted)
+                  state.point = { x: mouse.clientX, y: mouse.clientY };
+              },
+              options,
+            );
+            node.addEventListener(
+              "mouseleave",
+              (event) => {
+                if (event.isTrusted && event.target === node && state.point)
+                  state.lost = true;
+              },
+              options,
+            );
+            document.addEventListener(
+              "pointerdown",
+              (event) => {
+                if (event.isTrusted) state.lost = true;
+              },
+              options,
+            );
+            return state;
+          });
+          assertActive();
+          await target.hover({ timeout: 6000, signal });
+          assertActive();
+          applied = true;
+          if (pointer) e.pointer = pointer;
+          return {
+            value: {},
+            monitor: () =>
+              this.monitorHover(
+                scope,
+                e,
+                witness!,
+                navigation,
+                revision,
+                args.durationMs!,
+              ),
+          };
+        } catch (error) {
+          if (witness) await releaseWitness(witness);
+          throw error;
+        } finally {
+          await target.dispose().catch(() => {});
+        }
       } else if (
         args.operation === "hover" ||
         (args.operation === "move" && locator)
@@ -1243,6 +1328,83 @@ export class BrowserService {
     } finally {
       clearInterval(cancellation);
       hidePointer(applied);
+    }
+  }
+  private async monitorHover(
+    scope: BrowserScope,
+    entry: Entry,
+    target: JSHandle<HoverWitness>,
+    navigation: number,
+    revision: number,
+    durationMs: number,
+  ): Promise<BrowserResult> {
+    const hover = { durationMs, elapsedMs: 0, completed: false };
+    const details = () => ({
+      pageId: entry.id,
+      revision,
+      display: entry.display,
+      hover: { ...hover },
+    });
+    const current = () =>
+      !entry.page.isClosed() &&
+      !entry.dialog &&
+      entry.revision === revision &&
+      entry.navigation === navigation &&
+      !this.handoffs.has(entry.context);
+    const active = () => !this.closed && scope.active();
+    let start = 0,
+      last = 0,
+      reported = -1;
+    try {
+      while (active() && current()) {
+        // Bind to the original DOM node, even if a matching replacement appears.
+        const check = new AbortController();
+        const over = await Promise.race([
+          target
+            .evaluate(({ node, point, lost }) => {
+              if (!point || lost || !node.isConnected) return false;
+              const root = node.getRootNode() as Document | ShadowRoot;
+              return node.contains(root.elementFromPoint(point.x, point.y));
+            })
+            .catch(() => false),
+          delay(1800, false, { signal: check.signal }),
+        ]).finally(() => check.abort());
+        const now = performance.now();
+        if (!over || !active() || !current() || (last && now - last > 2000))
+          break;
+        start ||= now;
+        last = now;
+        hover.elapsedMs = Math.min(durationMs, Math.floor(now - start));
+        if (hover.elapsedMs >= durationMs) {
+          const result = await this.read(entry, 0, undefined, "completed");
+          if (!active() || !current()) break;
+          hover.completed = true;
+          return {
+            ...result,
+            value: {
+              ...result.value,
+              ...details(),
+              action: { operation: "hover", applied: true },
+            },
+          };
+        }
+        if (Math.floor(hover.elapsedMs / 5000) !== reported) {
+          reported = Math.floor(hover.elapsedMs / 5000);
+          scope.progress?.(details());
+        }
+        await delay(Math.min(250, durationMs - hover.elapsedMs));
+      }
+      throw new BrowserTaskError(
+        active() ? "hover_interrupted" : "work_stopped",
+        active()
+          ? "页面或悬停目标已变化，持续悬停已中断。"
+          : "工作已暂停，悬停计时已停止。",
+        { ...details(), action: "interrupted" },
+      );
+    } finally {
+      if (!hover.completed && entry.revision === revision)
+        await clearBrowserPointer(entry.page);
+      await releaseWitness(target);
     }
   }
   private async repeat(

@@ -264,6 +264,34 @@ test("existing MiniMax task results and interrupted timed clicks remain readable
   assert.equal(stopped.status, "interrupted");
 });
 
+test("a browser hover shows confirmed time only and preserves a short interrupted attempt", () => {
+  for (const completed of [true, false]) {
+    const hover = {
+      durationMs: 300000,
+      elapsedMs: completed ? 300000 : 21222,
+      completed,
+    };
+    const action = activityAction(
+      item("dynamicToolCall", {
+        tool: "selfme_browser",
+        source: "selfme.browser",
+        arguments: { operation: "hover", durationMs: 300000 },
+        contentItems: [
+          {
+            type: "inputText",
+            text: JSON.stringify({ display: "window", hover }),
+          },
+        ],
+      }),
+    );
+    assert.equal(
+      action.label,
+      completed ? "持续悬停 · 5:00" : "持续悬停 · 0:21 / 5:00",
+    );
+    assert.equal(action.browserDisplay, "window");
+  }
+});
+
 test("app requests distinguish a reused app and a pending exit from completed execution", () => {
   const activity = (operation: string, structuredContent: object) =>
     activityAction(
