@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="./README.zh-CN.md" lang="zh-CN">中文</a> · <a href="#get-started">Setup</a> · <a href="#how-it-works">How it works</a> · <a href="https://github.com/Q1D40/selfme/releases">Releases</a>
+  <a href="./README.zh-CN.md" lang="zh-CN">中文</a> · <a href="#get-started">Setup</a> · <a href="#how-it-works">How it works</a> · <a href="https://selfme.ai/en/docs/">Docs</a> · <a href="https://github.com/Q1D40/selfme/releases">Releases</a>
 </p>
 
 <p align="center">

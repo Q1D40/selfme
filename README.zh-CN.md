@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="./README.md" lang="en">English</a> · <a href="#快速开始">快速开始</a> · <a href="#工作原理">工作原理</a> · <a href="https://github.com/Q1D40/selfme/releases">发行版</a>
+  <a href="./README.md" lang="en">English</a> · <a href="#快速开始">快速开始</a> · <a href="#工作原理">工作原理</a> · <a href="https://selfme.ai/docs/">文档</a> · <a href="https://github.com/Q1D40/selfme/releases">发行版</a>
 </p>
 
 <p align="center">
