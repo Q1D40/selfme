@@ -1,4 +1,5 @@
 import { repositorySlug } from "./packages/contracts/src/desktop-release.ts";
+import { developmentIdentity as dev } from "./apps/desktop/src/desktop-identity.ts";
 import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 const metadata = JSON.parse(
@@ -36,6 +37,7 @@ const developmentIdentity =
   localDevelopmentIdentity();
 const mac = {
   ...metadata.build.mac,
+  icon: "packaging/dev.icns",
   minimumSystemVersion: release.minimumSystem.macos,
   target: ["dir"],
 };
@@ -55,10 +57,22 @@ if (developmentIdentity) {
 }
 export default {
   ...metadata.build,
+  appId: dev.id,
+  productName: dev.name,
+  extraResources: [
+    ...metadata.build.extraResources,
+    { from: "packaging/dev.png", to: "dev.png" },
+  ],
   mac,
-  win: { ...metadata.build.win, target: ["dir"], signExecutable: false },
+  win: {
+    ...metadata.build.win,
+    icon: "packaging/dev.ico",
+    target: ["dir"],
+    signExecutable: false,
+  },
   publish: null,
   extraMetadata: {
+    productName: dev.name,
     selfmeDistribution: {
       channel: "development",
       repository: release.repository,

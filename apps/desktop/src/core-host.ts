@@ -239,11 +239,15 @@ export class CoreHost extends EventEmitter {
   async send(command: CoreCommand): Promise<Reply<CommandResult>> {
     await this.ready;
     if (this.closed) return { ok: false, error: "运行核心已关闭。" };
-    return this.request({ command });
+    return this.request(
+      { command },
+      command.type === "computer.permissions.request" ? 150000 : 75000,
+    );
   }
 
   private request(
     payload: Record<string, unknown>,
+    timeoutMs = 75000,
   ): Promise<Reply<CommandResult>> {
     const id = randomUUID();
     return new Promise((resolve) => {
@@ -254,7 +258,7 @@ export class CoreHost extends EventEmitter {
           error: "请求尚未得到确认。请先查看当前状态，避免重复发起工作。",
           uncertain: true,
         });
-      }, 75000);
+      }, timeoutMs);
       this.pending.set(id, { resolve, timer });
       this.child.postMessage({ id, ...payload });
     });

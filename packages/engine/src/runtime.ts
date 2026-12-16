@@ -200,6 +200,8 @@ import {
   COMPUTER_PAUSED_BY_LOCK,
   COMPUTER_REQUIRES_UNLOCK,
   COMPUTER_USE_TOOLS,
+  isSelfMeApplication,
+  SELFME_PROTECTED_TARGET,
   computerUseCallSchema,
   isComputerWindowOperation,
 } from "../../contracts/src/computer-use.ts";
@@ -208,6 +210,7 @@ import {
   TASK_REQUIRES_UNLOCK,
   type ScreenWorkState,
 } from "../../contracts/src/screen-work.ts";
+import { nativeConsent, computerDecisionDeclined } from "./computer-consent.ts";
 import { ownedToolName } from "../../contracts/src/tool-identity.ts";
 import { ComputerDriverError, type ComputerDriver } from "./computer-driver.ts";
 import {
@@ -517,7 +520,7 @@ function isManagedToolEcho(item: NativeItem): boolean {
 function nativeComputerPermission(request: ServerRequest): boolean {
   return (
     request.method === "mcpServer/elicitation/request" &&
-    request.params.serverName === "cua_repl"
+    (request.params.serverName === "cua_repl" || !!nativeConsent(request))
   );
 }
 
@@ -4130,6 +4133,13 @@ export class Runtime extends EventEmitter {
     if (startsWork) this.assertWorkAllowed();
     let runId: string | undefined;
     switch (command.type) {
+      case "computer.permissions.request":
+        if (!this.computerUse) throw Error("电脑操作暂不可用。");
+        await this.computerUse.requestPermission(
+          command.permission,
+          command.retry,
+        );
+        return { snapshot: this.snapshot() };
       case "computer.permissions.open":
       case "computer.permissions.refresh":
         if (!this.computerUse) throw Error("电脑操作暂不可用。");
@@ -12667,6 +12677,20 @@ export class Runtime extends EventEmitter {
     return this.readOnlyWork(run);
   }
 
+  // Interrupt the CLI turn itself. A failed tool response alone lets a model
+  // try a substitute application or switch to an unrestricted shell next.
+  private stopComputerTurn(context: LiveRun, run: Run, reason: string) {
+    const current = this.store.run(run.id);
+    if (!this.acceptsNativeRequest(context, current)) return;
+    context.computerDeniedTurn = context.turnId ?? undefined;
+    void this.track(
+      this.pause(
+        { type: "run.pause", runId: run.id, commandId: randomUUID() },
+        { kind: "computer", reason, reuseWindow: false },
+      ),
+    );
+  }
+
   private async onRequest(request: ServerRequest): Promise<void> {
     if (this.closing) {
       this.client?.reject(request.id, "运行核心正在退出。");
@@ -12712,6 +12736,12 @@ export class Runtime extends EventEmitter {
       request.params.turnId !== run.turnId
     ) {
       this.client?.reject(request.id, "请求所属的执行回合已经变化。");
+      return;
+    }
+    const nativeDesktop = nativeConsent(request);
+    if (nativeDesktop && isSelfMeApplication(nativeDesktop.target)) {
+      this.client?.respond(request.id, { action: "decline", content: null });
+      this.stopComputerTurn(context, run, SELFME_PROTECTED_TARGET);
       return;
     }
     if (request.method === "item/tool/call") {
@@ -13066,7 +13096,13 @@ export class Runtime extends EventEmitter {
             !this.runTools(run).some((tool) => tool.name === "selfme_computer")
           )
             throw Error("当前工作不能使用电脑操作。");
-          const operation = computerUseCallSchema.parse(args);
+          const parsed = computerUseCallSchema.safeParse(args);
+          if (!parsed.success)
+            throw new ComputerDriverError(
+              "invalid_arguments",
+              parsed.error.issues[0]?.message ?? "请检查电脑操作参数。",
+            );
+          const operation = parsed.data;
           if (
             context.computerDeniedTurn === context.turnId ||
             [...context.pending.values()].some(nativeComputerPermission)
@@ -13764,6 +13800,11 @@ export class Runtime extends EventEmitter {
           ],
           success: false,
         });
+        if (
+          error instanceof ComputerDriverError &&
+          ["protected_target", "target_mismatch"].includes(error.code)
+        )
+          this.stopComputerTurn(context, run, error.message);
       } finally {
         settleComputerRepeat?.();
       }
@@ -14033,10 +14074,17 @@ export class Runtime extends EventEmitter {
         validatePromptContent(prompt.schema, command.content ?? {});
       if (
         nativeComputerPermission(request) &&
-        command.decision !== "accept" &&
+        nativeConsent(request)?.field !== "cua-first-use" &&
+        computerDecisionDeclined(request, command.decision, command.content) &&
         run.turnId
       )
         context.computerDeniedTurn = run.turnId;
+      const descriptor = nativeConsent(request);
+      if (descriptor && command.decision === "accept")
+        decisionLabel =
+          descriptor.choices.find(
+            (c) => c.value === command.content?.[descriptor.field],
+          )?.label ?? decisionLabel;
       result = {
         action: command.decision,
         content:
@@ -14160,6 +14208,14 @@ export class Runtime extends EventEmitter {
           this.store.putInput({ ...input, delivery: "delivered" });
       },
     );
+    if (nativeConsent(request) && context?.computerDeniedTurn === run.turnId) {
+      this.stopComputerTurn(
+        context,
+        run,
+        "你已拒绝这次电脑操作。已暂停任务，未切换到其他操作方式。",
+      );
+      return;
+    }
     this.flushQuestionInputs(run.id);
   }
 

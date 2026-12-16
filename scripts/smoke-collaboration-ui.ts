@@ -1,3 +1,4 @@
+import { macDevArchive } from "./development-package-paths.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -72,10 +73,7 @@ try {
     SELFME_COLLAB_QA_ROOT: packageApp
       ? path.join(path.resolve(packageApp), "Contents/Resources/app.asar")
       : process.argv.includes("--packaged")
-        ? path.join(
-            root,
-            `release/mac-${process.arch}/SelfMe.app/Contents/Resources/app.asar`,
-          )
+        ? path.join(root, macDevArchive)
         : root,
     SELFME_WINDOW_TITLE: "SelfMe · 独立协作验收",
   };

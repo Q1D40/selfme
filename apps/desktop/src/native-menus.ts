@@ -18,8 +18,10 @@ interface TrayMenuHost {
 export function trayMenuTemplate(
   actions: NativeMenuActions,
   locale: AppLocale = "zh-CN",
+  appName = "SelfMe",
 ): MenuItemConstructorOptions[] {
-  const tr = (source: string) => translateAppText(source, locale);
+  const tr = (source: string) =>
+    translateAppText(source, locale).replace("SelfMe", appName);
   return [
     { label: tr("打开 SelfMe"), click: actions.open },
     { label: tr("设置…"), click: actions.settings },
@@ -52,15 +54,18 @@ export function bindTrayActions(
 export function applicationMenuTemplate({
   platform,
   development,
+  appName = "SelfMe",
   settings,
   locale = "zh-CN",
 }: {
   platform: string;
   development: boolean;
+  appName?: string;
   locale?: AppLocale;
   settings(): void;
 }): MenuItemConstructorOptions[] {
-  const tr = (source: string) => translateAppText(source, locale);
+  const tr = (source: string) =>
+    translateAppText(source, locale).replace("SelfMe", appName);
   const settingsItem: MenuItemConstructorOptions = {
     label: tr("设置…"),
     accelerator: "CmdOrCtrl+,",
@@ -69,7 +74,7 @@ export function applicationMenuTemplate({
   return [
     platform === "darwin"
       ? {
-          label: "SelfMe",
+          label: appName,
           submenu: [
             { role: "about", label: tr("关于 SelfMe") },
             { type: "separator" },

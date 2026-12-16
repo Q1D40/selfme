@@ -368,6 +368,37 @@ svg {
   margin-top: 17px;
   padding-top: 15px;
 }
+.native-prompt {
+  container-type: inline-size;
+}
+.native-prompt h2 {
+  overflow-wrap: anywhere;
+}
+@container (max-width: 475px) {
+  .native-prompt
+    .decision-actions[role="group"]:has(> :nth-child(4):last-child) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.native-prompt .decision-actions[role="group"] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.native-prompt .decision-actions[role="group"] > button {
+  max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: 32px;
+  overflow-wrap: anywhere;
+}
+.native-prompt .form-choices label span,
+.native-prompt .form-field legend {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .decision-actions > span {
   color: var(--subtle);
   font-size: 10px;

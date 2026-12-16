@@ -287,6 +287,7 @@ try {
     config: {
       ...config,
       appId: identity,
+      productName: metadata.productName,
       electronDist: path.join(root, "node_modules/electron/dist"),
       directories: { ...config.directories, output },
       extraMetadata: { version: targetVersion },
@@ -315,6 +316,7 @@ try {
     config: {
       ...config,
       appId: identity,
+      productName: metadata.productName,
       electronDist: path.join(root, "node_modules/electron/dist"),
       directories: { ...config.directories, output: baseline },
       extraMetadata: { version: metadata.version },

@@ -4,7 +4,14 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
-## 尚未发布
+## [0.1.1](https://github.com/Q1D40/selfme/releases/tag/v0.1.1)
+
+- **macOS 授权**　在「设置 → 电脑操作」中直接申请屏幕录制或辅助功能。若系统已开启权限但应用仍无法使用，可单独重新授权。检查权限不会清除已有记录。
+- **电脑操作**　当操作目标是 SelfMe 自身，或窗口与本次授权不符时，SelfMe 会暂停本轮任务。DeepSeek Harness 的电脑操作请求会显示授权范围和可用选项，使用系统鼠标和键盘时会单独提示。
+- **软件更新**　正式版从官网获取版本信息。启动检查失败后会在后台重试一次。手动检查失败时，可以重试或前往 GitHub 查看发布版本。
+- **开发版**　SelfMe Dev 使用独立的应用标识、图标和本地数据目录。正式版继续使用原来的数据目录。
+
+## [0.1.0](https://github.com/Q1D40/selfme/releases/tag/v0.1.0)
 
 ### 系统要求与验证范围
 
@@ -29,7 +36,14 @@
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
 
-### Unreleased
+### [0.1.1](https://github.com/Q1D40/selfme/releases/tag/v0.1.1)
+
+- **macOS permissions.** Request Screen Recording or Accessibility from Settings → Computer Use. If an enabled permission still fails, you can request it again for SelfMe alone. Checking permissions leaves existing grants intact.
+- **Computer Use.** SelfMe pauses the current task if a request targets SelfMe itself or the window no longer matches the one you approved. DeepSeek Harness prompts show the available choices and their scope, with a separate prompt for the system mouse and keyboard.
+- **Software updates.** The desktop app checks the SelfMe website for new releases and retries once after a failed startup check. If a manual check fails, you can retry or view releases on GitHub.
+- **Development builds.** SelfMe Dev has a separate app identity, icon, and data folder. The release build keeps using its original data folder.
+
+### [0.1.0](https://github.com/Q1D40/selfme/releases/tag/v0.1.0)
 
 #### System requirements and test coverage
 

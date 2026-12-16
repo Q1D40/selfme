@@ -1,3 +1,4 @@
+import { nativeConsent, computerConsentCopy } from "./computer-consent.ts";
 import { agentToolName } from "../../contracts/src/ui-services.ts";
 import { approvalPresentation } from "../../contracts/src/approval.ts";
 import { approvalContext } from "../../contracts/src/approval-context.ts";
@@ -331,6 +332,38 @@ export function buildPrompt(
         : undefined;
     if (!schema && typeof p.url !== "string") return null;
     if (schema && !formFields(schema)) return null;
+    const desktop = nativeConsent(request);
+    if (desktop && source === "DeepSeek Harness" && schema && !p.url) {
+      const fields = formFields(schema);
+      const single = fields?.length === 1 ? fields[0] : undefined;
+      if (
+        !single?.required ||
+        single.name !== desktop.field ||
+        single.type !== "string" ||
+        single.options?.length !== desktop.choices.length ||
+        !desktop.choices.every((c) =>
+          single.options?.some((o) => o.value === c.value),
+        )
+      )
+        return null;
+      return {
+        ...base,
+        kind: "elicitation",
+        source,
+        ...computerConsentCopy(desktop, run.executionLocale ?? "zh-CN"),
+        detail: [single.title, p.message].filter(Boolean).join("\n\n"),
+        operation: {
+          kind: "tool",
+          name: desktop.field,
+          targets: desktop.target ? [desktop.target] : [],
+        },
+        schema,
+        computerChoices: desktop.choices.map(({ value, label }) => ({
+          value,
+          label,
+        })),
+      };
+    }
     const details = itemDetails(activeTool);
     const args = details.arguments as Record<string, unknown> | undefined;
     const matches = details.server === p.serverName;

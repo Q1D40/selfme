@@ -259,11 +259,11 @@ export function PromptCard({
   const single = fields?.length === 1 ? fields[0] : undefined;
   const desktopChoice =
     prompt.kind === "elicitation" &&
-    prompt.operation?.name === "cua_repl" &&
+    (prompt.operation?.name === "cua_repl" || !!prompt.computerChoices) &&
     single?.type === "string" &&
     single.required &&
     single.options?.length &&
-    single.options.length <= 3 &&
+    single.options.length <= 4 &&
     !prompt.url
       ? single
       : undefined;
@@ -338,9 +338,7 @@ export function PromptCard({
       {(prompt.command || prompt.detail || prompt.cwd) && (
         <details className="prompt-technical">
           <summary>
-            {tr("查看")}
-            {prompt.command ? tr("命令与权限") : tr("请求")}
-            {tr("详情")}
+            {prompt.command ? tr("查看命令与权限详情") : tr("查看请求详情")}
             <Icon name="chevron" />
           </summary>
           {prompt.cwd && (
@@ -371,17 +369,21 @@ export function PromptCard({
         <div
           className="decision-actions"
           role="group"
-          aria-label={desktopChoice.title}
+          aria-label={
+            prompt.computerChoices ? prompt.title : desktopChoice.title
+          }
         >
-          <button
-            type="button"
-            className="text-button"
-            disabled={busy}
-            onClick={() => onAnswer({ decision: "decline" })}
-          >
-            {tr("不允许")}
-          </button>
-          {desktopChoice.options?.map((option) => (
+          {!prompt.computerChoices && (
+            <button
+              type="button"
+              className="text-button"
+              disabled={busy}
+              onClick={() => onAnswer({ decision: "decline" })}
+            >
+              {tr("不允许")}
+            </button>
+          )}
+          {(prompt.computerChoices ?? desktopChoice.options)?.map((option) => (
             <button
               type="button"
               className="ui-button ui-button--ghost"
@@ -474,7 +476,14 @@ export function PromptCard({
                         value={JSON.stringify(option.value)}
                         required={field.required && field.type !== "array"}
                       />
-                      <span>{option.label}</span>
+                      <span>
+                        {option.label}
+                        {option.description && (
+                          <small className="field-hint">
+                            {option.description}
+                          </small>
+                        )}
+                      </span>
                     </label>
                   ))}
                 </div>
@@ -492,7 +501,9 @@ export function PromptCard({
                       key={JSON.stringify(option.value)}
                       value={JSON.stringify(option.value)}
                     >
-                      {option.label}
+                      {option.description
+                        ? option.label + " · " + option.description
+                        : option.label}
                     </option>
                   ))}
                 </select>

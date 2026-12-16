@@ -18,12 +18,17 @@ import { DshPolicyBridge } from "../packages/engine/src/dsh/bridge.ts";
 import { Store } from "../packages/engine/src/store.ts";
 import { Runtime } from "../packages/engine/src/runtime.ts";
 import { NativeSessionUnavailable } from "../packages/engine/src/native-session.ts";
-import { approvalChoices } from "../packages/engine/src/prompts.ts";
+import { computerDecisionDeclined } from "../packages/engine/src/computer-consent.ts";
+import {
+  approvalChoices,
+  buildPrompt,
+  validatePromptContent,
+} from "../packages/engine/src/prompts.ts";
 import {
   permissionView,
   phasePermission,
 } from "../packages/engine/src/codex/permissions.ts";
-import type { RunView } from "../packages/contracts/src/contracts.ts";
+import type { Run, RunView } from "../packages/contracts/src/contracts.ts";
 type Value = Record<string, any>;
 async function fixture() {
   const root = await realpath(
@@ -194,6 +199,77 @@ test("native permission facts, read-only enforcement and unsupported Fast remain
     await assert.rejects(
       f.client.request("thread/start", { cwd: f.cwd, serviceTier: "priority" }),
       /速度/,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("native desktop onboarding and app grants display localized, complete scopes and send original selections", async () => {
+  const f = await fixture();
+  try {
+    const seen: string[] = [];
+    f.client.on("request", (r) => {
+      const prompt = buildPrompt(r, { toolId: "dsh", revision: 1 } as Run)!;
+      const id = prompt.operation!.name;
+      seen.push(id);
+      const first = id === "cua-first-use";
+      const input = id === "cua-system-input";
+      assert.equal(
+        prompt.title,
+        first
+          ? "首次使用电脑操作"
+          : input
+            ? "允许使用系统鼠标和键盘？"
+            : "允许操作「Example」？",
+      );
+      assert.ok(!prompt.summary?.includes("Once allowed"));
+      assert.deepEqual(
+        prompt.computerChoices?.map((o) => o.label),
+        first
+          ? ["知道了"]
+          : input
+            ? ["仅本次", "不允许"]
+            : ["本次会话允许", "不允许", "始终允许", "始终拒绝"],
+      );
+      assert.deepEqual(Object.keys(prompt.schema!.properties as object), [id]);
+      const content = {
+        [id]: first ? "Got it" : input ? "Allow once" : "Always deny",
+      };
+      if (input) {
+        assert.match(prompt.summary ?? "", /前台窗口/);
+        assert.ok(!computerDecisionDeclined(r, "accept", content));
+        assert.ok(computerDecisionDeclined(r, "accept", { [id]: "Deny" }));
+      } else if (!first) {
+        assert.ok(computerDecisionDeclined(r, "accept", content));
+        assert.ok(
+          !computerDecisionDeclined(r, "accept", {
+            [id]: "Allow for this session",
+          }),
+        );
+        assert.ok(computerDecisionDeclined(r, "decline"));
+        assert.match(
+          buildPrompt(r, { toolId: "dsh", executionLocale: "en" } as Run)!
+            .title,
+          /Example/,
+        );
+      }
+      validatePromptContent(prompt.schema!, content);
+      f.client.respond(r.id, { action: "accept", content });
+    });
+    await start(f, "[COMPUTER_CONSENT]");
+    await wait(() => f.finished.length === 1);
+    assert.deepEqual(seen, [
+      "cua-first-use",
+      "cua-app-access",
+      "cua-system-input",
+    ]);
+    const answers = JSON.parse(
+      await readFile(path.join(f.native, "consent.json"), "utf8"),
+    );
+    assert.deepEqual(
+      answers.map((v: Value) => v.answers[0].selected),
+      [["Got it"], ["Always deny"], ["Allow once"]],
     );
   } finally {
     await f.close();

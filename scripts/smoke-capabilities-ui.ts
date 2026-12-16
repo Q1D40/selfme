@@ -1,3 +1,4 @@
+import { macDevArchive } from "./development-package-paths.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -170,11 +171,7 @@ try {
     SELFME_CAPABILITY_QA_DIR: scratch,
     SELFME_CAPABILITY_QA_NODE: process.execPath,
     SELFME_CAPABILITY_QA_ROOT: process.argv.includes("--packaged")
-      ? process.env.SELFME_PACKAGE_ROOT ||
-        path.join(
-          root,
-          `release/mac-${process.arch}/SelfMe.app/Contents/Resources/app.asar`,
-        )
+      ? process.env.SELFME_PACKAGE_ROOT || path.join(root, macDevArchive)
       : root,
     SELFME_WINDOW_TITLE: "SelfMe · 独立能力验收",
   };

@@ -505,6 +505,33 @@ test("development directories and candidate installers never overlap", async () 
   const { desktopTargets } =
     await import("../packages/contracts/src/desktop-release.ts");
   const config = (await import("../electron-builder.config.mjs")).default;
+  const { desktopIdentity } =
+    await import("../apps/desktop/src/desktop-identity.ts");
+  const dev = desktopIdentity(
+    true,
+    config.extraMetadata.selfmeDistribution.channel,
+  );
+  const official = desktopIdentity(true, "direct");
+  const { build } = JSON.parse(
+    await readFile(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  assert.equal(dev, desktopIdentity(false));
+  assert.equal(official, desktopIdentity(true));
+  assert.equal(dev.directory, "SelfMe-dev");
+  assert.equal(official.directory, "SelfMe");
+  assert.notEqual(dev.id, official.id);
+  assert.notEqual(dev.name, official.name);
+  assert.equal(config.appId, dev.id);
+  assert.equal(config.productName, dev.name);
+  assert.equal(config.extraMetadata.productName, dev.name);
+  assert.equal(build.appId, official.id);
+  assert.equal(build.productName, official.name);
+  for (const os of ["mac", "win"]) {
+    assert.notEqual(config[os].icon, build[os].icon);
+    await readFile(new URL("../" + config[os].icon, import.meta.url));
+  }
+  assert.ok(config.extraResources.some((file) => file.to === "dev.png"));
+  assert.ok(!build.extraResources.some((file) => file.to === "dev.png"));
   assert.equal(config.publish, null);
   assert.equal(config.extraMetadata.selfmeDistribution.channel, "development");
   assert.deepEqual(config.mac.target, ["dir"]);

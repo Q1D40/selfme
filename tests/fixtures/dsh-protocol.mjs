@@ -265,6 +265,53 @@ async function run(input) {
     return;
   }
   let allowed = true;
+  if (text.includes("[COMPUTER_CONSENT]")) {
+    const intro = {
+      id: "cua-first-use",
+      question: "New feature: computer use",
+      detail:
+        "Computer use needs the Accessibility and Screen Recording permissions. ".repeat(
+          8,
+        ),
+      options: [{ label: "Got it" }],
+    };
+    const application = {
+      id: "cua-app-access",
+      question: "Allow computer use to control Example?",
+      detail: "Once allowed, the agent can view and operate this app.",
+      options: [
+        "Allow for this session",
+        "Deny",
+        "Always allow",
+        "Always deny",
+      ].map((label) => ({ label })),
+      intent: {
+        kind: "approval",
+        approve: "Allow for this session",
+        reject: "Deny",
+        remember: { approve: "Always allow", reject: "Always deny" },
+        subject: { name: "Example" },
+      },
+    };
+    const input = {
+      id: "cua-system-input",
+      question: "Use the system mouse and keyboard?",
+      detail: "Input is sent to your foreground window.",
+      options: [{ label: "Allow once" }, { label: "Deny" }],
+      intent: { kind: "approval", approve: "Allow once", reject: "Deny" },
+    };
+    const choices = [];
+    for (const item of [intro, application, input]) {
+      choices.push(
+        await ask("user-question/ask", {
+          sessionId: session.id,
+          requestId: item.id,
+          questions: [item],
+        }),
+      );
+    }
+    await writeFile(path.join(root, "consent.json"), JSON.stringify(choices));
+  }
   if (text.includes("[QUESTION]")) {
     const result = await ask("user-question/ask", {
       sessionId: session.id,

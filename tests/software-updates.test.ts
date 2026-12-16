@@ -211,11 +211,50 @@ test("checksum errors never mark ready; retry, task guard and installation failu
   }
 });
 
+test("a failed startup check retries quietly once and a manual check supersedes that retry", async (t) => {
+  for (const manual of [false, true]) {
+    const f = await setup();
+    let attempts = 0;
+    const settle = () => new Promise<void>((done) => setImmediate(done));
+    f.driver!.check = async () => {
+      attempts++;
+      throw Error("ECONNREFUSED");
+    };
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      await f.service.start();
+      await settle();
+      assert.equal(attempts, 1);
+      t.mock.timers.tick(299_999);
+      await settle();
+      assert.equal(attempts, 1);
+      assert.equal(f.service.read().status, "idle");
+      if (manual) {
+        await f.action("check");
+        await settle();
+      }
+      t.mock.timers.tick(1);
+      await settle();
+      assert.equal(attempts, 2);
+      assert.equal(f.service.read().status, manual ? "check-error" : "idle");
+      t.mock.timers.tick(600_000);
+      await settle();
+      assert.equal(attempts, 2);
+    } finally {
+      t.mock.timers.reset();
+      await f.close();
+    }
+  }
+});
+
 test("a failed check is retryable and disabling automatic download does not cancel an active transfer", async () => {
   const f = await setup();
   try {
     f.driver!.failCheck = true;
     await f.service.start();
+    await until(() => f.service.read().status === "idle");
+    assert.equal(f.service.read().error, "");
+    await f.action("check");
     await until(() => f.service.read().status === "check-error");
     assert.equal(f.service.read().errorDetail, "ECONNREFUSED");
     f.driver!.failCheck = false;

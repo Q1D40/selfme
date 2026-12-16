@@ -5,6 +5,10 @@ import ScreenCaptureKit
 
 private typealias Object = [String: Any]
 
+private func isSelfMe(_ identifier: String?) -> Bool {
+  identifier == "ai.selfme.desktop" || identifier == "ai.selfme.desktop.dev"
+}
+
 private struct ControlFailure: Error {
   var code: String
   var message: String
@@ -125,7 +129,7 @@ private struct Target {
       let rect = CGRect(dictionaryRepresentation: dict as CFDictionary),
       rect.width > 0, rect.height > 0,
       let running = NSRunningApplication(processIdentifier: pid),
-      running.bundleIdentifier != "ai.selfme.desktop"
+      !isSelfMe(running.bundleIdentifier)
     else { throw ControlFailure("window_closed", "目标窗口已关闭或不可用。") }
     self.id = id
     self.pid = pid
@@ -256,7 +260,7 @@ private func applications(named query: String) -> [(id: String, name: String, ur
   func add(_ candidate: URL, selectedByPath: Bool = false) {
     let url = URL(fileURLWithPath: applicationPath(candidate), isDirectory: true)
     guard url.pathExtension.lowercased() == "app", let bundle = Bundle(url: url),
-      let id = bundle.bundleIdentifier, id != "ai.selfme.desktop"
+      let id = bundle.bundleIdentifier, !isSelfMe(id)
     else { return }
     let filename = url.deletingPathExtension().lastPathComponent
     let bundleName = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
@@ -292,7 +296,7 @@ private func applications(named query: String) -> [(id: String, name: String, ur
 
 @MainActor
 private func runningApplications(id: String, path: String?, process: Object? = nil) -> [NSRunningApplication] {
-  guard !id.isEmpty, id != "ai.selfme.desktop" else { return [] }
+  guard !id.isEmpty, !isSelfMe(id) else { return [] }
   return NSRunningApplication.runningApplications(withBundleIdentifier: id).filter { app in
     if app.isTerminated { return false }
     if let process {
@@ -359,7 +363,7 @@ private func list(_ request: Object) async throws -> [Object] {
     true, onScreenWindowsOnly: false)
   return content.windows.filter { window in
     guard let app = window.owningApplication,
-      app.bundleIdentifier != "ai.selfme.desktop",
+      !isSelfMe(app.bundleIdentifier),
       window.windowLayer == 0, window.isOnScreen, window.frame.width >= 64,
       window.frame.height >= 48
     else { return false }
@@ -637,6 +641,39 @@ private struct ComputerUse {
         "input": AXIsProcessTrusted() && CGPreflightPostEventAccess(),
       ]
     }
+    if operation == "resetPermission" {
+      // Resolve the containing signed app from the installed helper. Never
+      // accept a service name or a bundle identifier from a renderer or CLI.
+      let helper = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+      let root = (0..<4).reduce(helper) { url, _ in url.deletingLastPathComponent() }
+      guard root.pathExtension == "app",
+        helper.path == root.appendingPathComponent("Contents/Resources/computer-use/SelfMeComputerUse").path,
+        let identifier = Bundle(url: root)?.bundleIdentifier, isSelfMe(identifier)
+      else { throw ControlFailure("permission", "请在系统设置中移除此应用的旧权限记录，再重新授权。") }
+      let service: String
+      switch request["permission"] as? String {
+      case "screen":
+        if CGPreflightScreenCaptureAccess() { return true }
+        service = "ScreenCapture"
+      case "input":
+        if AXIsProcessTrusted() && CGPreflightPostEventAccess() { return true }
+        service = "Accessibility"
+      default:
+        throw ControlFailure("permission", "当前系统无法打开这项权限设置。")
+      }
+      let reset = Process()
+      reset.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+      reset.arguments = ["reset", service, identifier]
+      reset.standardOutput = FileHandle.nullDevice
+      reset.standardError = FileHandle.nullDevice
+      reset.standardInput = FileHandle.nullDevice
+      do {
+        try reset.run()
+        reset.waitUntilExit()
+        if reset.terminationStatus == 0 { return true }
+      } catch { /* Keep the manual recovery path available. */ }
+      throw ControlFailure("permission", "请在系统设置中移除此应用的旧权限记录，再重新授权。")
+    }
     if operation == "requestPermission" {
       switch request["permission"] as? String {
       case "screen":
@@ -685,7 +722,7 @@ private struct ComputerUse {
       return state
     }
     if operation == "launch" {
-      guard let id = request["applicationId"] as? String, id != "ai.selfme.desktop",
+      guard let id = request["applicationId"] as? String, !isSelfMe(id),
         let token = request["resolution"] as? String,
         let url = resolved.removeValue(forKey: token),
         (request["path"] as? String).map({ $0 == url.path }) ?? true,

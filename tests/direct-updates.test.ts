@@ -12,6 +12,7 @@ import {
 } from "../packages/contracts/src/desktop-release.ts";
 import {
   DirectUpdateDriver,
+  websiteUpdate,
   directUpdate,
 } from "../apps/desktop/src/direct-update-driver.ts";
 import { SoftwareUpdateService } from "../apps/desktop/src/software-update-service.ts";
@@ -159,6 +160,72 @@ test("all devices require the same complete set and a matching SHA256SUMS", () =
   }
 });
 
+test("official clients use only the static site and validate the release before offering the browser download", async (t) => {
+  const official = "https://github.com/Q1D40/selfme";
+  const update = JSON.parse(
+    JSON.stringify(published).replaceAll(repository, official),
+  );
+  const receipt = {
+    revision: "a".repeat(40),
+    fingerprint: "b".repeat(64),
+    version: "0.10.0",
+    update,
+  };
+  const opens: string[] = [];
+  let ok = false;
+  const driver = new DirectUpdateDriver(
+    official,
+    "0.9.9",
+    async (url) => {
+      if (!ok) throw Error("no default browser");
+      opens.push(url);
+    },
+    async (url, init) => {
+      assert.equal(url, "https://selfme.ai/release-state.json");
+      assert.equal(init?.redirect, "error");
+      return Response.json(receipt);
+    },
+  );
+  const service = new SoftwareUpdateService({
+    version: "0.9.9",
+    driver,
+    preferences: "unused",
+    changed() {},
+    lifecycle: {
+      canInstall: () => assert.fail(),
+      prepareInstall: async () => assert.fail(),
+      restoreAfterFailure: async () => assert.fail(),
+    },
+  });
+  t.after(() => service.close());
+  await service.start();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(service.read().status, "available");
+  assert.equal(service.read().version, receipt.version);
+  assert.equal(service.read().notes, published.body);
+  await service.command({ type: "action", action: "download" });
+  assert.equal(service.read().status, "download-error");
+  assert.equal(opens.length, 0);
+  ok = true;
+  await service.command({ type: "action", action: "download" });
+  assert.equal(service.read().status, "available");
+  assert.deepEqual(opens, [directUpdate(update, official, "0.9.9")!.url]);
+  assert.equal(
+    websiteUpdate({ ...receipt, update: undefined }, "0.10.0"),
+    null,
+  );
+  for (const bad of [
+    { version: "0.10.1" },
+    { update: undefined },
+    { update: published },
+    { revision: "wrong" },
+    { update: { ...update, prerelease: true } },
+  ])
+    assert.throws(
+      () => websiteUpdate({ ...receipt, ...bad }, "0.9.9"),
+      /INVALID_METADATA/,
+    );
+});
 test("overlapping checks cannot restore a superseded download link", async () => {
   const previous = Promise.withResolvers<Response>();
   let count = 0;

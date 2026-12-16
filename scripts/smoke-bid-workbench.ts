@@ -1,3 +1,4 @@
+import { macDevCapabilities } from "./development-package-paths.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -26,7 +27,7 @@ const scratch = await realpath(
 const project = path.join(scratch, "sample");
 const capabilityRoot = path.resolve(
   process.argv.includes("--packaged")
-    ? `release/mac-${process.arch}/SelfMe.app/Contents/Resources/app.asar.unpacked/dist/capabilities`
+    ? macDevCapabilities
     : "resources/capabilities",
 );
 const fullBid = process.argv.includes("--full");

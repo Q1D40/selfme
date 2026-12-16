@@ -1,3 +1,4 @@
+import { macDevBundle } from "./development-package-paths.ts";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -52,8 +53,7 @@ const data = path.join(scratch, "data"),
   entry = path.join(scratch, "owned-main.cjs");
 const productionMain = process.argv.includes("--packaged")
   ? path.join(
-      process.env.SELFME_QA_PACKAGED_APP ??
-        path.join(root, `release/mac-${process.arch}/SelfMe.app`),
+      process.env.SELFME_QA_PACKAGED_APP ?? path.join(root, macDevBundle),
       "Contents/Resources/app.asar/dist/desktop/main.cjs",
     )
   : path.join(root, "dist/desktop/main.cjs");

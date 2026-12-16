@@ -61,6 +61,7 @@ export class SoftwareUpdateService {
   private view: SoftwareUpdateView;
   private driver: UpdateDriver | null;
   private closed = false;
+  private retry?: NodeJS.Timeout;
   private checkJob: Promise<void> | null = null;
   private downloadJob: Promise<void> | null = null;
   private cancelJob: Promise<void> | null = null;
@@ -124,7 +125,7 @@ export class SoftwareUpdateService {
   }
   async start() {
     if (this.driver?.manual) {
-      if (!this.closed) this.beginCheck();
+      if (!this.closed) this.beginCheck("startup");
       return;
     }
     try {
@@ -136,7 +137,7 @@ export class SoftwareUpdateService {
     } catch {
       /* Missing or damaged update preferences do not alter application data. */
     }
-    if (!this.closed) this.beginCheck();
+    if (!this.closed) this.beginCheck("startup");
   }
   read() {
     return structuredClone(this.view);
@@ -172,13 +173,15 @@ export class SoftwareUpdateService {
       errorDetail: diagnosticText(detail).slice(0, 6000) || undefined,
     });
   }
-  private beginCheck() {
+  private beginCheck(origin: "startup" | "retry" | "manual" = "manual") {
     if (
+      this.closed ||
       this.checkJob ||
       this.downloadJob ||
       ["ready", "installing", "install-error"].includes(this.view.status)
     )
       return;
+    clearTimeout(this.retry);
     if (!this.driver) {
       this.patch({ status: "unpublished", error: "" });
       return;
@@ -201,7 +204,14 @@ export class SoftwareUpdateService {
               `${e?.code ?? ""} ${e?.message ?? ""}`,
             );
           if (empty) this.patch({ status: "unpublished", error: "" });
-          else this.fail("check-error", e);
+          else if (origin !== "manual" && !this.closed) {
+            this.patch({ status: "idle", error: "" });
+            if (origin === "startup")
+              this.retry = setTimeout(
+                () => this.beginCheck("retry"),
+                5 * 60_000,
+              ).unref();
+          } else this.fail("check-error", e);
         }
       })
       .finally(() => {
@@ -249,14 +259,21 @@ export class SoftwareUpdateService {
   }
   private async action(action: string, enabled?: boolean) {
     if (this.driver?.manual && action !== "check") {
-      if (action !== "download" || this.view.status !== "available")
+      if (
+        action !== "download" ||
+        !["available", "download-error"].includes(this.view.status)
+      )
         throw Error("当前没有可下载的更新。");
       const driver = this.driver;
       if (!this.downloadJob)
         this.downloadJob = driver
           .download()
+          .then(() => this.patch({ status: "available", error: "" }))
           .catch(() => {
-            throw Error("未能打开浏览器，请检查默认浏览器后重试。");
+            this.patch({
+              status: "download-error",
+              error: "未能打开浏览器，请检查默认浏览器后重试。",
+            });
           })
           .finally(() => {
             this.downloadJob = null;
@@ -344,6 +361,7 @@ export class SoftwareUpdateService {
   async close() {
     if (this.closed) return;
     this.closed = true;
+    clearTimeout(this.retry);
     for (const [event, listener] of this.listeners)
       this.driver?.off(event, listener);
     // Keep a no-op error listener until the owning Electron process exits.

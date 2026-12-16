@@ -43,6 +43,7 @@ node --import tsx --test tests/bilingual-content.test.ts
 ## 验证桌面安装包
 
 - 在 macOS 上用 `npm run package:mac` 生成两个本地应用目录。用 `npm run package:win` 生成两个 Windows 目录。需要两个平台时，用安装了 .NET 10 SDK 的 Mac 运行 `npm run package:all`。本地应用位于 `release/mac-{arm64,x64}` 和 `release/win-{arm64,x64}`。替换前请退出正在运行的开发包。
+- `SelfMe Dev.app` 和 `SelfMe Dev.exe` 带有 DEV 角标。开发包与源码启动共用当前系统用户的 `SelfMe-dev` 目录。正式版保留 `SelfMe` 目录。旧开发包曾使用正式目录，新开发包不会自动搬移已有数据。切换前请查看[数据位置](./PRIVACY.md)并备份。
 - 用 `npm run release:all` 生成两份 DMG 和两份 EXE。也可以在同一份源码上分别执行 `release:mac` 和 `release:win`，再执行 `release:stage`。运行 `npm run release:check` 复查版本、架构、文件和摘要。候选包位于 `release/candidates/<版本>/installers/`，包含 `SHA256SUMS`。命令只生成本地文件。
 - macOS 候选包使用临时签名，未经公证。Windows 候选包未签名。请在可用设备上检查首次安装、升级与权限保留。在发行说明中分别记录系统要求和实际验证范围，注明原生、虚拟机或兼容运行。
 - 在 Mac 上用 `npm run smoke:shell` 检查本机架构的 DMG。要检查另一份安装包，运行 `npm run smoke:shell -- /path/to/SelfMe.dmg`。界面检查无需安装或登录 AI 工具，不会发起模型任务。单独运行 `npm run smoke:package` 会向本机配置的 AI 工具发送测试任务，可能产生费用。
@@ -107,6 +108,7 @@ Use a temporary project and synthetic data. Read individual `smoke` scripts befo
 ### Check desktop packages
 
 - Use `npm run package:mac` on macOS or `npm run package:win` for Windows. Each builds two local app directories. Run `npm run package:all` on a Mac with the .NET 10 SDK for both platforms. Quit any running development build before replacing it in `release/mac-{arm64,x64}` or `release/win-{arm64,x64}`.
+- Look for the DEV badge on `SelfMe Dev.app` or `SelfMe Dev.exe`. Development builds and source runs share the current OS user’s `SelfMe-dev` directory. Releases keep `SelfMe`. Older local packages used the release directory. New builds leave that data in place. Check the [storage locations](./PRIVACY.md) and back up your data before switching.
 - Run `npm run release:all` to build two DMGs and two EXEs. Alternatively, run the `release:mac` and `release:win` scripts from the same source tree, then `release:stage`. Run `npm run release:check` to recheck the version, targets, files, and digests. Find the four installers and `SHA256SUMS` in `release/candidates/<version>/installers/`. These commands do not publish anything.
 - The macOS candidates are ad hoc signed and unnotarized. The Windows installers are unsigned. Check first installation, upgrades, and permissions on available hardware. List system requirements and test coverage separately in the release notes. Identify native, virtualized, and translated runs.
 - On a Mac, run `npm run smoke:shell` to check the DMG for your architecture or `npm run smoke:shell -- /path/to/SelfMe.dmg` to select another build. This UI check requires no AI tool or account and starts no model tasks. Running `npm run smoke:package` on its own sends a test task to your configured AI tool and may incur charges.

@@ -3,10 +3,12 @@ import { EventEmitter } from "node:events";
 import { z } from "zod";
 import {
   checksumList,
+  desktopReleaseFeed,
   desktopTargets,
   installerName,
   installerURL,
   repositorySlug,
+  selfMeRepository,
   versionParts,
 } from "../../../packages/contracts/src/desktop-release.ts";
 import type { UpdateDriver, UpdateRelease } from "./software-update-service.ts";
@@ -28,6 +30,27 @@ const publishedRelease = z.object({
   ),
 });
 
+const receipt = z.object({
+  revision: z.string().regex(/^[a-f0-9]{40}$/),
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  version: z.string().nullable(),
+  update: publishedRelease.nullish(),
+});
+
+export function websiteUpdate(data: unknown, current: string) {
+  const result = receipt.safeParse(data);
+  if (!result.success) throw Error("ERR_UPDATER_INVALID_METADATA");
+  const { version, update } = result.data;
+  if (version === null && !update)
+    throw Error("ERR_UPDATER_NO_PUBLISHED_VERSIONS");
+  // Older Pages deployments only reported the public version. That proves
+  // equality, but can never supply a download or endorse a different build.
+  if (update === undefined && version === current) return null;
+  if (!update || update.tag_name !== "v" + version)
+    throw Error("ERR_UPDATER_INVALID_METADATA");
+  return directUpdate(update, selfMeRepository, current);
+}
+
 export function directUpdate(
   data: unknown,
   repository: string,
@@ -41,9 +64,6 @@ export function directUpdate(
   const version = release.tag_name.slice(1);
   const available = versionParts(version),
     installed = versionParts(current);
-  const different = available.findIndex((v, i) => v !== installed[i]);
-  if (different === -1 || available[different] < installed[different])
-    return null;
   const name = installerName(version, platform, arch);
   const assets = new Map(release.assets.map((asset) => [asset.name, asset]));
   const file = assets.get(name);
@@ -77,6 +97,9 @@ export function directUpdate(
       "sha256:" + createHash("sha256").update(sums).digest("hex")
   )
     throw Error("ERR_UPDATER_INVALID_METADATA");
+  const different = available.findIndex((v, i) => v !== installed[i]);
+  if (different === -1 || available[different] < installed[different])
+    return null;
   const info: UpdateRelease = {
     version,
     publishedAt: release.published_at.slice(0, 10),
@@ -105,11 +128,18 @@ export class DirectUpdateDriver extends EventEmitter implements UpdateDriver {
     this.request?.abort();
     this.url = null;
     const slug = repositorySlug(this.repository);
+    const official =
+      slug.toLowerCase() === repositorySlug(selfMeRepository).toLowerCase();
     const controller = (this.request = new AbortController());
     const response = await this.get(
-      `https://api.github.com/repos/${slug}/releases/latest`,
+      official
+        ? desktopReleaseFeed
+        : `https://api.github.com/repos/${slug}/releases/latest`,
       {
-        headers: { Accept: "application/vnd.github+json" },
+        headers: {
+          Accept: official ? "application/json" : "application/vnd.github+json",
+          "Cache-Control": "no-cache",
+        },
         redirect: "error",
         signal: AbortSignal.any([
           controller.signal,
@@ -117,14 +147,22 @@ export class DirectUpdateDriver extends EventEmitter implements UpdateDriver {
         ]),
       },
     );
-    if (response.status === 404)
+    if (!official && response.status === 404)
       throw Error("ERR_UPDATER_NO_PUBLISHED_VERSIONS");
     if (!response.ok) throw Error("HTTP " + response.status);
-    const next = directUpdate(
-      await response.json(),
-      this.repository,
-      this.installed,
-    );
+    if (Number(response.headers.get("content-length")) > 1024 * 1024)
+      throw Error("ERR_UPDATER_INVALID_METADATA");
+    const raw = await response.text();
+    if (raw.length > 1024 * 1024) throw Error("ERR_UPDATER_INVALID_METADATA");
+    let data: unknown;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      throw Error("ERR_UPDATER_INVALID_METADATA");
+    }
+    const next = official
+      ? websiteUpdate(data, this.installed)
+      : directUpdate(data, this.repository, this.installed);
     if (controller.signal.aborted) return;
     if (!next) return void this.emit("current");
     this.url = next.url;

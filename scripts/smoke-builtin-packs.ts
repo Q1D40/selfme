@@ -1,3 +1,4 @@
+import { macDevCapabilities } from "./development-package-paths.ts";
 import assert from "node:assert/strict";
 import {
   mkdtemp,
@@ -24,9 +25,7 @@ const directory = await realpath(
 const project = path.join(directory, "analysis"),
   started = Date.now();
 const capabilityRoot = process.argv.includes("--packaged")
-  ? path.resolve(
-      `release/mac-${process.arch}/SelfMe.app/Contents/Resources/app.asar.unpacked/dist/capabilities`,
-    )
+  ? path.resolve(macDevCapabilities)
   : path.resolve("resources/capabilities");
 const runtime = new Runtime(
   new Store(path.join(directory, "data/selfme.sqlite")),

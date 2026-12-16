@@ -1,4 +1,7 @@
-import { localizedReleaseNotes } from "../../../packages/contracts/src/desktop-release.ts";
+import {
+  localizedReleaseNotes,
+  selfMeRepository,
+} from "../../../packages/contracts/src/desktop-release.ts";
 import { useLocale, useT } from "./localization.tsx";
 import { ErrorNotice } from "./ErrorNotice.tsx";
 import "./software-updates.css";
@@ -203,7 +206,9 @@ export function SoftwareUpdates({
               ? "正在检查"
               : view.status === "downloading"
                 ? "正在下载"
-                : "检查更新";
+                : view.status === "check-error"
+                  ? "重试"
+                  : "检查更新";
   return (
     <>
       <section className="update-settings" aria-label={tr("软件更新设置")}>
@@ -294,6 +299,20 @@ export function SoftwareUpdates({
                                   )
                                 : summary}
                     </p>
+                  )}
+                  {(view.status.endsWith("-error") ||
+                    (view.manual &&
+                      (view.status === "available" ||
+                        view.status === "unpublished"))) && (
+                    <a
+                      className="update-github"
+                      href={selfMeRepository + "/releases/latest"}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {tr("前往 GitHub 查看发布版本")}
+                      <DesignIcon name="external" />
+                    </a>
                   )}
                 </div>
               </div>

@@ -1,3 +1,4 @@
+import { macDevMain } from "./development-package-paths.ts";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -39,10 +40,7 @@ const data = path.join(scratch, "data"),
   wrapper = path.join(scratch, "MiniMax Code"),
   entry = path.join(scratch, "owned-main.cjs");
 const productionMain = process.argv.includes("--packaged")
-  ? path.join(
-      root,
-      `release/mac-${process.arch}/SelfMe.app/Contents/Resources/app.asar/dist/desktop/main.cjs`,
-    )
+  ? path.join(root, macDevMain)
   : path.join(root, "dist/desktop/main.cjs");
 const review = process.env.SELFME_REVIEW_DIR,
   checks: string[] = [];

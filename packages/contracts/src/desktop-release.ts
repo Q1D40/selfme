@@ -1,4 +1,7 @@
 /** The same four filenames are used for packaging, verification and update checks. */
+export const selfMeRepository = "https://github.com/Q1D40/selfme";
+export const desktopReleaseFeed = "https://selfme.ai/release-state.json";
+
 export const desktopPlatforms = ["darwin", "win32"] as const;
 export const desktopArchitectures = ["arm64", "x64"] as const;
 export const desktopTargets = desktopPlatforms.flatMap((platform) =>

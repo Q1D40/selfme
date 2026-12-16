@@ -4,6 +4,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractFile } from "@electron/asar";
 import {
+  developmentIdentity,
+  releaseIdentity,
+} from "../apps/desktop/src/desktop-identity.ts";
+import {
   desktopArchitectures,
   desktopPlatforms,
 } from "../packages/contracts/src/desktop-release.ts";
@@ -46,12 +50,23 @@ function designatedRequirement(bundle) {
 }
 
 async function validateDestination({ mac, from, to }) {
-  if (!(await exists(to))) return;
+  let legacy = false;
+  if (!(await exists(to))) {
+    if (!mac || path.basename(to) !== developmentIdentity.name + ".app") return;
+    const previous = path.join(path.dirname(to), releaseIdentity.name + ".app");
+    if (!(await exists(previous))) return;
+    to = previous;
+    legacy = true;
+  }
   const resources = path.join(to, mac ? "Contents/Resources" : "resources");
   const old = JSON.parse(
     extractFile(path.join(resources, "app.asar"), "package.json").toString(),
   );
-  if (old.name !== "selfme" || old.selfmeDistribution?.channel === "direct")
+  if (
+    old.name !== "selfme" ||
+    old.selfmeDistribution?.channel === "direct" ||
+    (legacy && old.selfmeDistribution?.channel !== "development")
+  )
     throw Error("Refusing to overwrite an unrelated or release build: " + to);
   if (mac) {
     const running = execFileSync("/bin/ps", ["-axo", "command="], {
@@ -64,7 +79,14 @@ async function validateDestination({ mac, from, to }) {
         .some((line) => line.trimStart().startsWith(to + "/Contents/"))
     )
       throw Error("Exit the running development app before replacing it.");
-    const previous = designatedRequirement(to);
+    // Only the bundle ID changes on the first upgrade of a local Dev build.
+    // Keep the exact same signing requirement for the developer certificate.
+    const previous = legacy
+      ? designatedRequirement(to).replace(
+          `identifier "${releaseIdentity.id}"`,
+          `identifier "${developmentIdentity.id}"`,
+        )
+      : designatedRequirement(to);
     if (
       !previous.includes("designated => cdhash") &&
       previous !== designatedRequirement(from)
@@ -73,26 +95,28 @@ async function validateDestination({ mac, from, to }) {
         "Local development signing identity changed. Previous build retained.",
       );
   }
+  return to;
 }
 
 // Validate the complete batch before moving any previous build. Old copies
 // stay in a separate directory until every new package has been put in place.
 export async function installDevelopment(items, backup) {
-  for (const item of items) await validateDestination(item);
+  const validated = [];
+  for (const item of items)
+    validated.push({ ...item, previous: await validateDestination(item) });
   const changes = [];
   try {
-    for (const { from, to } of items) {
+    for (const { from, to, previous } of validated) {
       const old = path.join(backup, String(changes.length));
-      const hadOld = await exists(to);
-      if (hadOld) await rename(to, old);
-      changes.push({ from, to, old, hadOld, installed: false });
+      if (previous) await rename(previous, old);
+      changes.push({ from, to, old, previous, installed: false });
       await rename(from, to);
       changes.at(-1).installed = true;
     }
   } catch (error) {
     for (const item of changes.reverse()) {
       if (item.installed) await rename(item.to, item.from);
-      if (item.hadOld) await rename(item.old, item.to);
+      if (item.previous) await rename(item.old, item.previous);
     }
     throw error;
   }
@@ -144,8 +168,12 @@ async function buildDevelopment(what) {
         }
         items.push({
           mac,
-          from: mac ? path.join(source, "SelfMe.app") : source,
-          to: mac ? path.join(destination, "SelfMe.app") : destination,
+          from: mac
+            ? path.join(source, developmentIdentity.name + ".app")
+            : source,
+          to: mac
+            ? path.join(destination, developmentIdentity.name + ".app")
+            : destination,
         });
       }
     }

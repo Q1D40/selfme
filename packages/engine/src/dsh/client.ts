@@ -17,6 +17,7 @@ import { DshConnection, DshRequestError } from "./connection.ts";
 import { DshCatalog, dshRoute, object, text, list } from "./catalog.ts";
 import { DshPolicyBridge, DSH_BRIDGE_SOURCE } from "./bridge.ts";
 import { dshActivity, dshFileChange } from "./activity.ts";
+import { dshComputerConsent } from "../computer-consent.ts";
 import { dshSurface } from "./surface.ts";
 
 type Value = Record<string, unknown>;
@@ -597,6 +598,8 @@ export class DshClient extends EventEmitter implements AgentClient {
       if (
         questions.some((q) => q.multiSelect === true || q.detail || q.intent)
       ) {
+        const computerConsent =
+          questions.length === 1 ? dshComputerConsent(questions[0]) : undefined;
         const properties: Value = Object.create(null),
           required: string[] = [];
         const ids = new Set(questions.map((q) => text(q.id))),
@@ -606,7 +609,11 @@ export class DshClient extends EventEmitter implements AgentClient {
             choices = list(q.options).map(object);
           if (!id) throw new Error("原生问题缺少标识。");
           required.push(id);
-          if (list(q.options).length && object(q.intent).kind !== "approval") {
+          if (
+            !computerConsent &&
+            list(q.options).length &&
+            object(q.intent).kind !== "approval"
+          ) {
             let other = id + "__other";
             while (ids.has(other)) other += "_";
             ids.add(other);
@@ -640,6 +647,9 @@ export class DshClient extends EventEmitter implements AgentClient {
             nativeRequestId: text(p.requestId),
             mode: "form",
             serverName: "DeepSeek Harness",
+            ...(computerConsent
+              ? { selfmeAgentSource: "dsh", computerConsent }
+              : {}),
             message:
               questions
                 .map((q) => text(q.detail))

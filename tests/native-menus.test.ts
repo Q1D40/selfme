@@ -207,3 +207,30 @@ test("destroyed windows and shutdown cannot be revived by a menu or late readine
   quitting.actions.openSettings();
   assert.deepEqual(quitting.calls, beforeQuit);
 });
+
+test("a packaged development app has distinct native menus without source-only actions", () => {
+  const appName = "SelfMe Dev";
+  const actions = { open() {}, settings() {}, quit() {} };
+  for (const locale of ["zh-CN", "en"] as const) {
+    for (const platform of ["darwin", "win32"]) {
+      const items = applicationMenuTemplate({
+        platform,
+        development: false,
+        locale,
+        appName,
+        settings: actions.settings,
+      });
+      if (platform === "darwin") assert.equal(items[0]?.label, appName);
+      const commands = items.flatMap((item) =>
+        Array.isArray(item.submenu) ? item.submenu : [],
+      );
+      assert.ok(
+        commands.find((item) => item.role === "quit")?.label?.includes(appName),
+      );
+      assert.ok(!commands.some((item) => item.role === "toggleDevTools"));
+      const tray = trayMenuTemplate(actions, locale, appName);
+      assert.ok(tray[0]?.label?.includes(appName));
+      assert.ok(tray.at(-1)?.label?.includes(appName));
+    }
+  }
+});

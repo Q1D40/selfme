@@ -4,7 +4,7 @@ export interface FormField {
   description: string;
   type: "string" | "number" | "integer" | "boolean" | "array";
   required: boolean;
-  options?: Array<{ value: unknown; label: string }>;
+  options?: Array<{ value: unknown; label: string; description?: string }>;
   minimum?: number;
   maximum?: number;
   minLength?: number;
@@ -23,6 +23,9 @@ function choices(schema: Record<string, unknown>): FormField["options"] {
     return titled.map((item) => ({
       value: item.const,
       label: String(item.title ?? item.const),
+      ...(typeof item.description === "string" && item.description.trim()
+        ? { description: item.description }
+        : {}),
     }));
   if (Array.isArray(schema.enum))
     return schema.enum.map((value, i) => ({

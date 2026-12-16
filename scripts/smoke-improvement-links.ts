@@ -1,3 +1,4 @@
+import { macDevArchive } from "./development-package-paths.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -200,10 +201,7 @@ try {
     SELFME_WINDOW_TITLE: "SelfMe · 关联验收",
     SELFME_LINKAGE_REVIEW_DATA: scratch,
     SELFME_LINKAGE_APP_ROOT: process.argv.includes("--packaged")
-      ? path.join(
-          appRoot,
-          `release/mac-${process.arch}/SelfMe.app/Contents/Resources/app.asar`,
-        )
+      ? path.join(appRoot, macDevArchive)
       : appRoot,
   };
   delete env.ELECTRON_RUN_AS_NODE;

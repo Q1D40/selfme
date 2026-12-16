@@ -1,3 +1,4 @@
+import { macDevCapabilities } from "./development-package-paths.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import {
@@ -23,7 +24,7 @@ const scratch = await realpath(
 const cwd = path.join(scratch, "prototype");
 const root = path.resolve(
   process.argv.includes("--packaged")
-    ? `release/mac-${process.arch}/SelfMe.app/Contents/Resources/app.asar.unpacked/dist/capabilities`
+    ? macDevCapabilities
     : "resources/capabilities",
 );
 const mode = process.argv.includes("--diagnose")

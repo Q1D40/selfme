@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { extractFile } from "@electron/asar";
+import { desktopIdentity } from "../apps/desktop/src/desktop-identity.ts";
 import {
   checksumList,
   desktopPlatforms,
@@ -126,7 +127,8 @@ export async function inspectPayload(
   channel = "direct",
 ) {
   const mac = platform === "darwin";
-  const bundle = mac ? path.join(folder, "SelfMe.app") : folder;
+  const identity = desktopIdentity(true, channel);
+  const bundle = mac ? path.join(folder, identity.name + ".app") : folder;
   const resources = mac
     ? path.join(bundle, "Contents/Resources")
     : path.join(bundle, "resources");
@@ -135,15 +137,21 @@ export async function inspectPayload(
   );
   if (
     pkg.name !== metadata.name ||
+    pkg.productName !== identity.name ||
     pkg.version !== version ||
     pkg.selfmeDistribution?.channel !== channel ||
     pkg.selfmeDistribution.repository !== repository ||
-    (await readdir(resources)).includes("app-update.yml")
+    (await readdir(resources)).includes("app-update.yml") ||
+    (await readdir(resources)).includes("dev.png") !==
+      (channel === "development")
   )
     throw Error("Wrong release version or update channel in " + resources);
   const voice = path.join(resources, "voice-input/native");
   const binaries = [
-    path.join(bundle, mac ? "Contents/MacOS/SelfMe" : "SelfMe.exe"),
+    path.join(
+      bundle,
+      mac ? "Contents/MacOS/" + identity.name : identity.name + ".exe",
+    ),
     path.join(
       resources,
       "computer-use",
@@ -182,6 +190,19 @@ export async function inspectPayload(
       "--strict",
       bundle,
     ]);
+    const info = path.join(bundle, "Contents/Info.plist");
+    for (const [key, value] of [
+      ["CFBundleIdentifier", identity.id],
+      ["CFBundleName", identity.name],
+      ["CFBundleDisplayName", identity.name],
+    ]) {
+      const actual = execFileSync(
+        "/usr/bin/plutil",
+        ["-extract", key, "raw", info],
+        { encoding: "utf8" },
+      ).trim();
+      if (actual !== value) throw Error("Unexpected " + key + " in " + info);
+    }
     if (channel === "development") return;
     const declared = execFileSync(
       "/usr/bin/plutil",

@@ -281,7 +281,7 @@ internal static partial class ComputerUse
     {
         if (!Path.IsPathFullyQualified(path) || path.StartsWith("\\\\") ||
             !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !File.Exists(path) ||
-            NameMatches(Path.GetFileName(path), "SelfMe.exe")) return null;
+            IsSelfMe(Path.GetFileNameWithoutExtension(path))) return null;
         return Path.GetFullPath(path);
     }
 
@@ -430,16 +430,21 @@ internal static partial class ComputerUse
             dynamic item = items.Item(index);
             string name = item.Name;
             string id = item.Path;
-            if (name.Length == 0 || id.Length == 0 || name.Equals("SelfMe", StringComparison.OrdinalIgnoreCase)) continue;
+            if (name.Length == 0 || id.Length == 0 || IsSelfMe(name) || IsSelfMe(id)) continue;
             var registeredId = id;
             // Classic AppsFolder entries can expose their executable as a link property.
             string? target = item.ExtendedProperty("System.Link.TargetParsingPath") as string;
             if (target is not null && Path.IsPathRooted(target) && target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 id = target;
+            if (Path.IsPathFullyQualified(id) && IsSelfMe(Path.GetFileNameWithoutExtension(id))) continue;
             if (visit(item, id, name, registeredId)) return true;
         }
         return false;
     }
+
+    private static bool IsSelfMe(string value) =>
+        NameMatches(value, "SelfMe") || NameMatches(value, "SelfMe Dev") ||
+        NameMatches(value, "ai.selfme.desktop") || NameMatches(value, "ai.selfme.desktop.dev");
 
     private static bool NameMatches(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
@@ -454,7 +459,7 @@ internal static partial class ComputerUse
         try
         {
             using var process = Process.GetProcessById(pid);
-            if (new[] { "SelfMe", "consent", "LogonUI", "CredentialUIBroker", "LockApp" }.Any(p => NameMatches(process.ProcessName, p))) return null;
+            if (IsSelfMe(process.ProcessName) || new[] { "consent", "LogonUI", "CredentialUIBroker", "LockApp" }.Any(p => NameMatches(process.ProcessName, p))) return null;
             var label = process.ProcessName;
             try { label = process.MainModule?.FileVersionInfo.FileDescription ?? label; }
             catch (System.ComponentModel.Win32Exception) { }

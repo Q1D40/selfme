@@ -43,32 +43,60 @@ function useComputerCommand(command: Command) {
 }
 
 function ComputerPermissionButton({
+  view,
   permission,
   pending,
   send,
   className,
 }: {
+  view: ComputerUseView;
   permission: ComputerPermission;
   pending: boolean;
   send: Command;
   className: string;
 }) {
   const tr = useT();
+  const state = view.permissionRequests?.[permission];
+  const retry = state === "requested";
+  const disabled =
+    pending ||
+    view.screenLocked ||
+    Object.values(view.permissionRequests ?? {}).includes("asking");
+  const label = tr(
+    state === "asking" ? "正在请求…" : retry ? "重新授权" : "请求授权",
+  );
   return (
-    <button
-      type="button"
-      className={className}
-      disabled={pending}
-      aria-label={tr("打开{0}设置", tr(labels[permission]))}
-      onClick={() =>
-        void send({
-          type: "computer.permissions.open",
-          permission,
-        })
-      }
-    >
-      {tr("打开系统设置")}
-    </button>
+    <>
+      {state && state !== "asking" && (
+        <button
+          type="button"
+          className="text-button"
+          disabled={disabled}
+          aria-label={tr("打开{0}设置", tr(labels[permission]))}
+          onClick={() =>
+            void send({ type: "computer.permissions.open", permission })
+          }
+        >
+          {tr("打开系统设置")}
+        </button>
+      )}
+      <button
+        type="button"
+        className={className}
+        disabled={disabled}
+        aria-label={label + " · " + tr(labels[permission])}
+        title={
+          retry
+            ? tr("清除此应用的这项旧授权记录，再向 macOS 请求授权。")
+            : undefined
+        }
+        onClick={() =>
+          void send({ type: "computer.permissions.request", permission, retry })
+        }
+      >
+        {label}
+      </button>
+    </>
   );
 }
 
@@ -108,6 +136,22 @@ export function ComputerSettings({
                           : "在你确认后操作目标窗口。",
                       )}
                     </p>
+                    {state === "required" &&
+                      view.permissionRequests?.[permission] === "requested" && (
+                        <p className="ui-hint computer-recovery">
+                          {tr(
+                            "若已开启仍无效，重新授权会先清除此应用的这项旧记录。",
+                          )}
+                        </p>
+                      )}
+                    {state === "required" &&
+                      view.permissionRequests?.[permission] === "retried" && (
+                        <p className="ui-hint computer-recovery">
+                          {tr(
+                            "若已开启，请退出并重开应用。仍无效时，在系统设置中移除此应用，再回来请求授权。",
+                          )}
+                        </p>
+                      )}
                   </div>
                   <div className="computer-permission-state" data-state={state}>
                     <span>
@@ -119,6 +163,7 @@ export function ComputerSettings({
                     </span>
                     {state === "required" && view.platform === "darwin" && (
                       <ComputerPermissionButton
+                        view={view}
                         permission={permission}
                         pending={pending}
                         send={send}
@@ -134,7 +179,11 @@ export function ComputerSettings({
             <button
               type="button"
               className="text-button"
-              disabled={pending}
+              disabled={
+                pending ||
+                view.screenLocked ||
+                Object.values(view.permissionRequests ?? {}).includes("asking")
+              }
               onClick={() =>
                 void send({ type: "computer.permissions.refresh" })
               }
@@ -274,6 +323,7 @@ export function ComputerSession({
         <div className="computer-session-actions">
           {state === "permission" && required && view.platform === "darwin" && (
             <ComputerPermissionButton
+              view={view}
               permission={required}
               pending={pending}
               send={send}

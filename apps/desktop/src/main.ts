@@ -14,8 +14,9 @@ import {
   Tray,
 } from "electron";
 import path from "node:path";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { DirectUpdateDriver } from "./direct-update-driver.ts";
+import { desktopIdentity, developmentIdentity } from "./desktop-identity.ts";
 import { fileURLToPath } from "node:url";
 import { CoreHost } from "./core-host.ts";
 import {
@@ -72,7 +73,15 @@ import {
   updateInstallBlocked,
 } from "../../../packages/contracts/src/software-updates.ts";
 
-app.setName("SelfMe");
+const fromSource = !app.isPackaged;
+const distribution = app.isPackaged
+  ? JSON.parse(
+      readFileSync(path.join(app.getAppPath(), "package.json"), "utf8"),
+    ).selfmeDistribution
+  : undefined;
+const identity = desktopIdentity(app.isPackaged, distribution?.channel);
+app.setName(identity.name);
+if (process.platform === "win32") app.setAppUserModelId(identity.id);
 protocol.registerSchemesAsPrivileged([
   {
     scheme: filePreviewScheme,
@@ -85,11 +94,11 @@ protocol.registerSchemesAsPrivileged([
     },
   },
 ]);
-const development = !app.isPackaged;
 const dataDirectory =
   process.env.SELFME_DATA_DIR ??
-  path.join(app.getPath("appData"), development ? "SelfMe-dev" : "SelfMe");
+  path.join(app.getPath("appData"), identity.directory);
 app.setPath("userData", dataDirectory);
+app.setPath("sessionData", dataDirectory);
 let window: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let core: CoreHost;
@@ -256,13 +265,16 @@ const menuActions = {
 function refreshNativeMenus() {
   if (!window || !tray) return;
   const locale = preferences?.read().locale ?? "en";
-  trayMenu = Menu.buildFromTemplate(trayMenuTemplate(menuActions, locale));
+  trayMenu = Menu.buildFromTemplate(
+    trayMenuTemplate(menuActions, locale, identity.name),
+  );
   if (process.platform !== "darwin") tray.setContextMenu(trayMenu);
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
       applicationMenuTemplate({
         platform: process.platform,
-        development,
+        development: fromSource,
+        appName: identity.name,
         settings: windows.openSettings,
         locale,
       }),
@@ -272,9 +284,20 @@ function refreshNativeMenus() {
 // Runtime paths refer to dist/desktop, independent of the source tree layout.
 const rendererDirectory = path.join(__dirname, "../renderer");
 const resources = path.join(rendererDirectory, "brand");
-const developmentURL = development
-  ? process.env.SELFME_RENDERER_URL
-  : undefined;
+// The QA host can load the packaged entry point in an unpackaged Electron.
+// The development icon sits alongside app.asar, never inside it.
+const runtimeRoot = path.resolve(__dirname, "../..");
+const devIcon = path.join(
+  runtimeRoot.endsWith(".asar")
+    ? path.dirname(runtimeRoot)
+    : path.join(runtimeRoot, "packaging"),
+  "dev.png",
+);
+const appIcon =
+  identity === developmentIdentity && existsSync(devIcon)
+    ? devIcon
+    : path.join(resources, "icon.png");
+const developmentURL = fromSource ? process.env.SELFME_RENDERER_URL : undefined;
 if (developmentURL && !/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(developmentURL))
   throw new Error("开发界面必须来自本机预览服务。");
 function isTrustedURL(url: string): boolean {
@@ -335,6 +358,8 @@ else {
   void app
     .whenReady()
     .then(async () => {
+      if (fromSource && process.platform === "darwin")
+        app.dock?.setIcon(appIcon);
       if (process.platform === "darwin" || process.platform === "win32") {
         screenLocked = powerMonitor.getSystemIdleState(1) === "locked";
         powerMonitor.on("lock-screen", () => setScreenLocked(true));
@@ -345,10 +370,11 @@ else {
       core = createCoreHost();
       bindCore(core);
       await core.ready;
+      if (quitting) return;
       syncWorkAwake();
       syncCompletionAlerts();
       window = new BrowserWindow({
-        title: "SelfMe",
+        title: identity.name,
         width: 1360,
         height: 900,
         minWidth: 860,
@@ -358,7 +384,7 @@ else {
           process.platform,
           nativeTheme.shouldUseDarkColors,
         ),
-        icon: path.join(resources, "icon.png"),
+        icon: appIcon,
         webPreferences: {
           preload: path.join(__dirname, "preload.cjs"),
           contextIsolation: true,
@@ -368,8 +394,9 @@ else {
         },
       });
       showCompletionBadge(completionAlerts.unreadCount);
-      if (development && process.env.SELFME_WINDOW_TITLE) {
-        window.setTitle(process.env.SELFME_WINDOW_TITLE.slice(0, 100));
+      if (identity === developmentIdentity) {
+        if (fromSource && process.env.SELFME_WINDOW_TITLE)
+          window.setTitle(process.env.SELFME_WINDOW_TITLE.slice(0, 100));
         window.on("page-title-updated", (event) => event.preventDefault());
       }
       const trusted = (
@@ -590,11 +617,6 @@ else {
           if (mainFrame && !inPage) files.clear();
         },
       );
-      const distribution = app.isPackaged
-        ? JSON.parse(
-            readFileSync(path.join(app.getAppPath(), "package.json"), "utf8"),
-          ).selfmeDistribution
-        : undefined;
       updates = new SoftwareUpdateService({
         version: app.getVersion(),
         preferences: path.join(dataDirectory, "updates.json"),
@@ -782,6 +804,11 @@ else {
             if (restarting)
               return { ok: false, error: "正在准备重启更新，请稍候。" };
             const command = rendererCommandSchema.parse(value);
+            if (
+              command.type === "computer.permissions.request" &&
+              (screenLocked || !core.screenStateCurrent)
+            )
+              throw Error(COMPUTER_REQUIRES_UNLOCK);
             if (command.type === "computer.permissions.open") {
               if (screenLocked || !core.screenStateCurrent)
                 throw Error(COMPUTER_REQUIRES_UNLOCK);
@@ -940,7 +967,11 @@ else {
       );
       ipcMain.handle("selfme:default-project-directory", (event) => {
         trusted(event);
-        return path.join(app.getPath("documents"), "SelfMe", "Projects");
+        return path.join(
+          app.getPath("documents"),
+          identity.directory,
+          "Projects",
+        );
       });
       window.webContents.setWindowOpenHandler(({ url }) => {
         if (/^https?:\/\//.test(url)) void shell.openExternal(url);
@@ -961,11 +992,11 @@ else {
       window.once("ready-to-show", () => window?.show());
       if (developmentURL) await window.loadURL(developmentURL);
       else await window.loadFile(path.join(rendererDirectory, "index.html"));
+      if (quitting) return;
       const trayImage = nativeImage.createFromPath(
-        path.join(
-          resources,
-          process.platform === "darwin" ? "trayTemplate.png" : "icon.png",
-        ),
+        process.platform === "darwin"
+          ? path.join(resources, "trayTemplate.png")
+          : appIcon,
       );
       if (process.platform === "darwin") trayImage.setTemplateImage(true);
       // The macOS artwork is already 18pt with a 2x representation. Resizing creates
@@ -975,12 +1006,14 @@ else {
           ? trayImage
           : trayImage.resize({ width: 20, height: 20 }),
       );
-      tray.setToolTip("SelfMe");
+      tray.setToolTip(identity.name);
       refreshNativeMenus();
       bindTrayActions(tray, () => trayMenu!, menuActions, process.platform);
       void updates.start();
     })
     .catch((error) => {
+      // Closing a slow first launch can interrupt core startup or navigation.
+      if (quitting) return;
       const locale =
         preferences?.read().locale ??
         resolveAppLocale("system", app.getPreferredSystemLanguages());

@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   COMPUTER_PAUSED_BY_LOCK,
+  isSelfMeApplication,
+  SELFME_PROTECTED_TARGET,
   COMPUTER_REQUIRES_UNLOCK,
   computerUseCallSchema,
   MAX_COMPUTER_REPEAT_MS,
@@ -103,7 +105,12 @@ export class ComputerUseService {
     screen: "checking",
     input: "checking",
   };
-  private permissionRequests = new Set<ComputerPermission>();
+  private permissionRequests: NonNullable<
+    ComputerUseView["permissionRequests"]
+  > = {};
+  private asking?: ComputerPermission;
+  private systemPrompt = false;
+  private refreshAfterPrompt = false;
   private error?: string;
   private session?: Session;
   private pointer: ComputerPointer | null = null;
@@ -128,6 +135,10 @@ export class ComputerUseService {
       platform: this.driver.platform,
       screenLocked: this.locked,
       permissions: { ...this.permissions },
+      permissionRequests: {
+        ...this.permissionRequests,
+        ...(this.asking ? { [this.asking]: "asking" as const } : {}),
+      },
       session: this.session ? structuredClone(this.session.view) : null,
       pointer: this.pointer && { ...this.pointer },
       error: this.error,
@@ -159,6 +170,12 @@ export class ComputerUseService {
 
   refresh(): Promise<void> {
     if (this.locked) return Promise.resolve();
+    if (this.systemPrompt) {
+      // The native helper processes requests serially. Do not queue a short
+      // preflight timeout behind a system dialog that is awaiting a person.
+      this.refreshAfterPrompt = true;
+      return Promise.resolve();
+    }
     if (this.checking) return this.checking;
     const revision = this.lockRevision;
     this.checking = (async () => {
@@ -174,6 +191,8 @@ export class ComputerUseService {
           screen: value.screen ? "granted" : missing,
           input: value.input ? "granted" : missing,
         };
+        if (value.screen) delete this.permissionRequests.screen;
+        if (value.input) delete this.permissionRequests.input;
         this.error = undefined;
         const session = this.session;
         if (session?.view.state === "permission")
@@ -208,25 +227,77 @@ export class ComputerUseService {
       this.permissions.screen !== "granted" ? "screen" : "input";
     if (
       this.permissions[permission] !== "required" ||
-      this.permissionRequests.has(permission)
+      this.asking ||
+      this.permissionRequests[permission]
     )
       return;
 
-    this.permissionRequests.add(permission);
+    void this.ask(permission, false, session).catch((error) => {
+      if (!this.current(session)) return;
+      this.error =
+        error instanceof Error ? error.message : "电脑操作暂不可用。";
+      this.publish();
+    });
+  }
+
+  // Called only by the user's settings / permission card. Neither a task,
+  // a focus change nor a passive permission check can trigger a reset.
+  async requestPermission(permission: ComputerPermission, retry: boolean) {
+    this.requireUnlocked();
+    if (this.driver.platform !== "darwin")
+      throw Error("当前系统无法打开这项权限设置。");
+    if (this.asking || this.permissions[permission] === "granted") return;
+    if (retry !== (this.permissionRequests[permission] === "requested"))
+      throw Error("权限状态已变化，请重新检查。");
+    await this.ask(permission, retry);
+  }
+
+  private async ask(
+    permission: ComputerPermission,
+    retry: boolean,
+    session?: Session,
+  ) {
+    const revision = this.lockRevision;
     const checking = this.checking;
-    void this.driver
-      .call<boolean>({ operation: "requestPermission", permission })
-      .then(async (granted) => {
-        if (!granted) return;
+    this.asking = permission;
+    this.publish();
+    let granted = false;
+    try {
+      if (!session) {
         await checking;
-        if (this.current(session)) await this.refresh();
-      })
-      .catch((error) => {
-        if (!this.current(session)) return;
-        this.error =
-          error instanceof Error ? error.message : "电脑操作暂不可用。";
-        this.publish();
+        this.requireUnlocked();
+        await this.refresh();
+        if (
+          this.permissions[permission] !== "required" ||
+          revision !== this.lockRevision
+        )
+          return;
+        if (retry) {
+          if (this.permissionRequests[permission] !== "requested") return;
+          // Consume this recovery attempt even when macOS refuses a reset.
+          this.permissionRequests[permission] = "retried";
+          await this.driver.call({ operation: "resetPermission", permission });
+        }
+      }
+      this.requireUnlocked();
+      if (revision !== this.lockRevision) return;
+      this.permissionRequests[permission] ??= "requested";
+      this.systemPrompt = true;
+      granted = await this.driver.call<boolean>({
+        operation: "requestPermission",
+        permission,
       });
+    } finally {
+      this.systemPrompt = false;
+      this.asking = undefined;
+      this.publish();
+    }
+    const refresh = !session || granted || this.refreshAfterPrompt;
+    this.refreshAfterPrompt = false;
+    if (refresh) {
+      await checking;
+      if (!session || this.current(session)) await this.refresh();
+    }
   }
 
   private hasPermission(access: ComputerAccess) {
@@ -351,7 +422,18 @@ export class ComputerUseService {
   async call(owner: ComputerOwner, raw: unknown): Promise<ComputerResult> {
     this.reconcile();
     if (!owner.alive()) throw Error("这次工作已结束。");
-    const call = computerUseCallSchema.parse(raw);
+    const parsed = computerUseCallSchema.safeParse(raw);
+    if (!parsed.success)
+      throw new ComputerDriverError(
+        "invalid_arguments",
+        parsed.error.issues[0]?.message ?? "请检查电脑操作参数。",
+      );
+    const call = parsed.data;
+    if (isSelfMeApplication(call.application))
+      throw new ComputerDriverError(
+        "protected_target",
+        SELFME_PROTECTED_TARGET,
+      );
     if (call.operation === "find") {
       if (!call.application) throw Error("请提供要查找的应用。");
       const apps = await this.applications.find(call.application);
@@ -394,9 +476,22 @@ export class ComputerUseService {
       !session ||
       !this.current(session) ||
       owner.runId !== session.owner.runId ||
+      owner.scopeKey !== session.owner.scopeKey ||
       call.sessionId !== session.view.id
     )
       throw Error("这次电脑操作已结束或不属于当前工作。");
+    if (
+      (call.application &&
+        call.application !== session.applicationQuery &&
+        call.application !== session.view.application) ||
+      (call.window &&
+        call.window !== session.title &&
+        call.window !== session.view.window?.title)
+    )
+      throw new ComputerDriverError(
+        "target_mismatch",
+        "指定的应用或窗口与当前授权不一致。请停止操作，等待用户确认目标。",
+      );
     if (
       !owner.allowControl &&
       ["act", "repeat", "closeWindow"].includes(call.operation)
@@ -1014,6 +1109,18 @@ export class ComputerUseService {
       screenshot,
     });
     this.assertRevision(session, revision);
+    const target = session.window!;
+    if (
+      result.window.id !== target.id ||
+      result.window.pid !== target.pid ||
+      (target.instance && result.window.instance !== target.instance) ||
+      result.window.application !== target.application ||
+      isSelfMeApplication(result.window.application)
+    )
+      throw new ComputerDriverError(
+        "target_mismatch",
+        "目标窗口已经变化。已停止操作，请重新确认目标。",
+      );
     const elements = new Map(
       result.elements.map((element, index) => [
         `control-${index + 1}`,

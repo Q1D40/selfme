@@ -325,6 +325,7 @@ export interface ConversationPermissionView {
 
 export interface PendingPrompt {
   id: string;
+  computerChoices?: Array<{ value: string; label: string }>;
   /** A first-party installation choice, answered by the user on this run. */
   releaseSetup?: "rea" | "engine";
   kind: "command" | "file" | "permissions" | "input" | "elicitation";

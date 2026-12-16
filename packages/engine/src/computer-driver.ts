@@ -65,6 +65,7 @@ export interface NativeComputerResult {
 export type NativeComputerRequest =
   | { operation: "permissions" }
   | { operation: "requestPermission"; permission: ComputerPermission }
+  | { operation: "resetPermission"; permission: ComputerPermission }
   | { operation: "find"; application: string }
   | {
       operation: "launch";
@@ -164,7 +165,7 @@ export class NativeComputerDriver implements ComputerDriver {
       const timer = setTimeout(
         () =>
           this.disconnect(child, Error("电脑操作暂未响应，请检查目标窗口。")),
-        12000,
+        request.operation === "requestPermission" ? 120000 : 12000,
       );
       this.pending.set(id, {
         timer,

@@ -764,6 +764,184 @@ for (const { tool, reason } of computerStops) {
   });
 }
 
+for (const tool of AGENT_TOOL_IDS)
+  test(
+    tool +
+      ": a protected SelfMe target interrupts this turn before permission or redirection",
+    async (t) => {
+      const root = await realpath(
+        await mkdtemp(path.join(os.tmpdir(), "selfme-protected-window-")),
+      );
+      const client = new ApprovalFixture(tool);
+      let nativeCalls = 0;
+      const options: RuntimeOptions = {
+        workspaceRoot: path.join(root, "workspaces"),
+        computer: {
+          platform: "darwin",
+          async call<T>(): Promise<T> {
+            nativeCalls++;
+            throw Error("No permission checks or captures expected");
+          },
+          close() {},
+        },
+        [tool === "codex" ? "client" : tool + "Client"]: client,
+        [tool === "codex" ? "toolInfo" : tool + "ToolInfo"]: {
+          path: process.execPath,
+          version: "fixture",
+        },
+      };
+      const runtime = new Runtime(new Store(":memory:"), options);
+      t.after(async () => {
+        await runtime.close();
+        await rm(root, { recursive: true, force: true });
+      });
+      const { projectId } = await runtime.command({
+        type: "project.add",
+        path: root,
+      });
+      const { runId } = await runtime.command({
+        type: "conversation.start",
+        projectId,
+        toolId: tool,
+        text: "Use the desktop fixture.",
+        commandId: randomUUID(),
+      });
+      const current = () =>
+        runtime.snapshot().runs.find((r) => r.id === runId)!;
+      await until(() => current()?.status === "running" && !!current().turnId);
+      const threadId = current().threadId!;
+      const turnId = current().turnId!;
+      const send = (id: string, application: string) =>
+        client.emit("request", {
+          id,
+          method: "item/tool/call",
+          params: {
+            threadId,
+            turnId,
+            tool: "selfme_computer",
+            itemId: id,
+            arguments: { operation: "open", application, access: "control" },
+          },
+        });
+      if (tool === "dsh") {
+        client.emit("request", {
+          id: "blocked",
+          method: "mcpServer/elicitation/request",
+          params: {
+            threadId,
+            turnId,
+            serverName: "DeepSeek Harness",
+            selfmeAgentSource: "dsh",
+            computerConsent: {
+              field: "cua-app-access",
+              target: "SelfMe",
+              choices: [{ label: "不允许", value: "Deny", allows: false }],
+            },
+          },
+        });
+      } else send("blocked", "ai.selfme.desktop");
+      await until(() => client.responses.has("blocked"));
+      if (tool === "dsh")
+        assert.equal(client.responses.get("blocked").action, "decline");
+      else
+        assert.equal(
+          JSON.parse(client.responses.get("blocked").contentItems[0].text).code,
+          "protected_target",
+        );
+      assert.equal(current().status, "pausing");
+      send("redirect", "Ghostty");
+      await until(() => client.responses.has("redirect"));
+      assert.ok(client.responses.get("redirect").error);
+      client.finish(threadId);
+      await until(() => current().status === "paused");
+      assert.match(current().computerPause ?? "", /无法操作自己的窗口/);
+      assert.equal(current().prompts.length, 0);
+      assert.equal(nativeCalls, 0);
+    },
+  );
+
+test("DSH: an accepted form containing Deny stops this turn before another desktop operation", async (t) => {
+  const root = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "selfme-deny-input-")),
+  );
+  const client = new ApprovalFixture("dsh");
+  const runtime = new Runtime(new Store(":memory:"), {
+    workspaceRoot: path.join(root, "workspaces"),
+    dshClient: client,
+    dshToolInfo: { path: process.execPath, version: "fixture" },
+  });
+  t.after(async () => {
+    await runtime.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const { projectId } = await runtime.command({
+    type: "project.add",
+    path: root,
+  });
+  const started = await runtime.command({
+    type: "conversation.start",
+    projectId,
+    toolId: "dsh",
+    text: "Use the desktop fixture.",
+    commandId: randomUUID(),
+  });
+  const current = () =>
+    runtime.snapshot().runs.find((r) => r.id === started.runId)!;
+  await until(() => current()?.status === "running" && !!current().turnId);
+  const threadId = current().threadId!;
+  const turnId = current().turnId!;
+  const field = "cua-system-input";
+  const choices = [
+    { label: "仅本次", value: "Allow once", allows: true },
+    { label: "不允许", value: "Deny", allows: false },
+  ];
+  client.emit("request", {
+    id: "native-input",
+    method: "mcpServer/elicitation/request",
+    params: {
+      threadId,
+      turnId,
+      serverName: "DeepSeek Harness",
+      selfmeAgentSource: "dsh",
+      mode: "form",
+      message: "Use the system mouse and keyboard?",
+      computerConsent: { field, target: "", choices },
+      requestedSchema: {
+        type: "object",
+        properties: {
+          [field]: {
+            type: "string",
+            title: "Use system input?",
+            oneOf: choices.map((c) => ({ title: c.value, const: c.value })),
+          },
+        },
+        required: [field],
+      },
+    },
+  });
+  await until(
+    () => !!current().prompts.length || client.responses.has("native-input"),
+  );
+  const prompt = current().prompts[0];
+  assert.equal(prompt?.title, "允许使用系统鼠标和键盘？");
+  await runtime.command({
+    type: "prompt.answer",
+    runId: started.runId!,
+    promptId: prompt.id,
+    decision: "accept",
+    content: { [field]: "Deny" },
+    commandId: randomUUID(),
+  });
+  assert.deepEqual(client.responses.get("native-input"), {
+    action: "accept",
+    content: { [field]: "Deny" },
+  });
+  assert.equal(current().status, "pausing");
+  client.finish(threadId);
+  await until(() => current().status === "paused");
+  assert.match(current().computerPause ?? "", /已拒绝/);
+});
+
 test("a first desktop request while locked pauses only its own conversation", async () => {
   const directory = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "selfme-computer-locked-")),

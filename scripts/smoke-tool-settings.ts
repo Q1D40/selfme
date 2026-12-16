@@ -1,3 +1,4 @@
+import { macDevArchive } from "./development-package-paths.ts";
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
@@ -26,11 +27,7 @@ import { openAssistantTools, selectAssistantTool } from "./ui-role-settings.ts";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const productionMain = process.argv.includes("--packaged")
   ? path.join(
-      process.env.SELFME_PACKAGE_ROOT ??
-        path.join(
-          root,
-          `release/mac-${process.arch}/SelfMe.app/Contents/Resources/app.asar`,
-        ),
+      process.env.SELFME_PACKAGE_ROOT ?? path.join(root, macDevArchive),
       "dist/desktop/main.cjs",
     )
   : path.join(root, "dist/desktop/main.cjs");

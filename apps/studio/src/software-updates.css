@@ -13,6 +13,22 @@
   gap: 16px;
   container-type: inline-size;
 }
+.update-github {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  margin-top: 6px;
+  color: var(--color-accent);
+  font-size: 12px;
+  text-decoration: none;
+}
+.update-github:hover {
+  text-decoration: underline;
+}
+.update-github svg {
+  width: 13px;
+  height: 13px;
+}
 .update-card {
   padding: 22px;
 }

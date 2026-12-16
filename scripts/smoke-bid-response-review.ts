@@ -1,3 +1,4 @@
+import { macDevCapabilities } from "./development-package-paths.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import {
@@ -25,7 +26,7 @@ const root = await realpath(
 const project = path.join(root, "sample");
 const capabilities = path.resolve(
   process.argv.includes("--packaged")
-    ? `release/mac-${process.arch}/SelfMe.app/Contents/Resources/app.asar.unpacked/dist/capabilities`
+    ? macDevCapabilities
     : "resources/capabilities",
 );
 const skill = "bid-response-review";

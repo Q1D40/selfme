@@ -27,6 +27,7 @@ function fixture(platform: ComputerDriver["platform"]) {
             bounds: { x: 0, y: 0, width: 200, height: 100 },
           },
         ] as T;
+      if (request.operation === "resetPermission") return true as T;
       assert.equal(request.operation, "requestPermission");
       return false as T;
     },
@@ -254,6 +255,128 @@ test("app launch and exit use one confirmation each, and only the original insta
     1,
   );
   assert.equal(live.instance, "started-at-2");
+});
+
+test("settings use native permission requests without a task and reset only on an explicit, single scoped retry", async (t) => {
+  for (const p of ["input", "screen"] as const) {
+    const { service, calls, permissions } = fixture("darwin");
+    t.after(() => service.close());
+    await service.refresh();
+    await assert.rejects(service.requestPermission(p, true), /状态已变化/);
+    await service.requestPermission(p, false);
+    assert.equal(service.view().permissionRequests?.[p], "requested");
+    await service.refresh();
+    await Promise.all([
+      service.requestPermission(p, true),
+      service.requestPermission(p, true),
+    ]);
+    await service.refresh();
+    assert.equal(service.view().permissionRequests?.[p], "retried");
+    await assert.rejects(service.requestPermission(p, true), /状态已变化/);
+    assert.deepEqual(
+      calls.filter((c) => c.operation !== "permissions"),
+      [
+        { operation: "requestPermission", permission: p },
+        { operation: "resetPermission", permission: p },
+        { operation: "requestPermission", permission: p },
+      ],
+    );
+    assert.equal(service.view().session, null);
+    permissions[p] = true;
+    await service.refresh();
+    await service.requestPermission(p, true);
+    assert.equal(service.view().permissionRequests?.[p], undefined);
+    assert.equal(
+      calls.filter((c) => c.operation === "resetPermission").length,
+      1,
+    );
+  }
+});
+test("focus checks do not queue behind a native prompt and reset refusal never loops", async (t) => {
+  const waiting = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  const service = new ComputerUseService(
+    {
+      platform: "darwin",
+      async call<T>(request: NativeComputerRequest): Promise<T> {
+        calls.push(request.operation);
+        if (request.operation === "permissions")
+          return { screen: false, input: false } as T;
+        if (request.operation === "resetPermission")
+          throw Error("reset refused");
+        assert.equal(request.operation, "requestPermission");
+        waiting.resolve();
+        await release.promise;
+        return false as T;
+      },
+      close() {},
+    },
+    () => {},
+  );
+  t.after(() => service.close());
+  const prompt = service.requestPermission("screen", false);
+  await waiting.promise;
+  await Promise.all([service.refresh(), service.refresh()]);
+  assert.deepEqual(calls, ["permissions", "requestPermission"]);
+  release.resolve();
+  await prompt;
+  assert.deepEqual(calls, ["permissions", "requestPermission", "permissions"]);
+  await assert.rejects(
+    service.requestPermission("screen", true),
+    /reset refused/,
+  );
+  assert.equal(service.view().permissionRequests?.screen, "retried");
+  await service.refresh();
+  await assert.rejects(service.requestPermission("screen", true), /状态已变化/);
+  assert.equal(calls.filter((c) => c === "resetPermission").length, 1);
+});
+
+test("a stale retry cannot revoke a recent grant, request while locked or reset Windows", async (t) => {
+  const { service, calls, permissions } = fixture("darwin");
+  t.after(() => service.close());
+  await service.requestPermission("input", false);
+  permissions.input = true;
+  await service.requestPermission("input", true);
+  assert.equal(
+    calls.filter((c) => c.operation === "resetPermission").length,
+    0,
+  );
+  await service.setScreenLocked(true);
+  await assert.rejects(service.requestPermission("screen", false), /解锁/);
+  const win = fixture("win32");
+  t.after(() => win.service.close());
+  await assert.rejects(win.service.requestPermission("screen", false));
+  assert.deepEqual(win.calls, []);
+});
+
+test("protected targets stop before requesting permissions, and missing session IDs get actionable guidance", async (t) => {
+  const { service, calls } = fixture("darwin");
+  t.after(() => service.close());
+  const owner = { runId: randomUUID(), alive: () => true, allowControl: true };
+  for (const application of [
+    "selfme",
+    "SelfMe Dev",
+    "ai.selfme.desktop",
+    "ai.selfme.desktop.dev",
+    "/Applications/SelfMe.app",
+    "C:\\Apps\\SelfMe.exe",
+  ]) {
+    for (const operation of ["open", "find", "startApplication"])
+      await assert.rejects(
+        service.call(owner, { operation, application, access: "control" }),
+        /无法操作自己的窗口/,
+      );
+  }
+  await assert.rejects(
+    service.call(owner, {
+      operation: "act",
+      observationId: randomUUID(),
+      action: { kind: "move", point: { x: 0.4, y: 0.3 } },
+    }),
+    /缺少 sessionId/,
+  );
+  assert.deepEqual(calls, []);
 });
 
 test("macOS requests only screen recording when a task needs to view a window", async (t) => {
