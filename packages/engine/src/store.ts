@@ -514,6 +514,48 @@ export class Store {
     });
   }
 
+  /** Only positive evidence from prior versions enables a one-click repair.
+   * Never treat a missing permission, a native CLI grant or a browser as evidence. */
+  computerGrantHistory(version: string) {
+    const key = "computer.grants.v1";
+    const saved = this.preference(key);
+    const grants: Partial<Record<"screen" | "input", string>> = {};
+    for (const permission of ["screen", "input"] as const) {
+      if (saved && typeof saved === "object") {
+        const value = (saved as Record<string, unknown>)[permission];
+        if (typeof value === "string") grants[permission] = value;
+      }
+    }
+    if (!saved) {
+      // Earlier builds persisted successful desktop operations, but no grant version.
+      const evidence = this.db
+        .prepare(`SELECT 1 FROM items WHERE id LIKE 'selfme-computer:%'
+        AND type='dynamicToolCall' AND json_valid(details)
+        AND json_extract(details,'$.source')='selfme.computer' AND
+        ((status='completed' AND json_extract(details,'$.arguments.operation')=?)
+         OR (json_extract(details,'$.arguments.operation')='repeat'
+             AND json_extract(details,'$.result.structuredContent.repeat.completed')>0))
+        LIMIT 1`);
+      if (evidence.get("observe")) grants.screen = "previous";
+      if (evidence.get("act")) grants.input = "previous";
+      this.putPreference(key, grants);
+    }
+    return {
+      previous: (permission: "screen" | "input") =>
+        !!grants[permission] && grants[permission] !== version,
+      record: (permission: "screen" | "input", granted: boolean) => {
+        if (
+          (granted && grants[permission] === version) ||
+          (!granted && !grants[permission])
+        )
+          return;
+        if (granted) grants[permission] = version;
+        else delete grants[permission];
+        this.putPreference(key, grants);
+      },
+    };
+  }
+
   preferredAgentTool(): AgentToolId {
     const value = this.preference("agent.default");
     return isAgentToolId(value) ? value : "codex";
@@ -1781,6 +1823,31 @@ export class Store {
       String(event?.created_at ?? run.updatedAt),
       event?.kind === "cli.retrying",
     );
+  }
+
+  finishInterruptedComputerCalls(runId: string, turnId: string) {
+    this.db
+      .prepare(
+        `UPDATE items SET status='interrupted',details=json_set(details,'$.status','interrupted')
+      WHERE run_id=? AND turn_id=? AND status='inProgress' AND type='mcpToolCall'
+      AND json_valid(details) AND json_extract(details,'$.server') IN ('cua_repl','computer_use')`,
+      )
+      .run(runId, turnId);
+  }
+
+  lastDesktopRepeat(runId: string, turnId: string): string | undefined {
+    // Only the latest input in the interrupted turn can be resumed. A close or
+    // later action supersedes earlier batches. Do not scan transcript text.
+    const row = this.db
+      .prepare(
+        `SELECT id, json_extract(details,'$.arguments.operation') AS op
+      FROM items WHERE run_id=? AND turn_id=? AND id LIKE 'selfme-computer:%'
+      AND json_valid(details) AND json_extract(details,'$.source')='selfme.computer'
+      AND json_extract(details,'$.arguments.operation') IN ('open','act','repeat','closeWindow','close')
+      ORDER BY rowid DESC LIMIT 1`,
+      )
+      .get(runId, turnId);
+    return row?.op === "repeat" ? String(row.id) : undefined;
   }
 
   activeItem(runId: string, type: string): WorkItem | undefined {

@@ -57,7 +57,7 @@ export function quietProgressDeadline(
     const activity = Date.parse(child.activity.lastEventAt);
     if (Number.isFinite(activity)) last = Math.max(last, activity);
   }
-  return last + QUIET_PROGRESS_MS;
+  return last + (owner.activity.nativeComputer ? 15_000 : QUIET_PROGRESS_MS);
 }
 
 /** Report known work state without exposing or inventing private reasoning. */

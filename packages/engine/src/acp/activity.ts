@@ -130,7 +130,12 @@ export function acpActivity(
         })),
       native: call,
     };
-  } else if (call.kind === "execute" && typeof input.command === "string") {
+  } else if (
+    call.kind === "execute" &&
+    typeof input.command === "string" &&
+    !ownedToolName(call.name) &&
+    !/^mcp__/.test(text(call.name))
+  ) {
     // ACP completion confirms the tool returned. Its subprocess can still fail.
     const output = object(call.rawOutput);
     const exit = [output.exit_code, output.exitCode, call.exitCode].find(

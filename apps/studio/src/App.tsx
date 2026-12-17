@@ -890,9 +890,14 @@ function Application() {
         mention.start === visibleRecipientMenu.start &&
         mention.end === visibleRecipientMenu.end,
     )?.roleIds;
+  const targetTool = recipient
+    ? conversationExpertRole(roles, defaultTool, recipient, expertToolOverrides)
+        .toolId
+    : assistantTool;
   const permissionScopeKey = JSON.stringify([
     draftKey,
     assistantTool,
+    targetTool,
     currentConversation?.executionEpoch ?? 0,
     currentConversation?.cwd ?? null,
     project?.id ?? null,
@@ -6686,6 +6691,7 @@ function Application() {
                                 key={computerSession.id}
                                 view={computerUse}
                                 session={computerSession}
+                                tool={agentToolName(actualTool(run))}
                                 command={capabilityCommand}
                               />
                             )}
@@ -7225,6 +7231,11 @@ function Application() {
                             <PermissionPicker
                               key={permissionScopeKey}
                               scopeKey={permissionScopeKey}
+                              targetToolId={
+                                targetTool !== assistantTool
+                                  ? targetTool
+                                  : undefined
+                              }
                               draftAssistantTool={
                                 currentConversation ? undefined : assistantTool
                               }
@@ -7696,6 +7707,12 @@ function LiveProgress({
   const running = ACTIVE_STATUSES.includes(run.status);
   const [, refresh] = useState(0);
   const quiet = deadline !== null && Date.now() >= deadline;
+  const nativeWait = quiet && run.activity.nativeComputer;
+  useEffect(() => {
+    if (!nativeWait) return;
+    const timer = setInterval(() => refresh((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, [nativeWait]);
   useEffect(() => {
     if (deadline === null || quiet) return;
     const timer = setTimeout(
@@ -7714,7 +7731,24 @@ function LiveProgress({
         className="activity-live-label"
         title={quiet ? tr(run.activity.label) : undefined}
       >
-        {tr(quiet ? "暂未收到新进展，仍在等待响应" : run.activity.label)}
+        {nativeWait ? (
+          <>
+            {tr(
+              "正在等待 {0} 的电脑操作结果",
+              agentToolName(run.toolId ?? run.configuration?.tool),
+            )}{" "}
+            <span aria-hidden="true">
+              {tr(
+                "· {0} 秒",
+                Math.floor(
+                  (Date.now() - Date.parse(run.activity.lastEventAt)) / 1000,
+                ),
+              )}
+            </span>
+          </>
+        ) : (
+          tr(quiet ? "暂未收到新进展，仍在等待响应" : run.activity.label)
+        )}
       </span>
       {run.status !== "ended" && (
         <div className="activity-resume-actions">

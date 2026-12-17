@@ -1147,7 +1147,11 @@ export class AntigravityClient extends EventEmitter implements AgentClient {
         text(p.cwd) || undefined,
         list(p.roots).filter((v): v is string => typeof v === "string"),
       );
-      const availableModes = this.availableModes(s);
+      // A metadata-only session outside the selected workspace cannot
+      // establish full-access eligibility for that workspace.
+      const availableModes = this.availableModes(s).filter(
+        (id) => id !== "yolo" || !text(p.cwd) || s.cwd !== this.scratch,
+      );
       const mode =
         additionalNativePermissionMode(p.mode, availableModes) ??
         (p.mode === "full-access"

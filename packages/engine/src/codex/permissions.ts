@@ -382,6 +382,7 @@ export function permissionView(
     selection = state?.selection ?? "inherited",
     effective = state?.effective ?? native,
     pendingSelection = state?.pending ?? null;
+  const nativeModes = values(requirements, "allowedNativeModes");
   return {
     conversationId: conversation?.id ?? null,
     executionEpoch: conversation?.executionEpoch ?? 0,
@@ -455,13 +456,21 @@ export function permissionView(
               native.toolId === "antigravity"
             ? {
                 ...option,
-                ...(native.toolId === "antigravity" &&
-                editable &&
-                option.id === "full-access" &&
-                !values(requirements, "allowedNativeModes")?.includes("yolo")
+                ...(option.available &&
+                ((option.id === "full-access" &&
+                  !nativeModes?.includes(
+                    native.toolId === "minimax" ? "bypassPermissions" : "yolo",
+                  )) ||
+                  (option.id === "on-request" &&
+                    nativeModes &&
+                    !nativeModes.includes("default")))
                   ? {
                       available: false,
-                      reason: "当前 Antigravity CLI 未提供完全访问模式。",
+                      reason:
+                        native.toolId === "antigravity" &&
+                        option.id === "full-access"
+                          ? "当前 Antigravity CLI 未提供完全访问模式。"
+                          : "当前工具未提供此权限模式。",
                     }
                   : {}),
                 description:

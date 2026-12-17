@@ -8228,3 +8228,165 @@ test("a deleted bid copy keeps its fixed experts in the bound conversation acros
     } else await f.close();
   }
 });
+
+test("ordinary resume carries confirmed clicks and browser preference across all eight CLIs", async () => {
+  for (const tool of AGENT_TOOL_IDS) {
+    const counter = counterWindow();
+    const f = await setup(counter.driver);
+    try {
+      await f.runtime.browser.prefer("chrome", 0);
+      const job = await beginCounter(f, tool, counter.window.id);
+      assert.equal(
+        f.runtime.computerUse?.view().session?.activity?.phase,
+        "waiting",
+      );
+      const action = job.repeat(["control-1", "control-2"], 8);
+      void action.catch(() => {});
+      await until(
+        () =>
+          !!f.runtime.computerUse?.view().session?.activity?.clicks?.completed,
+      );
+      assert.equal(
+        f.runtime.computerUse?.view().session?.activity?.clicks?.completed,
+        counter.clicks.length,
+      );
+      await f.runtime.command({
+        type: "run.pause",
+        runId: job.runId,
+        commandId: randomUUID(),
+      });
+      await until(() => job.run().status === "paused");
+      await action.catch(() => {});
+      const history = f.store.computerGrantHistory("new");
+      assert.ok(history.previous("input"));
+      assert.ok(history.previous("screen"));
+      const done = counter.clicks.length;
+      assert.ok(done >= 1 && done < 8);
+      await f.runtime.command({
+        type: "run.resume",
+        runId: job.runId,
+        commandId: randomUUID(),
+      });
+      await until(() => !!job.run().turnId && job.run().turnId !== job.turn);
+      const prompt = job.cli.calls
+        .filter((c) => c.method === "turn/start")
+        .at(-1)!.p.input[0].text;
+      assert.match(prompt, /browserPreference"\s*:\s*"Google Chrome"/);
+      assert.match(prompt, /computerAdjustment/);
+      assert.match(prompt, new RegExp('"remaining"\\s*:\\s*' + (8 - done)));
+      assert.equal(counter.clicks.length, done);
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+test("native round limit followed by a stalled check pauses without replay, and carries uncertainty on resume", async () => {
+  const f = await setup(undefined, { computerRecoveryTimeoutMs: 70 });
+  try {
+    const task = await f.runtime.command({
+      type: "conversation.start",
+      projectId: f.projectId,
+      toolId: "codex",
+      text: "Operate an app",
+      commandId: randomUUID(),
+    });
+    const runId = task.runId!,
+      read = () => f.store.run(runId);
+    await until(() => !!read().turnId);
+    const { threadId, turnId } = read();
+    function notify(id: string, failed = false) {
+      f.codex.emit("notification", {
+        method: failed ? "item/completed" : "item/started",
+        params: {
+          threadId,
+          turnId,
+          item: {
+            type: "mcpToolCall",
+            id,
+            server: "cua_repl",
+            tool: "js",
+            status: failed ? "failed" : "inProgress",
+            ...(failed
+              ? {
+                  error: {
+                    message:
+                      "input_required did not complete within 10 MRTR rounds",
+                  },
+                }
+              : {}),
+          },
+        },
+      });
+    }
+    notify("initial");
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(read().status, "running");
+    notify("initial", true);
+    notify("verify");
+    assert.equal(f.store.activeItem(runId, "mcpToolCall")?.id, "verify");
+    await until(() => read().status === "paused");
+    assert.ok(read().nativeComputerUncertain);
+    assert.equal(f.store.item(runId, "verify").status, "interrupted");
+    assert.equal(
+      f.codex.calls.filter((c) => c.method === "turn/interrupt").length,
+      1,
+    );
+    await f.runtime.command({
+      type: "run.resume",
+      runId,
+      commandId: randomUUID(),
+    });
+    await until(() => !!read().turnId && read().turnId !== turnId);
+    assert.match(
+      f.codex.calls.filter((c) => c.method === "turn/start").at(-1)!.p.input[0]
+        .text,
+      /nativeComputerRecovery/,
+    );
+  } finally {
+    await f.close();
+  }
+});
+test("missing desktop and web operations cannot silently finish a task", async () => {
+  for (const tool of ["selfme_computer", "selfme_browser"]) {
+    const f = await setup(counterWindow().driver);
+    try {
+      const task = await f.runtime.command({
+        type: "conversation.start",
+        projectId: f.projectId,
+        toolId: "antigravity",
+        text: "Check the window",
+        commandId: randomUUID(),
+      });
+      const cli = f.fixtures.antigravity;
+      const runId = task.runId!;
+      await until(() => !!f.store.run(runId).turnId);
+      const { threadId, turnId } = f.store.run(runId);
+      const id = randomUUID();
+      cli.emit("request", {
+        id,
+        method: "item/tool/call",
+        params: {
+          threadId,
+          turnId,
+          tool,
+          callId: id,
+          arguments: tool === "selfme_computer" ? { command: "observe" } : {},
+        },
+      });
+      await until(() => cli.responses.has(id));
+      const reply = cli.responses.get(id) as {
+        success: boolean;
+        contentItems: { text: string }[];
+      };
+      assert.equal(reply.success, false);
+      assert.match(reply.contentItems[0].text, /operation/);
+      assert.doesNotMatch(reply.contentItems[0].text, /Invalid option/);
+      await cli.finish(threadId!, "All done.");
+      await until(() => f.store.run(runId).status === "paused");
+      assert.match(f.store.run(runId).summary, /参数有误/);
+    } finally {
+      await f.close();
+    }
+  }
+});

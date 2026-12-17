@@ -6,6 +6,7 @@ import {
   SELFME_PROTECTED_TARGET,
   COMPUTER_REQUIRES_UNLOCK,
   computerUseCallSchema,
+  computerInputError,
   MAX_COMPUTER_REPEAT_MS,
   type ComputerAccess,
   type ComputerAction,
@@ -161,6 +162,10 @@ export class ComputerUseService {
   constructor(
     private readonly driver: ComputerDriver,
     private readonly publish: () => void,
+    private readonly grantHistory?: {
+      previous(permission: ComputerPermission): boolean;
+      record(permission: ComputerPermission, granted: boolean): void;
+    },
   ) {
     this.applications = new ApplicationService(driver);
   }
@@ -228,8 +233,18 @@ export class ComputerUseService {
           screen: value.screen ? "granted" : missing,
           input: value.input ? "granted" : missing,
         };
-        if (value.screen) delete this.permissionRequests.screen;
-        if (value.input) delete this.permissionRequests.input;
+        for (const permission of ["screen", "input"] as const) {
+          if (value[permission]) {
+            delete this.permissionRequests[permission];
+            this.grantHistory?.record(permission, true);
+          } else if (
+            !this.permissionRequests[permission] &&
+            this.grantHistory?.previous(permission)
+          ) {
+            // Offer recovery up front. Only an explicit request for this permission can reset it.
+            this.permissionRequests[permission] = "requested";
+          }
+        }
         this.error = undefined;
         const session = this.session;
         if (session?.view.state === "permission")
@@ -334,6 +349,7 @@ export class ComputerUseService {
           if (this.permissionRequests[permission] !== "requested") return;
           // Consume this recovery attempt even when macOS refuses a reset.
           this.permissionRequests[permission] = "retried";
+          this.grantHistory?.record(permission, false);
           await this.driver.call({ operation: "resetPermission", permission });
         }
       }
@@ -493,7 +509,7 @@ export class ComputerUseService {
     if (!parsed.success)
       throw new ComputerDriverError(
         "invalid_arguments",
-        parsed.error.issues[0]?.message ?? "请检查电脑操作参数。",
+        computerInputError(parsed.error),
       );
     const call = parsed.data;
     if (isSelfMeApplication(call.application))
@@ -663,6 +679,16 @@ export class ComputerUseService {
       throw Error("正在处理这个窗口，请等待当前操作返回。");
     const revision = session.view.revision;
     session.busy = true;
+    session.view.activity = {
+      phase:
+        call.operation === "observe"
+          ? "observe"
+          : call.operation === "repeat"
+            ? "repeat"
+            : "act",
+      since: Date.now(),
+    };
+    this.publish();
     try {
       if (call.operation === "observe")
         return await this.observe(session, revision, call.screenshot !== false);
@@ -742,6 +768,10 @@ export class ComputerUseService {
       throw error;
     } finally {
       session.busy = false;
+      if (this.current(session) && session.view.state === "active") {
+        session.view.activity = { phase: "waiting", since: Date.now() };
+        this.publish();
+      }
     }
   }
 
@@ -1171,6 +1201,8 @@ export class ComputerUseService {
       revision: session.view.revision + 1,
       reason,
     };
+    session.view.activity =
+      state === "active" ? { phase: "waiting", since: Date.now() } : undefined;
     if (state === "active") {
       for (const wake of session.waiting) wake();
       session.waiting.clear();
@@ -1358,11 +1390,12 @@ export class ComputerUseService {
       value: {
         sessionId: session.view.id,
         observationId: id,
+        observationValidForMs: 60000,
         ...(session.hover ? { lastHover: session.hover } : {}),
         window: session.view.window,
         coordinates: "normalized window coordinates",
         guidance:
-          "Continue in selfme_computer only. Use a control ref or normalized point. For timed hover, use action.kind=move with durationMs. Do not use native CUA, shell, or sleep scripts.",
+          "Use selfme_computer only. Act within 60 seconds of this observation or observe again. For timed clicks, use operation=repeat with the returned refs (max 20, count * intervalMs <= 60000). Use a control ref or normalized point. For timed hover, use action.kind=move with durationMs. Do not use native CUA, shell, or sleep scripts.",
         width: result.width,
         height: result.height,
         elements: [...elements].map(
@@ -1690,6 +1723,8 @@ export class ComputerUseService {
         waitingForClick = false;
         session.repeatInputStamp = result.inputStamp;
         actions.push({ startedAtMs, completedAtMs: Date.now() });
+        if (session.view.activity?.phase === "repeat")
+          session.view.activity.clicks = { completed: actions.length, count };
         onProgress?.(progress());
         this.assertRevision(session, revision);
         this.showActionPointer(result, "click");

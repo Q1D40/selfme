@@ -847,6 +847,20 @@ test("Antigravity permission preflight and messages use host-managed directories
       config: { nativePermissionMode: string };
     }>("config/read", { cwd: external });
     assert.equal(settings.config.nativePermissionMode, "default");
+    const externalPermissions = await client.request<{
+      requirements: { allowedNativeModes: string[] };
+    }>("permissions/read", { cwd: external });
+    assert.equal(
+      externalPermissions.requirements.allowedNativeModes.includes("yolo"),
+      false,
+    );
+    await assert.rejects(
+      client.request("permissions/read", {
+        cwd: external,
+        mode: "full-access",
+      }),
+      /未提供所选权限模式/,
+    );
     await assert.rejects(
       client.request("thread/start", {
         cwd: own,

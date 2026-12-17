@@ -494,6 +494,7 @@ export interface WebPreviewState {
   snapshot?: string;
 }
 export interface RunActivity {
+  nativeComputer?: boolean;
   label: string;
   detail: string | null;
   since: string;
@@ -589,6 +590,7 @@ export interface Run {
   summary: string;
   error: string | null;
   computerPause?: string;
+  nativeComputerUncertain?: true;
   pausedForScreenLock?: true;
   continuationCount: number;
   emptyContinuations: number;
@@ -907,6 +909,7 @@ export const rendererCommandSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("permissions.read"),
+      targetToolId: z.enum(AGENT_TOOL_IDS).optional(),
       toolId: z
         .enum([
           "codex",
@@ -933,6 +936,7 @@ export const rendererCommandSchema = z.discriminatedUnion("type", [
   z
     .object({
       type: z.literal("permissions.select"),
+      targetToolId: z.enum(AGENT_TOOL_IDS).optional(),
       toolId: z
         .enum([
           "codex",

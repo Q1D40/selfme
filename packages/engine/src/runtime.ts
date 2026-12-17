@@ -203,6 +203,7 @@ import {
   isSelfMeApplication,
   SELFME_PROTECTED_TARGET,
   computerUseCallSchema,
+  computerInputError,
   isComputerWindowOperation,
 } from "../../contracts/src/computer-use.ts";
 import {
@@ -212,6 +213,10 @@ import {
 } from "../../contracts/src/screen-work.ts";
 import { nativeConsent, computerDecisionDeclined } from "./computer-consent.ts";
 import { ownedToolName } from "../../contracts/src/tool-identity.ts";
+import {
+  ComputerRecovery,
+  NATIVE_COMPUTER_STALLED,
+} from "./computer-recovery.ts";
 import { ComputerDriverError, type ComputerDriver } from "./computer-driver.ts";
 import {
   ComputerUseService,
@@ -421,6 +426,11 @@ interface LiveRun {
     notes: Set<string>;
     repeat?: ComputerRepeatWork;
   };
+  computerRecovery?: ComputerRecovery;
+  invalidInteraction?: {
+    turnId: string;
+    tool: "selfme_computer" | "selfme_browser";
+  };
   computerDeniedTurn?: string;
   independentBrowserTurn?: string;
 }
@@ -434,6 +444,8 @@ export interface RuntimeOptions {
   projectFollowUpIntake?: boolean;
   browser?: import("./browser.ts").BrowserOptions;
   renderPublicPage?: PublicRender;
+  installedVersion?: string;
+  computerRecoveryTimeoutMs?: number;
   computer?: ComputerDriver;
   contextPolicy?: Partial<ContextPolicy>;
   capabilityRoot?: string;
@@ -1046,8 +1058,12 @@ export class Runtime extends EventEmitter {
       options.browser,
     );
     if (options.computer) {
-      this.computerUse = new ComputerUseService(options.computer, () =>
-        this.publish(),
+      this.computerUse = new ComputerUseService(
+        options.computer,
+        () => this.publish(),
+        options.installedVersion && options.computer.platform === "darwin"
+          ? store.computerGrantHistory(options.installedVersion)
+          : undefined,
       );
       this.capabilities.setManagedComputer();
     }
@@ -6597,17 +6613,34 @@ export class Runtime extends EventEmitter {
     return requested;
   }
 
-  private async composerPermissionOptions(scope: {
-    cwd: string;
-    roots: string[];
-    toolId: AgentToolId;
-  }) {
+  private async composerPermissionOptions(
+    scope: {
+      cwd: string;
+      roots: string[];
+      toolId: AgentToolId;
+    },
+    targetToolId?: AgentToolId,
+  ) {
     const native = await this.nativePermissions(scope).catch(() => null);
-    if (native)
-      return {
-        native,
-        options: this.conversationPermissionOptions(scope, native),
-      };
+    if (native) {
+      const options = this.conversationPermissionOptions(scope, native);
+      // An addressed expert may narrow the shared choice, never broaden it.
+      if (targetToolId && targetToolId !== scope.toolId) {
+        const target = { ...scope, toolId: targetToolId };
+        const support = await this.nativePermissions(target).catch(() => null);
+        const offered =
+          support && this.conversationPermissionOptions(target, support);
+        for (const option of options) {
+          if (!option.available || option.id === "inherited") continue;
+          const other = offered?.find((item) => item.id === option.id);
+          if (!other?.available) {
+            option.available = false;
+            option.reason = other?.reason || "当前工具未提供此权限模式。";
+          }
+        }
+      }
+      return { native, options };
+    }
     const options = sharedConversationPermissionView().options.map((option) => {
       const available = option.id === "inherited" || option.id === "plan";
       return {
@@ -6620,6 +6653,7 @@ export class Runtime extends EventEmitter {
   }
 
   private async readPermissions(command: {
+    targetToolId?: AgentToolId;
     toolId?: AgentToolId;
     conversationId?: string;
     projectId?: string;
@@ -6627,7 +6661,10 @@ export class Runtime extends EventEmitter {
     const scope = await this.permissionScope(
       command.conversationId ? { ...command, toolId: undefined } : command,
     );
-    const { options } = await this.composerPermissionOptions(scope);
+    const { options } = await this.composerPermissionOptions(
+      scope,
+      command.targetToolId,
+    );
     const latest = scope.conversation
       ? this.organization.conversation(scope.conversation.id)
       : null;
@@ -6675,7 +6712,10 @@ export class Runtime extends EventEmitter {
       (before?.pending ?? before?.selection) !== command.mode
     )
       throw Error("请先确认是否允许完全访问。");
-    const { native, options } = await this.composerPermissionOptions(scope);
+    const { native, options } = await this.composerPermissionOptions(
+      scope,
+      command.targetToolId,
+    );
     const option = options.find((item) => item.id === command.mode);
     if (!option?.available) throw Error(option?.reason || "此权限模式不可用。");
     const currentConversation = () => {
@@ -9312,9 +9352,14 @@ export class Runtime extends EventEmitter {
             previous.projectId === run.projectId &&
             (previous.executionEpoch ?? 0) === (run.executionEpoch ?? 0),
         );
-    const computerRepeatItemId = inputs.findLast(
+    const adjustment = inputs.findLast(
       (input) => input.delivery === "queued" && input.computerRepeatItemId,
     )?.computerRepeatItemId;
+    const computerRepeatItemId =
+      adjustment ??
+      (recovery && run.turnId
+        ? this.store.lastDesktopRepeat(run.id, run.turnId)
+        : undefined);
     const previous = new Map<string, (typeof bundle.snapshots)[number]>();
     for (const earlier of this.store.contextBundles(
       run.conversationId ?? run.id,
@@ -9496,6 +9541,11 @@ export class Runtime extends EventEmitter {
           run.executionLocale ?? "zh-CN",
         ),
       }),
+      ...(recovery &&
+        run.nativeComputerUncertain && {
+          nativeComputerRecovery:
+            "上次原生电脑操作的执行结果不确定。先确认旧操作已经停止。重新观察并核对已发生的效果，禁止从头重放或假定零次。原生入口确实不可用且未被拒绝时，可按原授权范围申请 SelfMe 窗口补位。若无法核实，停下说明，不能继续输入或点击。",
+        }),
       recoveryNotice: recovery
         ? (recoveredReplySession
             ? "本次使用同一工具的新会话接续原任务。按当前用户请求，从已有项目文件、公开进展和执行记录继续；需要更多依据时使用 selfme_context_read。请先核对实际文件和既有动作，再完成余下验证与交付。"
@@ -9536,6 +9586,12 @@ export class Runtime extends EventEmitter {
               })),
             note: "仅列出本执行范围内尚未关闭的 SelfMe 页面。原生浏览器使用自己的页面标识。继续前重新获取快照。页面未加载时核对本地服务并按回执重载，以实际页面效果为验证依据；需要交付文件或网页时登记可打开的成果。",
           },
+        }),
+      ...(this.browser.preferredApplication &&
+        tools.some(
+          (t) => t.name === "selfme_browser" || t.name === "selfme_computer",
+        ) && {
+          browserPreference: this.browser.preferredApplication,
         }),
       goal: run.goal,
       execution: {
@@ -9584,6 +9640,7 @@ export class Runtime extends EventEmitter {
             computerAdjustment: this.computerAdjustmentContext(
               run.id,
               computerRepeatItemId,
+              !adjustment,
             ),
           }
         : {}),
@@ -9664,9 +9721,14 @@ export class Runtime extends EventEmitter {
     return frame.text;
   }
 
-  private computerAdjustmentContext(runId: string, itemId: string) {
-    const inspect =
-      "继续操作同一窗口时，用原来的 open 参数重新绑定并观察。按最新用户指令处理，保留已执行的点击，核对结果再结束。";
+  private computerAdjustmentContext(
+    runId: string,
+    itemId: string,
+    resumed = false,
+  ) {
+    const inspect = resumed
+      ? "这是暂停前最后一组点击的实际回执。不要用暂停前的读数推断次数。先用原 sessionId 重新 observe，若窗口已释放则按原范围重新 open。核对实际结果后只继续未完成部分，不能重放。"
+      : "继续操作同一窗口时，用原来的 open 参数重新绑定并观察。按最新用户指令处理，保留已执行的点击，核对结果再结束。";
     try {
       const item = this.store.item(runId, itemId);
       const repeat = JSON.parse(item.details).result?.structuredContent
@@ -9688,12 +9750,14 @@ export class Runtime extends EventEmitter {
         remaining,
         ...(checkLast ? { lastClickUncertain: true } : {}),
         instruction:
-          remaining === 0
-            ? "原定点击在调整生效前已全部执行。若用户只修改余下的点击，请告诉用户指令到达时这一组已经点完。只有用户明确要求另做一组时才追加点击。"
-            : inspect +
-              (checkLast
-                ? "最后发出的一次点击结果不确定。核对实际状态后再决定余下次数，无法确认时说明原因。"
-                : "以已确认次数为起点接续。用户只调整目标时，保留原定的总次数和间隔。"),
+          remaining === 0 && resumed
+            ? "这组点击已全部发出。重新观察核对，不要重复此组。仅在原任务还需后续组时继续。"
+            : remaining === 0
+              ? "原定点击在调整生效前已全部执行。若用户只修改余下的点击，请告诉用户指令到达时这一组已经点完。只有用户明确要求另做一组时才追加点击。"
+              : inspect +
+                (checkLast
+                  ? "最后发出的一次点击结果不确定。核对实际状态后再决定余下次数，无法确认时说明原因。"
+                  : "以已确认次数为起点接续。用户只调整目标时，保留原定的总次数和间隔。"),
       };
     } catch {
       return {
@@ -10943,6 +11007,8 @@ export class Runtime extends EventEmitter {
       value.status = "pausing";
       value.handoff = null;
       if (desktop || computer) value.computerPause = message;
+      if (context.computerRecovery?.uncertain)
+        value.nativeComputerUncertain = true;
       else if (screenLock) value.pausedForScreenLock = true;
       if (computer || (screenLock && desktop)) value.summary = message;
       this.recordReceipt(command, run.id);
@@ -11923,6 +11989,54 @@ export class Runtime extends EventEmitter {
       }
       return;
     }
+    if (
+      context.turnId &&
+      context.turnId === params.turnId &&
+      !context.interrupt
+    ) {
+      const turnId = context.turnId;
+      if (
+        message.method === "item/mcpToolCall/progress" &&
+        typeof params.itemId === "string"
+      )
+        context.computerRecovery?.progress(params.itemId);
+      if (
+        (message.method === "item/started" ||
+          message.method === "item/completed") &&
+        isItem(params.item) &&
+        params.item.type === "mcpToolCall" &&
+        (params.item.server === "cua_repl" ||
+          params.item.server === "computer_use")
+      ) {
+        if (context.computerRecovery?.turnId !== turnId) {
+          context.computerRecovery?.close();
+          context.computerRecovery = new ComputerRecovery(
+            turnId,
+            this.options.computerRecoveryTimeoutMs ?? 45000,
+            () => {
+              if (
+                this.closing ||
+                context.turnId !== turnId ||
+                this.live.get(runId) !== context ||
+                context.interrupt
+              )
+                return;
+              const run = this.store.run(runId);
+              if (run.status === "running")
+                this.stopComputerTurn(context, run, NATIVE_COMPUTER_STALLED);
+            },
+            () =>
+              !this.closing &&
+              context.turnId === turnId &&
+              (context.pending.size > 0 || !!this.store.run(runId).question),
+          );
+        }
+        context.computerRecovery.item(
+          params.item,
+          message.method === "item/completed",
+        );
+      }
+    }
     this.store.transaction(() => {
       this.store.event(runId, "cli." + message.method, params);
       const turnId = String(params.turnId ?? context.turnId ?? "unknown");
@@ -12008,6 +12122,10 @@ export class Runtime extends EventEmitter {
     if (context.turnId && context.turnId !== turn.id) return;
     if (context.lastCompletedTurnId === turn.id) return;
     if (context.outlineCompleting) return;
+    if (context.computerRecovery?.turnId === turn.id) {
+      context.computerRecovery.close();
+      context.computerRecovery = undefined;
+    }
     // Native completion closes outstanding questions/approvals even when file
     // observation or a steering receipt still has to finish afterwards.
     if (context.pending.size || this.store.run(runId).prompts.length)
@@ -12222,6 +12340,8 @@ export class Runtime extends EventEmitter {
       this.store.putRun(current);
     });
     if (context.interrupt === "pause" || run.status === "pausing") {
+      if (run.nativeComputerUncertain)
+        this.store.finishInterruptedComputerCalls(runId, turn.id);
       context.interrupt = null;
       this.markPaused(runId);
       return;
@@ -12550,6 +12670,29 @@ export class Runtime extends EventEmitter {
       return;
     }
     const handoff = run.handoff;
+    if (
+      context.invalidInteraction?.turnId === turn.id &&
+      (!handoff || handoff.action === "finish")
+    ) {
+      const tool = context.invalidInteraction.tool;
+      const reason =
+        tool === "selfme_computer"
+          ? "电脑操作参数有误，尚未确认执行结果。继续后会重新核对窗口。"
+          : "网页操作参数有误，尚未确认执行结果。继续后会重新核对页面。";
+      this.change(
+        runId,
+        "interaction.invalid",
+        { turnId: turn.id, tool },
+        (value) => {
+          value.status = "paused";
+          value.summary = value.error = reason;
+          value.prompts = [];
+          value.handoff = null;
+        },
+      );
+      this.scheduleProject(run.projectId);
+      return;
+    }
     const waitingForPage = this.browser.pendingHandoff(this.browserOwner(run));
     if (
       waitingForPage?.confirmed &&
@@ -13242,7 +13385,7 @@ export class Runtime extends EventEmitter {
           if (!parsed.success)
             throw new ComputerDriverError(
               "invalid_arguments",
-              parsed.error.issues[0]?.message ?? "请检查电脑操作参数。",
+              computerInputError(parsed.error),
             );
           const operation = parsed.data;
           if (
@@ -13947,6 +14090,11 @@ export class Runtime extends EventEmitter {
             note: "建议已保存。请向用户简洁说明本段结果，并结束当前回合，SelfMe 会根据实际状态衔接。",
           };
         } else throw new Error("SelfMe 尚未提供这个工具。");
+        if (
+          context.invalidInteraction?.turnId === run.turnId &&
+          context.invalidInteraction.tool === request.params.tool
+        )
+          context.invalidInteraction = undefined;
         this.capabilityRegistry.completeCall(
           invocation.id,
           !computerRecord ||
@@ -13962,6 +14110,30 @@ export class Runtime extends EventEmitter {
           success: true,
         });
       } catch (error) {
+        if (
+          context.turnId &&
+          context.turnId === run.turnId &&
+          !context.interrupt
+        ) {
+          if (
+            request.params.tool === "selfme_computer" &&
+            error instanceof ComputerDriverError &&
+            error.code === "invalid_arguments"
+          )
+            context.invalidInteraction = {
+              turnId: context.turnId,
+              tool: "selfme_computer",
+            };
+          if (
+            request.params.tool === "selfme_browser" &&
+            error instanceof BrowserTaskError &&
+            error.code === "invalid_browser_request"
+          )
+            context.invalidInteraction = {
+              turnId: context.turnId,
+              tool: "selfme_browser",
+            };
+        }
         const failure =
           error instanceof DelegationError ||
           error instanceof BrowserTaskError ||
@@ -14545,6 +14717,7 @@ export class Runtime extends EventEmitter {
 
   private async closeCore(): Promise<void> {
     this.closing = true;
+    for (const context of this.live.values()) context.computerRecovery?.close();
     this.toolPackages.close();
     await Promise.all([
       this.github?.close(),

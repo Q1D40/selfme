@@ -13,6 +13,7 @@ export type PermissionScope = {
   projectId?: string;
   /** In a draft, SelfMe's chosen CLI supplies its native limits. */
   toolId?: AgentToolId;
+  targetToolId?: AgentToolId;
 };
 export type PermissionResult = CommandResult & {
   permissions: ConversationPermissionView;
@@ -48,7 +49,10 @@ function result(
   if (!reply.ok) throw new Error(reply.error);
   const permissions = reply.value.permissions;
   if (!permissions) throw new Error("未能取得当前权限，请重试。");
-  if (permissions.conversationId !== (scope.conversationId ?? null))
+  if (
+    (scope.toolId && permissions.toolId !== scope.toolId) ||
+    permissions.conversationId !== (scope.conversationId ?? null)
+  )
     throw new Error("对话已变化，请重新读取当前权限。");
   return { ...reply.value, permissions };
 }
@@ -73,6 +77,21 @@ export async function readPermissions(
     options.draftMode &&
     options.draftMode !== "inherited"
   ) {
+    const option = value.permissions.options.find(
+      (item) => item.id === options.draftMode,
+    );
+    // A rejected full-access choice must never be restored from an older CLI.
+    // Keep restrictive modes intact on transient probe failures.
+    if (
+      options.draftMode === "full-access" &&
+      option &&
+      !option.available &&
+      value.permissions.options.some(
+        (item) =>
+          item.available && ["on-request", "auto-review"].includes(item.id),
+      )
+    )
+      return value;
     reply = await send({
       type: "permissions.select",
       ...scope,

@@ -430,3 +430,23 @@ test("旧epoch或损坏的权限状态不重新成为当前有效策略", () => 
   conversation.permissions!.effective.sandbox = { type: "unknown" };
   assert.equal(permissionState(conversation), null);
 });
+
+test("the full-access menu requires the same ACP mode used at dispatch", () => {
+  for (const toolId of ["qwen", "kimi", "antigravity", "minimax"] as const) {
+    const supported = (modes: string[]) =>
+      permissionView(
+        null,
+        { ...workspace(), toolId },
+        { allowedNativeModes: modes },
+      ).options.find((o) => o.id === "full-access")?.available;
+    assert.equal(supported(["default", "auto"]), false, toolId);
+    assert.equal(
+      supported([
+        "default",
+        toolId === "minimax" ? "bypassPermissions" : "yolo",
+      ]),
+      true,
+      toolId,
+    );
+  }
+});

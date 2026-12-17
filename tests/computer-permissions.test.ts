@@ -16,6 +16,7 @@ import type {
   NativeApplicationProcess,
   NativeComputerRequest,
 } from "../packages/engine/src/computer-driver.ts";
+import { Store } from "../packages/engine/src/store.ts";
 import { ComputerUseService } from "../packages/engine/src/computer-use.ts";
 
 function fixture(platform: ComputerDriver["platform"]) {
@@ -45,6 +46,7 @@ function fixture(platform: ComputerDriver["platform"]) {
   return {
     permissions,
     calls,
+    driver,
     service: new ComputerUseService(driver, () => {}),
   };
 }
@@ -986,3 +988,37 @@ for (const platform of ["darwin", "win32"] as const) {
     },
   );
 }
+
+test("an upgraded installation offers a single scoped repair only for previously granted permissions", async (t) => {
+  const store = new Store(":memory:");
+  t.after(() => store.close());
+  const first = store.computerGrantHistory("1");
+  first.record("screen", true);
+  first.record("input", true);
+  assert.equal(store.computerGrantHistory("1").previous("screen"), false);
+  const { driver, permissions, calls } = fixture("darwin");
+  const service = new ComputerUseService(
+    driver,
+    () => {},
+    store.computerGrantHistory("2"),
+  );
+  t.after(() => service.close());
+  await service.refresh();
+  assert.deepEqual(service.view().permissionRequests, {
+    screen: "requested",
+    input: "requested",
+  });
+  assert.ok(calls.every((c) => c.operation === "permissions"));
+  permissions.input = true;
+  await service.requestPermission("input", true);
+  await service.requestPermission("screen", true);
+  assert.deepEqual(
+    calls.filter((c) => c.operation !== "permissions"),
+    [
+      { operation: "resetPermission", permission: "screen" },
+      { operation: "requestPermission", permission: "screen" },
+    ],
+  );
+  assert.equal(store.computerGrantHistory("2").previous("screen"), false);
+  assert.equal(store.computerGrantHistory("3").previous("input"), true);
+});

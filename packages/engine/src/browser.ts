@@ -200,6 +200,13 @@ export class BrowserService {
   private notify() {
     if (!this.closed) this.publish();
   }
+  get preferredApplication() {
+    return this.configuration.preference === "chrome"
+      ? "Google Chrome"
+      : this.configuration.preference === "edge"
+        ? "Microsoft Edge"
+        : undefined;
+  }
   private launchPath() {
     return (
       this.options.executablePath ||
@@ -755,7 +762,7 @@ export class BrowserService {
           fields,
           retryable: true,
           guidance:
-            "No action was taken. Correct the request before retrying. Use operation (not action) and target (not selector). For existing pages use pages to find pageId, then read for current revision and element refs. Do not use a shell or reopen the page." +
+            'No action was taken. Correct the request before retrying. Call selfme_browser directly with operation (not action) and target (not selector). For a new, explicitly requested visible page, use {"operation":"open","display":"window","url":"<requested URL>"}. For a timed hover use operation=hover with durationMs, pageId, revision and target.ref. An invalid request is not evidence that hovering is unsupported. For existing pages use pages to find pageId, then read for current revision and element refs. Do not use a shell or reopen the page.' +
             (hover
               ? ' For a timed hover call once with operation="hover", pageId, revision, target:{ref:currentRef}, durationMs in milliseconds. Check hover.completed.'
               : ""),

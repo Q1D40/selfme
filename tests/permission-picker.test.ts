@@ -445,3 +445,26 @@ test("a latest disabled gate also discards an in-flight selection reply", async 
   resolve(accepted(view("saved")));
   assert.equal(await pending, null);
 });
+
+test("a draft never re-submits full access to a new tool that disallows it", async () => {
+  const base = view();
+  base.toolId = "antigravity";
+  base.options.find((item) => item.id === "full-access")!.available = false;
+  const result = await readPermissions(
+    async (cmd) => {
+      assert.equal(cmd.type, "permissions.read");
+      return accepted(base);
+    },
+    { toolId: "antigravity" },
+    { isCurrent: () => true, draftMode: "full-access", draftConfirmed: true },
+  );
+  assert.equal(result?.permissions.selection, "inherited");
+  await assert.rejects(
+    readPermissions(
+      async () => accepted(view()),
+      { toolId: "antigravity" },
+      { isCurrent: () => true },
+    ),
+    /对话已变化/,
+  );
+});

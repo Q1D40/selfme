@@ -98,6 +98,7 @@ const runtime = new Runtime(
     tencentDocs: { storage: connectorVault("tencentDocs", "腾讯文档") },
     customConnectorCredentials: (credential) =>
       connectorVault("custom", "MCP", credential),
+    installedVersion: process.env.SELFME_APP_VERSION,
     computer:
       process.env.SELFME_COMPUTER_HELPER &&
       (process.platform === "darwin" || process.platform === "win32")

@@ -144,6 +144,17 @@ export class ComputerDriverError extends Error {
       code: this.code,
       message: this.message,
       observeAgain,
+      ...(this.code === "invalid_arguments" && {
+        performed: false,
+        retryable: true,
+        guidance:
+          'No input was sent. Call selfme_computer directly with operation, not a tool named observe or a command. No active window? Use {"operation":"open","application":"<requested application>","access":"control","launch":true} only for requested control. Once bound use {"operation":"observe","sessionId":"<id from open>"}. Then use the latest sessionId and observationId. Correct the failed arguments once. Never infer lack of support from invalid arguments.',
+      }),
+      ...(this.code === "stale_observation" && {
+        performed: false,
+        guidance:
+          "This request did not send input. Call selfme_computer with operation=observe on the same sessionId. Verify the target and effects, then use fresh references within 60 seconds. Never replay earlier clicks.",
+      }),
       ...(this.code === "input_focus" && {
         performed: false,
         guidance:

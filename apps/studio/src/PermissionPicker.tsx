@@ -180,6 +180,7 @@ export function PermissionMenuContents({
 export function PermissionPicker({
   scopeKey,
   draftAssistantTool,
+  targetToolId,
   conversationId,
   projectId,
   refreshKey,
@@ -195,6 +196,7 @@ export function PermissionPicker({
 }: {
   scopeKey: string;
   draftAssistantTool?: AgentToolId;
+  targetToolId?: AgentToolId;
   conversationId?: string;
   projectId?: string | null;
   refreshKey: string;
@@ -232,6 +234,7 @@ export function PermissionPicker({
   draft.current = { mode: draftMode, confirmed: draftConfirmed };
   const scope = {
     ...(conversationId ? { conversationId } : projectId ? { projectId } : {}),
+    ...(targetToolId ? { targetToolId } : {}),
     ...(!conversationId && draftAssistantTool
       ? { toolId: draftAssistantTool }
       : {}),
@@ -252,6 +255,11 @@ export function PermissionPicker({
     const current = () =>
       !cancelled && life.current === owner && reads.current === request;
     setLoading(true);
+    const validatingDraft =
+      !conversationId &&
+      !!draft.current.mode &&
+      draft.current.mode !== "inherited";
+    if (validatingDraft) callbacks.current.onChanging(scopeKey, true);
     setError("");
     void (async () => {
       try {
@@ -262,6 +270,14 @@ export function PermissionPicker({
           onBase: setView,
         });
         if (!value || !current()) return;
+        if (
+          validatingDraft &&
+          draft.current.mode === "full-access" &&
+          value.permissions.selection === "inherited"
+        ) {
+          callbacks.current.onDraftChange("inherited", false);
+          setError("当前工具未提供完全访问，已恢复为沿用本机配置。");
+        }
         setView(value.permissions);
         callbacks.current.onSnapshot(value.snapshot);
       } catch (cause) {
@@ -273,7 +289,10 @@ export function PermissionPicker({
           setError(cause instanceof Error ? cause.message : String(cause));
         }
       } finally {
-        if (current()) setLoading(false);
+        if (current()) {
+          setLoading(false);
+          if (validatingDraft) callbacks.current.onChanging(scopeKey, false);
+        }
       }
     })();
     return () => {

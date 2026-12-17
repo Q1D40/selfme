@@ -235,16 +235,36 @@ function HoverCountdown({ until }: { until: number }) {
 export function ComputerSession({
   view,
   session,
+  tool,
   command,
 }: {
   view: ComputerUseView;
   session: ComputerSessionView;
+  tool?: string;
   command: Command;
 }) {
   const tr = useT();
   const { pending, error, send } = useComputerCommand(command);
   const [selected, setSelected] = useState("");
   const { state, access } = session;
+  const activity =
+    state === "active" && !session.reason && !session.hoverUntil
+      ? session.activity
+      : undefined;
+  const waitingSince =
+    activity?.phase === "waiting" ? activity.since : undefined;
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (waitingSince === undefined) return;
+    const interval = setInterval(() => tick((v) => v + 1), 1000);
+    return () => clearInterval(interval);
+  }, [waitingSince]);
+  const waitSeconds =
+    waitingSince === undefined
+      ? 0
+      : Math.floor((Date.now() - waitingSince) / 1000);
+  const waiting = waitSeconds >= 2;
+  const clicks = activity?.clicks;
   const target =
     session.window?.title || session.window?.application || session.application;
   const input = access === "control";
@@ -332,7 +352,9 @@ export function ComputerSession({
       aria-label={tr("电脑操作")}
     >
       <div className="computer-session-icon" aria-hidden="true">
-        {state === "resuming" ||
+        {waiting ||
+        activity?.phase === "observe" ||
+        state === "resuming" ||
         state === "launching" ||
         state === "stopping" ? (
           <span className="ui-spinner" />
@@ -342,7 +364,33 @@ export function ComputerSession({
       </div>
       <div className="computer-session-content">
         <div role="status" aria-live="polite">
-          <div className="computer-session-title">{title}</div>
+          <div className="computer-session-title">
+            {waiting
+              ? tr("已连接 {0}", target)
+              : activity?.phase === "observe"
+                ? tr("正在查看 {0}", target)
+                : title}
+          </div>
+          {waiting && (
+            <p className="ui-hint">
+              {waitSeconds >= 15 && tool
+                ? tr("正在等待 {0} 响应", tool)
+                : tr("正在准备下一步操作")}{" "}
+              {waitSeconds >= 15 && (
+                <span
+                  aria-hidden="true"
+                  style={{ fontVariantNumeric: "tabular-nums" }}
+                >
+                  {tr("· {0} 秒", waitSeconds)}
+                </span>
+              )}
+            </p>
+          )}
+          {clicks && (
+            <p className="ui-hint">
+              {tr("本组已点击 {0} / {1} 次", clicks.completed, clicks.count)}
+            </p>
+          )}
           {state === "confirm" &&
             selectedWindow &&
             session.windows.length <= 1 && (

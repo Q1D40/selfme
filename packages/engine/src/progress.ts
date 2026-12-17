@@ -100,6 +100,9 @@ export function activityFor(
     const args = details.arguments as Record<string, unknown> | null;
     return {
       ...base,
+      ...(details.server === "cua_repl" || details.server === "computer_use"
+        ? { nativeComputer: true }
+        : {}),
       label: compact(args?.title) || "正在使用外部工具",
       detail: toolLabel(details.server),
     };

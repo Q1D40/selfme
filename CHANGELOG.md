@@ -4,6 +4,12 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
+## [0.1.6](https://github.com/Q1D40/selfme/releases/tag/v0.1.6)
+
+- **电脑操作**　窗口面板会显示正在查看、等待下一步和本组点击进度。继续被打断的连续点击时，SelfMe 会提供已确认的次数，便于工具核对后再操作。
+- **结果核对**　原生工具报错后，若后续核对长时间没有响应，任务会暂停。电脑或网页操作的参数错误若未纠正，任务会保留在待核对状态。
+- **工具与权限**　把浏览器偏好传给当前工具。对话权限结合工具实际支持的模式显示。macOS 升级后，先前有效的权限如果失效，可直接选择重新授权。
+
 ## [0.1.5](https://github.com/Q1D40/selfme/releases/tag/v0.1.5)
 
 - **浏览器操作**　在独立窗口观察持续悬停时，单击文本框后没有输入，网页指针会在核对目标后恢复悬停，保留输入焦点。指针实际离开过目标时，连续时长重新计算。
@@ -60,6 +66,12 @@
 ## English
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### [0.1.6](https://github.com/Q1D40/selfme/releases/tag/v0.1.6)
+
+- **Computer Use**　The window panel shows when the tool is inspecting the window, waiting for the next step or clicking through a batch. Resuming includes the confirmed click count so the tool can check the result first.
+- **Verification**　SelfMe pauses if a native computer tool hits a communication limit and its follow-up check stops responding. Unresolved computer or browser argument errors now leave the task open for review.
+- **Tools and permissions**　SelfMe passes the preferred browser to the active tool and checks supported permission modes. If a previous macOS grant stops working after an update, you can request it again directly.
 
 ### [0.1.5](https://github.com/Q1D40/selfme/releases/tag/v0.1.5)
 
