@@ -688,36 +688,25 @@ export function UserQuestionHistory({
   onAnswer?: () => void;
 }) {
   const tr = useT();
-  if (question.status === "cancelled") return null;
+  // The actual answer already has its own place in the conversation,
+  // including queued delivery and failure feedback.
+  if (question.status !== "open") return null;
   return (
     <div className="activity-question-history" data-question-key={question.id}>
-      {question.status === "sent" ? (
-        <>
-          <DesignIcon name="check" />
-          <span>
-            {question.answer?.delivery === "queued"
-              ? tr("已收到，等待接入")
-              : tr("已发送")}
-          </span>
-        </>
-      ) : (
-        <>
-          <span>
-            {question.mode === "blocking"
-              ? tr("等待回答后继续")
-              : tr("待回答 · 可以稍后回复")}
-          </span>
-          {onAnswer && (
-            <button
-              type="button"
-              className="collaboration-link activity-link"
-              onClick={onAnswer}
-            >
-              <DesignIcon name="message" />
-              <span>{tr("回答问题")}</span>
-            </button>
-          )}
-        </>
+      <span>
+        {question.mode === "blocking"
+          ? tr("等待回答后继续")
+          : tr("待回答 · 可以稍后回复")}
+      </span>
+      {onAnswer && (
+        <button
+          type="button"
+          className="collaboration-link activity-link"
+          onClick={onAnswer}
+        >
+          <DesignIcon name="message" />
+          <span>{tr("回答问题")}</span>
+        </button>
       )}
     </div>
   );

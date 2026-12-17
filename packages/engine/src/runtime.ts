@@ -4577,11 +4577,13 @@ export class Runtime extends EventEmitter {
           },
         );
         runId = command.runId;
-        if (original.computerPause)
+        if (original.computerPause) {
+          this.browser.pendingHandoff(this.browserOwner(original), true);
           this.computerUse?.armResume(
             runId,
             this.computerScopeKey(this.store.run(runId)),
           );
+        }
         this.resetExperienceThread(runId, true);
         this.publish();
         break;
@@ -5015,8 +5017,9 @@ export class Runtime extends EventEmitter {
             !current.question
           ) {
             if (
-              current.status === "recoverable" &&
-              current.error === missingPublicReply
+              (current.status === "recoverable" &&
+                current.error === missingPublicReply) ||
+              (current.status === "paused" && current.computerPause)
             )
               this.resumePreparedRun(current);
             else {
@@ -8950,6 +8953,8 @@ export class Runtime extends EventEmitter {
         (latest.status === "running" || latest.status === "pausing")
       ) {
         context.turnId = result.turn.id;
+        if (this.browser.pendingHandoff(this.browserOwner(latest)))
+          context.independentBrowserTurn = result.turn.id;
         this.change(
           runId,
           "turn.accepted",
@@ -9516,21 +9521,18 @@ export class Runtime extends EventEmitter {
           note: "这些是已记录的动作和成果入口。按出处核对相关结果，只复验未核对或受影响的部分；关键用法满足时先交付可打开的成果。",
         },
       }),
-      ...(recovery &&
+      ...((recovery || this.browser.pendingHandoff(this.browserOwner(run))) &&
         tools.some((tool) => tool.name === "selfme_browser") && {
           selfMeBrowser: {
+            handoff: this.browser.pendingHandoff(this.browserOwner(run)),
             pages: this.browser
-              .taskPages({
-                conversationId: run.agent
-                  ? run.id
-                  : (run.conversationId ?? run.id),
-                executionEpoch: run.executionEpoch ?? 0,
-              })
-              .map(({ id, display, revision, loadFailed }) => ({
+              .taskPages(this.browserOwner(run))
+              .map(({ id, display, revision, loadFailed, handedOff }) => ({
                 id,
                 display,
                 revision,
                 loadFailed,
+                handedOff,
               })),
             note: "仅列出本执行范围内尚未关闭的 SelfMe 页面。原生浏览器使用自己的页面标识。继续前重新获取快照。页面未加载时核对本地服务并按回执重载，以实际页面效果为验证依据；需要交付文件或网页时登记可打开的成果。",
           },
@@ -11263,10 +11265,14 @@ export class Runtime extends EventEmitter {
       this.assertRunCanResume(latest);
       run = latest;
     }
-    this.resumePreparedRun(run, (value) => {
-      if (refreshed) value.configuration = refreshed;
-      this.recordReceipt(command, value.id);
-    });
+    this.resumePreparedRun(
+      run,
+      (value) => {
+        if (refreshed) value.configuration = refreshed;
+        this.recordReceipt(command, value.id);
+      },
+      true,
+    );
   }
 
   private endRun(command: Extract<CoreCommand, { type: "run.end" }>) {
@@ -11384,6 +11390,7 @@ export class Runtime extends EventEmitter {
     for (const task of tasks) {
       this.live.delete(task.id);
       this.computerUse?.endRun(task.id);
+      this.browser.endRun(task.id);
       if (task.threadId && !this.findContext(task.threadId)) {
         this.codexConnectorConfigs.delete(task.threadId);
         void this.track(
@@ -11397,7 +11404,11 @@ export class Runtime extends EventEmitter {
     this.scheduleProject(run.projectId);
   }
 
-  private resumePreparedRun(run: Run, save?: (value: Run) => void) {
+  private resumePreparedRun(
+    run: Run,
+    save?: (value: Run) => void,
+    explicitContinue = false,
+  ) {
     let replacement: Run["nativeSessionRecovery"];
     if (
       run.status === "recoverable" &&
@@ -11451,6 +11462,8 @@ export class Runtime extends EventEmitter {
       },
     );
     if (replacement) this.live.delete(run.id);
+    if (explicitContinue && run.computerPause)
+      this.browser.pendingHandoff(this.browserOwner(run), true);
     this.computerUse?.armResume(run.id, this.computerScopeKey(run));
     const context = this.context(run.id);
     context.interrupt = null;
@@ -11808,6 +11821,34 @@ export class Runtime extends EventEmitter {
       return;
     }
     const runId = context.runId;
+    if (
+      message.method === "agent/retrying" ||
+      (message.method === "error" && params.willRetry === true)
+    ) {
+      if (
+        !context.interrupt &&
+        context.turnId &&
+        context.turnId === params.turnId &&
+        this.store.run(runId).status === "running"
+      ) {
+        // Retry scheduling belongs to the provider. No tool replay or raw
+        // upstream responses should be introduced by a progress indication.
+        this.store.event(runId, "cli.retrying", {
+          turnId: context.turnId,
+          attempt: Number.isSafeInteger(params.attempt)
+            ? params.attempt
+            : undefined,
+          status: Number.isSafeInteger(params.status)
+            ? params.status
+            : undefined,
+          delayMs: Number.isSafeInteger(params.delayMs)
+            ? params.delayMs
+            : undefined,
+        });
+        this.publish();
+      }
+      return;
+    }
     this.contextEngineering.observe(
       runId,
       context.threadId!,
@@ -11840,6 +11881,8 @@ export class Runtime extends EventEmitter {
     if (message.method === "turn/started") {
       const turn = params.turn as Turn;
       context.turnId = turn.id;
+      if (this.browser.pendingHandoff(this.browserOwner(this.store.run(runId))))
+        context.independentBrowserTurn = turn.id;
       this.actionLoop.attach(runId, context.actionDispatchId, turn.id);
       this.collaboration.attach(runId, turn.id, context.agentMessageIds);
       this.linkFileObservationTurn(context, turn.id);
@@ -12507,6 +12550,27 @@ export class Runtime extends EventEmitter {
       return;
     }
     const handoff = run.handoff;
+    const waitingForPage = this.browser.pendingHandoff(this.browserOwner(run));
+    if (
+      waitingForPage?.confirmed &&
+      (!handoff || handoff.action === "finish")
+    ) {
+      const reason = "还没有接回原页面。请确认窗口仍然打开，再继续操作。";
+      this.change(
+        runId,
+        "browser.resume.unverified",
+        { turnId: turn.id },
+        (value) => {
+          value.status = "paused";
+          value.summary = value.computerPause = reason;
+          value.prompts = [];
+          value.handoff = null;
+          value.error = null;
+        },
+      );
+      this.scheduleProject(run.projectId);
+      return;
+    }
     if (
       (!handoff || handoff.action === "finish") &&
       context.computer?.turnId === turn.id &&
@@ -12638,6 +12702,14 @@ export class Runtime extends EventEmitter {
     this.scheduleProject(run.projectId);
     if (this.store.run(runId).status === "completed")
       this.refreshOutlineAfterWork(this.store.run(runId));
+  }
+
+  private browserOwner(run: Run) {
+    return {
+      runId: run.id,
+      conversationId: run.agent ? run.id : (run.conversationId ?? run.id),
+      executionEpoch: run.executionEpoch ?? 0,
+    };
   }
 
   private computerScopeKey(run: Run) {
@@ -12799,6 +12871,23 @@ export class Runtime extends EventEmitter {
       let computerRepeat: ComputerRepeatProgress | undefined;
       let settleComputerRepeat: (() => void) | undefined;
       const browserStartedAt = Date.now();
+      const pauseForPage = (reason: string) => {
+        const latest = this.store.run(run.id);
+        if (
+          !this.acceptsNativeRequest(context, latest) ||
+          context.turnId !== run.turnId ||
+          !this.browser.pendingHandoff(this.browserOwner(latest))
+        )
+          return;
+        // Take ownership of the pause before returning control to a CLI.
+        // No model-specific question or repeated handoff is required.
+        void this.track(
+          this.pause(
+            { type: "run.pause", runId: run.id, commandId: randomUUID() },
+            { kind: "computer", reason, reuseWindow: false },
+          ),
+        );
+      };
       const recordComputer = (
         status: string,
         error?: string,
@@ -13298,8 +13387,16 @@ export class Runtime extends EventEmitter {
           browserRecordId =
             (publicWebCall ? "selfme-web:" : "selfme-browser:") + invocation.id;
           recordBrowser("inProgress");
+          const currentInstruction = () =>
+            this.store
+              .inputs(run.id)
+              .findLast(
+                (input) =>
+                  input.delivery === "delivered" &&
+                  (input.kind === "goal" || input.kind === "supplement"),
+              )?.id;
           const scope = {
-            runId: run.id,
+            ...this.browserOwner(run),
             ...(this.readOnlyAssignment(run) && {
               observation: {
                 allowNavigation:
@@ -13307,15 +13404,8 @@ export class Runtime extends EventEmitter {
                   false,
               },
             }),
-            conversationId: run.agent ? run.id : (run.conversationId ?? run.id),
-            executionEpoch: run.executionEpoch ?? 0,
-            instructionId: this.store
-              .inputs(run.id)
-              .filter(
-                (input) =>
-                  input.delivery === "delivered" && input.kind !== "answer",
-              )
-              .at(-1)?.id,
+            instructionId: currentInstruction(),
+            currentInstruction,
             turnId: run.turnId || undefined,
             progress: (value: Record<string, unknown>) =>
               recordBrowser("inProgress", value),
@@ -13384,6 +13474,8 @@ export class Runtime extends EventEmitter {
           )
             context.computer = undefined;
           recordBrowser("completed", value);
+          if (!publicWebCall && browserResult.value.waitingForUser === true)
+            pauseForPage("网页操作已暂停。完成后可以继续。");
         } else if (request.params.tool === "selfme_agents_delegate") {
           if (this.actionLoop.pending(run.id))
             throw Error("当前已有顺序委派，先接回结果再组织协作。");
@@ -13877,7 +13969,10 @@ export class Runtime extends EventEmitter {
             ? error.result()
             : errorText(error);
         recordBrowser(
-          error instanceof BrowserTaskError && error.code === "work_stopped"
+          error instanceof BrowserTaskError &&
+            ["work_stopped", "user_operating", "hover_interrupted"].includes(
+              error.code,
+            )
             ? "interrupted"
             : "failed",
           failure,
@@ -13906,6 +14001,12 @@ export class Runtime extends EventEmitter {
               : "unverified";
         if (invocation)
           this.capabilityRegistry.completeCall(invocation.id, false, failure);
+        if (
+          error instanceof BrowserTaskError &&
+          error.code === "user_operating" &&
+          error.details.waitingForUser
+        )
+          pauseForPage("你正在操作页面，网页操作已暂停。");
         this.client?.respond(request.id, {
           contentItems: [
             {

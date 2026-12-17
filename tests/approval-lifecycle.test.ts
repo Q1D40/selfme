@@ -9,6 +9,7 @@ import {
   type RuntimeOptions,
 } from "../packages/engine/src/runtime.ts";
 import { Store } from "../packages/engine/src/store.ts";
+import { BrowserTaskError } from "../packages/engine/src/browser.ts";
 import { CodexRPC } from "../packages/engine/src/codex/rpc.ts";
 import {
   ComputerDriverError,
@@ -30,6 +31,7 @@ import {
 // No CLI/model, browser, shell task, user database or credentials are involved.
 class ApprovalFixture extends CodexRPC {
   malformedTurn = false;
+  lastInput = "";
   responses = new Map<string, any>();
   turns = new Map<string, { id: string; status: string; items: [] }>();
   constructor(
@@ -102,6 +104,7 @@ class ApprovalFixture extends CodexRPC {
       };
     }
     if (method === "turn/start") {
+      this.lastInput = JSON.stringify(p.input);
       if (this.malformedTurn) return {} as T;
       const turn = { id: randomUUID(), status: "inProgress", items: [] as [] };
       this.turns.set(p.threadId, turn);
@@ -675,6 +678,52 @@ for (const tool of AGENT_TOOL_IDS) {
       assert.equal((await read("web")).display, "window");
       assert.deepEqual(pages, [{ ...page, display: "window" }]);
       assert.equal(runtime.computerUse!.view().session, null);
+      client.emit("notification", {
+        method: "agent/retrying",
+        params: { threadId, turnId, status: 503 },
+      });
+      assert.match(current().activity.label, /重试/);
+      let confirmed = false;
+      const pageId = randomUUID();
+      runtime.browser.pendingHandoff = (owner, confirm) => {
+        assert.equal(owner.runId, runId);
+        if (confirm) confirmed = true;
+        return {
+          pageId,
+          confirmed,
+          progress: { repeat: { count: 5, completed: 2 } },
+          instruction: "Check the same page.",
+          verify: "Keep completed actions.",
+        };
+      };
+      runtime.browser.call = async () => {
+        throw new BrowserTaskError("user_operating", "testing", {
+          pageId,
+          waitingForUser: true,
+        });
+      };
+      invoke("takeover", "selfme_browser", { operation: "click", pageId });
+      await until(() => current().status === "pausing");
+      assert.equal(confirmed, false);
+      assert.doesNotMatch(current().activity.label, /重试/);
+      client.finish(threadId!);
+      await until(() => current().status === "paused");
+      assert.match(current().computerPause!, /网页操作已暂停/);
+      assert.equal(current().prompts.length, 0);
+      await runtime.command({
+        type: "run.resume",
+        runId: runId!,
+        commandId: randomUUID(),
+      });
+      await until(
+        () => current().status === "running" && current().turnId !== turnId,
+      );
+      assert.equal(confirmed, true);
+      assert.match(client.lastInput, new RegExp(pageId));
+      assert.match(client.lastInput, /Keep completed actions/);
+      assert.equal(current().inputs.length, 1);
+      assert.equal(current().computerPause, undefined);
+      runtime.browser.pendingHandoff = () => undefined;
       client.finish(threadId!, "completed");
       await until(() => current().status !== "running");
       assert.notEqual(current().status, "paused");

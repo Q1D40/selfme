@@ -63,10 +63,10 @@ export function quietProgressDeadline(
 /** Report known work state without exposing or inventing private reasoning. */
 export function workFeedback(
   owner:
-    | Pick<
+    | (Pick<
         Run,
         "id" | "status" | "turnId" | "prompts" | "question" | "waitingForRunId"
-      >
+      > & { activity?: Pick<RunView["activity"], "label"> })
     | undefined,
   items: readonly WorkItem[],
   enabled: boolean,
@@ -118,6 +118,11 @@ export function workFeedback(
   return {
     messageId,
     ...(group && { groupId: group.id }),
-    label: owner.status === "starting" ? "正在接入本机工具" : "正在继续工作",
+    label:
+      owner.status === "starting"
+        ? "正在接入本机工具"
+        : owner.activity?.label === "请求未成功，正在重试"
+          ? owner.activity.label
+          : "正在继续工作",
   };
 }

@@ -478,10 +478,12 @@ try {
     "close",
     "resume",
   ])
-    await assert.rejects(call({ operation, pageId: visibleId }), /用户|指令/);
+    await assert.rejects(call({ operation, pageId: visibleId }), {
+      code: "user_operating",
+    });
   await assert.rejects(
     call({ operation: "read", pageId: second.value.pageId }),
-    /用户/,
+    { code: "user_operating" },
   );
   const logsBefore = (await call({ operation: "pages" })).value.pages;
   assert.ok(Array.isArray(logsBefore) && logsBefore.every((p) => p.handedOff));
@@ -533,6 +535,28 @@ try {
   assert.equal(writes, 1, "input continued after pause");
   active = true;
   current = await call({ operation: "read", pageId: visibleId });
+  await call({ operation: "handoff", pageId: visibleId });
+  assert.equal(
+    service.pendingHandoff({ ...scope, runId: randomUUID() }, true),
+    undefined,
+  );
+  assert.equal(service.pendingHandoff(scope)?.confirmed, false);
+  await assert.rejects(call({ operation: "read", pageId: visibleId }), {
+    code: "user_operating",
+  });
+  assert.equal(service.pendingHandoff(scope, true)?.confirmed, true);
+  await assert.rejects(
+    call({
+      operation: "click",
+      pageId: visibleId,
+      revision: current.value.revision,
+      target: { id: "untrusted" },
+    }),
+    { code: "user_operating" },
+  );
+  const refreshed = await call({ operation: "read", pageId: visibleId });
+  assert.ok(Number(refreshed.value.revision) > Number(current.value.revision));
+  assert.equal(service.pendingHandoff(scope), undefined);
   await call({ operation: "close", pageId: visibleId });
   current = await call({ operation: "open", url: url + "dialog" });
   const dialogId = String(current.value.pageId);

@@ -4,6 +4,12 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
+## [0.1.5](https://github.com/Q1D40/selfme/releases/tag/v0.1.5)
+
+- **浏览器操作**　在独立窗口观察持续悬停时，单击文本框后没有输入，网页指针会在核对目标后恢复悬停，保留输入焦点。指针实际离开过目标时，连续时长重新计算。
+- **接手与继续**　在 SelfMe 的独立窗口里接手操作后，可从原对话点「继续操作」或直接说明下一步。任务会带上原页面和已执行的次数，重新核对后继续。连续点击期间会优先让出输入位置。
+- **进展与回复**　操作记录区分正在恢复和已中断的悬停。工具报告重试时显示进展。选项回复留在对话里，去掉重复的「已发送」提示。
+
 ## [0.1.4](https://github.com/Q1D40/selfme/releases/tag/v0.1.4)
 
 - **电脑操作**　打开新网页时，可在支持的 Chrome 或 Edge 窗口选择卡中选择「使用独立窗口」。网页指针独立工作，无需授权操作已有窗口。macOS 上改进了窗口识别，减少切换应用、调整窗口大小或页面标题改变后找不到目标的情况。
@@ -54,6 +60,12 @@
 ## English
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### [0.1.5](https://github.com/Q1D40/selfme/releases/tag/v0.1.5)
+
+- **Browser control**　Clicking into a text field during a timed hover in a separate window gives you a moment to type. If you leave the field untouched, SelfMe checks the target and resumes hovering without taking focus. Leaving the target restarts the timer.
+- **Taking over**　Choose Resume in the conversation or send a new instruction. SelfMe keeps track of the original page and completed clicks so the tool can check the page before continuing. Repeated clicks pause when you focus a text field.
+- **Progress and replies**　Activity distinguishes an interrupted hover from an ongoing recovery. Tools can report retries. Your answer stays in the conversation without a separate “Sent” label.
 
 ### [0.1.4](https://github.com/Q1D40/selfme/releases/tag/v0.1.4)
 

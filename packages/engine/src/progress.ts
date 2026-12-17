@@ -40,6 +40,7 @@ export function activityFor(
   run: Run,
   item: WorkItem | undefined,
   lastEventAt: string,
+  retrying = false,
 ): RunActivity {
   const base = { since: item?.createdAt ?? run.updatedAt, lastEventAt };
   if (run.waitingForRunId)
@@ -79,7 +80,14 @@ export function activityFor(
             : "工作已停下",
       detail: null,
     };
+  if (retrying) return { ...base, label: "请求未成功，正在重试", detail: null };
   const details = itemDetails(item);
+  if (
+    details.source === "selfme.browser" &&
+    (details.arguments as Record<string, unknown> | undefined)?.operation ===
+      "hover"
+  )
+    return { ...base, label: "正在悬停", detail: null };
   if (item?.type === "commandExecution")
     return {
       ...base,

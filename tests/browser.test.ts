@@ -46,6 +46,37 @@ const scope = (): BrowserScope => ({
   active: () => true,
 });
 
+test("malformed hover requests return usable repair instructions without echoing user content", async (t) => {
+  const db = new Store(":memory:");
+  const service = new BrowserService(db, () => {});
+  t.after(async () => {
+    await service.close();
+    db.close();
+  });
+  for (const payload of [
+    {},
+    { action: "hover", selector: "#private" },
+    { operation: "hover", target: { ref: "e1" } },
+  ]) {
+    await assert.rejects(
+      service.call(scope(), randomUUID(), payload),
+      (error) => {
+        assert.ok(error instanceof BrowserTaskError);
+        assert.equal(error.code, "invalid_browser_request");
+        assert.equal(error.details.action, "not_started");
+        assert.equal(error.result().retryable, true);
+        assert.match(error.result().guidance, /operation.+pageId.+revision/i);
+        assert.doesNotMatch(
+          JSON.stringify(error.result()),
+          /private|Invalid option|Unrecognized keys/,
+        );
+        return true;
+      },
+    );
+  }
+  assert.equal(service.view().pages.length, 0);
+});
+
 test("continuous hover is distinct from repeating actions and retains page identity", () => {
   const command = {
     operation: "hover",
@@ -199,6 +230,18 @@ test("page hover ignores observation, restarts after a blank click, and yields t
     restarts: 1,
   });
   assert.equal(await page.textContent("#hold"), "Hold");
+  const focused = await hold(480, async () => {
+    await page.locator("#text").click();
+  });
+  assert.equal((focused.hover as { completed: boolean }).completed, true);
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "text");
+  await assert.rejects(
+    hold(1900, async () => {
+      await page.locator("#text").click();
+      await page.keyboard.type("hello");
+    }),
+    { code: "user_operating" },
+  );
   await assert.rejects(
     hold(1500, () => page.locator("#other").click()),
     { code: "user_operating" },

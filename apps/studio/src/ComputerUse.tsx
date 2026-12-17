@@ -176,6 +176,12 @@ export function ComputerSettings({
             })}
           </div>
           <div className="computer-settings-footer">
+            {view.platform === "darwin" &&
+              Object.values(view.permissions).includes("required") && (
+                <p className="ui-hint">
+                  {tr("使用独立浏览器窗口无需这两项权限。")}
+                </p>
+              )}
             <button
               type="button"
               className="text-button"

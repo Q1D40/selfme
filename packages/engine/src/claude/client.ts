@@ -1019,6 +1019,16 @@ export class ClaudeClient extends EventEmitter implements AgentClient {
     const v = object(value);
     if (this.compaction(s, v)) return;
     if (!s.turn) return;
+    if (v.type === "system" && v.subtype === "api_retry") {
+      this.emitNotification("agent/retrying", {
+        threadId: s.id,
+        turnId: s.turn.id,
+        attempt: v.attempt,
+        status: v.error_status,
+        delayMs: v.retry_delay_ms,
+      });
+      return;
+    }
     if (v.type === "system" && v.subtype === "init") {
       this.emitNotification("agent/configuration", {
         threadId: s.id,

@@ -264,6 +264,39 @@ test("existing MiniMax task results and interrupted timed clicks remain readable
   assert.equal(stopped.status, "interrupted");
 });
 
+test("final hover receipts cannot keep animating a recovery or imply cumulative completion", () => {
+  const action = (status: string) =>
+    activityAction(
+      item(
+        "dynamicToolCall",
+        {
+          tool: "selfme_browser",
+          source: "selfme.browser",
+          arguments: { operation: "hover", durationMs: 300000 },
+          contentItems: [
+            {
+              type: "inputText",
+              text: JSON.stringify({
+                hover: {
+                  durationMs: 300000,
+                  elapsedMs: 0,
+                  completed: false,
+                  recovering: true,
+                  longestMs: 24500,
+                },
+              }),
+            },
+          ],
+        },
+        { status },
+      ),
+      status === "inProgress" ? "running" : "paused",
+    );
+  assert.match(action("inProgress").label, /正在恢复悬停/);
+  assert.equal(action("interrupted").label, "持续悬停 · 最长连续 0:24 / 5:00");
+  assert.doesNotMatch(action("failed").label, /正在恢复/);
+});
+
 test("a browser hover shows confirmed time only and preserves a short interrupted attempt", () => {
   for (const completed of [true, false]) {
     const hover = {
@@ -778,7 +811,7 @@ test("single-choice answers are native direct-action buttons, without a second s
   assert.match(blocking, /回答后继续/);
 });
 
-test("question history distinguishes pending, queued and sent without claiming that the answer was applied", () => {
+test("only open questions have a history prompt, delivery stays with the actual reply", () => {
   const history = (value: QuestionView) =>
     renderToStaticMarkup(
       createElement(UserQuestionHistory, {
@@ -787,21 +820,21 @@ test("question history distinguishes pending, queued and sent without claiming t
       }),
     );
   assert.match(history(question), /待回答 · 可以稍后回复/);
-  assert.match(
+  assert.equal(
     history({
       ...question,
       status: "sent",
       answer: { text: "区分", delivery: "queued" },
     }),
-    /已收到，等待接入/,
+    "",
   );
-  assert.match(
+  assert.equal(
     history({
       ...question,
       status: "sent",
       answer: { text: "区分", delivery: "delivered" },
     }),
-    /已发送/,
+    "",
   );
   assert.doesNotMatch(
     history({ ...question, status: "sent" }),

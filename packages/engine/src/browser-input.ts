@@ -8,6 +8,8 @@ export interface HoverWitness {
   outside: boolean;
   pressed: boolean;
   intervention: boolean;
+  editingFocus: boolean;
+  focusUntil: number;
   quietSince: number;
 }
 
@@ -25,9 +27,12 @@ export function watchPageInput(node: Element): HoverWitness {
     outside: false,
     pressed: false,
     intervention: false,
+    editingFocus: false,
+    focusUntil: 0,
     quietSince: 0,
   };
   const options = { capture: true, signal: state.controller.signal };
+  let down: { x: number; y: number } | undefined;
   if (node !== document.documentElement) {
     node.addEventListener(
       "mousemove",
@@ -60,7 +65,12 @@ export function watchPageInput(node: Element): HoverWitness {
     "pointermove",
     "click",
     "contextmenu",
+    "auxclick",
     "dragstart",
+    "paste",
+    "cut",
+    "drop",
+    "compositionstart",
     "beforeinput",
     "input",
     "change",
@@ -71,14 +81,25 @@ export function watchPageInput(node: Element): HoverWitness {
       name,
       (event) => {
         if (!event.isTrusted || state.intervention) return;
-        state.quietSince = performance.now();
+        const now = performance.now();
         if (name === "pointermove") {
-          if (state.pressed && (event as PointerEvent).buttons)
+          const pointer = event as PointerEvent;
+          // A few pixels of movement during a click are normal. Never move
+          // back while a button is down, even below the drag threshold.
+          if (
+            state.pressed &&
+            pointer.buttons &&
+            down &&
+            Math.hypot(pointer.clientX - down.x, pointer.clientY - down.y) >= 4
+          )
             state.intervention = true;
+          state.quietSince = now;
           return;
         }
+        state.quietSince = now;
         if (name === "pointerup" || name === "pointercancel") {
           state.pressed = false;
+          down = undefined;
           return;
         }
         if (
@@ -89,11 +110,39 @@ export function watchPageInput(node: Element): HoverWitness {
         )
           return;
         if (name === "pointerdown" || name === "click") {
-          state.pressed = name === "pointerdown";
-          for (const element of event.composedPath()) {
-            if (!(element instanceof Element)) continue;
-            if (element.matches(':disabled,[aria-disabled="true"],[inert]'))
+          if (name === "pointerdown") {
+            const pointer = event as PointerEvent;
+            state.pressed = true;
+            down = { x: pointer.clientX, y: pointer.clientY };
+          }
+          const path = event
+            .composedPath()
+            .filter((x): x is Element => x instanceof Element);
+          if (
+            path.some((el) =>
+              el.matches(':disabled,[aria-disabled="true"],[inert]'),
+            )
+          )
+            return;
+          for (const element of path) {
+            const field =
+              element instanceof HTMLLabelElement ? element.control : element;
+            if (
+              field &&
+              ((field instanceof HTMLInputElement &&
+                ["text", "email", "search", "tel", "url", "password"].includes(
+                  field.type,
+                )) ||
+                field instanceof HTMLTextAreaElement ||
+                ((field as HTMLElement).isContentEditable &&
+                  !field.closest("a[href],button,[role=button]")))
+            ) {
+              // Timed hover is read-only. Give a caret click a quiet window
+              // for typing. A batch of clicks must still yield to focus.
+              state.editingFocus = true;
+              state.focusUntil = now + 1200;
               return;
+            }
             if (
               element.matches(
                 "a[href],button,input,select,textarea,summary,label,video,audio,canvas,[onclick],[tabindex]:not([tabindex='-1']),[role=button],[role=link],[role=checkbox],[role=menuitem],[role=tab],[role=switch],[role=option],[role=radio],[role=slider]",

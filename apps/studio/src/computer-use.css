@@ -45,8 +45,17 @@
 }
 .computer-settings-footer {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 12px;
   padding: 8px 2px 0;
+}
+.computer-settings-footer .ui-hint {
+  margin: 0 auto 0 0;
+  min-width: 0;
+}
+.computer-settings-footer button {
+  flex-shrink: 0;
 }
 .computer-session {
   display: flex;

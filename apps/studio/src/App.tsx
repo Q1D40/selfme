@@ -1584,6 +1584,7 @@ function Application() {
     currentConversation &&
     !readOnly &&
     !currentQuestion &&
+    !(run.status === "paused" && run.computerPause) &&
     run.status !== "ended" &&
     (runAcceptsAdjustment ||
       (ownsTaskQueue &&

@@ -1765,8 +1765,9 @@ export class Store {
       .get(run.id, run.turnId ?? "");
     const event = this.db
       .prepare(
-        `SELECT created_at FROM events WHERE run_id=? AND (
+        `SELECT created_at, kind FROM events WHERE run_id=? AND (
            kind LIKE 'cli.item/%' OR kind LIKE 'prompt.%' OR kind IN (
+             'cli.retrying','browser.action.started','browser.action.progress','browser.action.finished','computer.action',
              'cli.turn.started','cli.turn.completed','cli.turn/plan/updated','cli.turn/diff/updated',
              'turn.dispatching','turn.accepted','turn.dequeued','input.delivered','resume.requested',
              'input.adjustment.accepted','question.answer.received','question.answer.recorded'
@@ -1778,6 +1779,7 @@ export class Store {
       run,
       row ? this.itemRow(row) : undefined,
       String(event?.created_at ?? run.updatedAt),
+      event?.kind === "cli.retrying",
     );
   }
 

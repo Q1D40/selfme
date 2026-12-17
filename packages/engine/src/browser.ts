@@ -46,6 +46,8 @@ export interface BrowserScope {
   conversationId: string;
   executionEpoch: number;
   instructionId?: string;
+  /** Last ordinary instruction at the instant control is surrendered. */
+  currentInstruction?(): string | undefined;
   turnId?: string;
   /** An effective read-only assignment can inspect pages within its network allowance. */
   observation?: { allowNavigation: boolean };
@@ -85,6 +87,14 @@ interface Entry {
   cleanup(): void;
 }
 type PreparedBrowserCall = BrowserCall & { context?: BrowserContext };
+interface PageHandoff {
+  runId: string;
+  pageId: string;
+  instructionId?: string;
+  confirmed?: boolean;
+  ended?: boolean;
+  progress?: Record<string, unknown>;
+}
 export interface BrowserResult {
   value: Record<string, unknown>;
   image?: { type: "inputImage"; imageUrl: string };
@@ -142,10 +152,7 @@ export class BrowserService {
   private configuration: BrowserConfiguration;
   private contexts = new Map<string, BrowserContext>();
   private contextJobs = new Map<string, Promise<BrowserContext>>();
-  private handoffs = new WeakMap<
-    BrowserContext,
-    { instructionId: string | null }
-  >();
+  private handoffs = new WeakMap<BrowserContext, PageHandoff>();
   private closingContexts = new WeakMap<BrowserContext, Promise<void>>();
   private closingJobs = new Set<Promise<void>>();
   private pages = new Map<string, Entry>();
@@ -248,17 +255,59 @@ export class BrowserService {
   ): BrowserPageView[] {
     return this.taskEntries(scope).map((entry) => this.pageView(entry));
   }
+  /** Only the host's Continue action may confirm an existing handoff.
+   * Returning to a tab, a new CLI turn or a reply to a question cannot. */
+  pendingHandoff(
+    scope: Pick<BrowserScope, "runId" | "conversationId" | "executionEpoch">,
+    confirm = false,
+  ) {
+    for (const page of this.taskEntries(scope)) {
+      const held = this.handoffs.get(page.context);
+      if (
+        !held ||
+        held.ended ||
+        held.runId !== scope.runId ||
+        held.pageId !== page.id
+      )
+        continue;
+      if (confirm) held.confirmed = true;
+      return {
+        pageId: held.pageId,
+        confirmed: !!held.confirmed,
+        progress: held.progress,
+        instruction: held.confirmed
+          ? "The user selected Continue in SelfMe. Call selfme_browser resume on this pageId now to obtain a fresh snapshot. Do not ask again, reopen the URL, or request desktop control."
+          : "This window is under manual control. Only call selfme_browser resume on this pageId if the latest user instruction asks you to continue. An unrelated message is not permission.",
+        verify:
+          "Re-identify the target on the current page. Preserve completed actions, never replay uncertain clicks, and restart an interrupted continuous hover for the requested duration. Verify completion from the result.",
+      };
+    }
+  }
+  endRun(runId: string) {
+    // End never grants page access. A subsequent task can open its own
+    // window without resuming or closing the one the user took over.
+    for (const context of this.contexts.values()) {
+      const held = this.handoffs.get(context);
+      if (held?.runId === runId) {
+        held.confirmed = false;
+        held.ended = true;
+      }
+    }
+  }
   private pageView(e: Entry): BrowserPageView {
     const loadFailed = pageLoadFailed(e);
+    const handedOff = this.handoffs.has(e.context);
     return {
       id: e.id,
-      title: loadFailed ? "" : e.title,
-      url: shownURL(e.failedLoad?.url ?? (loadFailed ? "" : e.page.url())),
+      title: loadFailed || handedOff ? "" : e.title,
+      url: handedOff
+        ? ""
+        : shownURL(e.failedLoad?.url ?? (loadFailed ? "" : e.page.url())),
       display: e.display,
       revision: e.revision,
       ...(loadFailed ? { loadFailed: true } : {}),
       conversationId: e.owner,
-      handedOff: this.handoffs.has(e.context),
+      handedOff,
     };
   }
   private serial<T>(work: () => Promise<T>): Promise<T> {
@@ -296,9 +345,16 @@ export class BrowserService {
         "browser_missing",
         "未找到可用的浏览器，请先安装 Chrome 或 Edge。",
       );
-    const identity = createHash("sha256")
+    let identity = createHash("sha256")
       .update(`${executablePath}:${scope.conversationId}:${display}`)
       .digest("hex");
+    for (;;) {
+      const held = this.contexts.get(identity);
+      if (!held || !this.handoffs.get(held)?.ended) break;
+      identity = createHash("sha256")
+        .update(identity + ":next")
+        .digest("hex");
+    }
     const existing = this.contexts.get(identity);
     if (existing?.browser()?.isConnected()) return existing;
     const pending = this.contextJobs.get(identity);
@@ -671,23 +727,42 @@ export class BrowserService {
     callId: string,
     input: unknown,
   ): Promise<BrowserResult> {
-    let args: BrowserCall;
-    try {
-      args = browserCallSchema.parse(input);
-    } catch (cause) {
-      return Promise.reject(
-        new BrowserTaskError(
-          "invalid_browser_request",
-          cause &&
-            typeof cause === "object" &&
-            "issues" in cause &&
-            Array.isArray(cause.issues)
-            ? cause.issues.map((issue) => issue.message).join(" ")
-            : "请检查浏览器操作参数。",
-          { action: "not_started" },
+    const parsed = browserCallSchema.safeParse(input);
+    if (!parsed.success) {
+      // No submitted values, page text or credentials in the repair hint.
+      const issues = parsed.error.issues;
+      const fields = [
+        ...new Set(
+          issues
+            .map((issue) => issue.path[0])
+            .filter((key): key is string => typeof key === "string"),
         ),
+      ];
+      const raw =
+        input && typeof input === "object"
+          ? (input as Record<string, unknown>)
+          : {};
+      const hover = raw.operation === "hover" || raw.action === "hover";
+      const custom = issues.find(
+        (issue) => issue.code === "custom" && /[一-鿿]/u.test(issue.message),
+      );
+      const message = fields.includes("operation")
+        ? "未识别浏览器操作，请检查操作类型。"
+        : (custom?.message ?? "浏览器操作参数不完整或格式有误。");
+      return Promise.reject(
+        new BrowserTaskError("invalid_browser_request", message, {
+          action: "not_started",
+          fields,
+          retryable: true,
+          guidance:
+            "No action was taken. Correct the request before retrying. Use operation (not action) and target (not selector). For existing pages use pages to find pageId, then read for current revision and element refs. Do not use a shell or reopen the page." +
+            (hover
+              ? ' For a timed hover call once with operation="hover", pageId, revision, target:{ref:currentRef}, durationMs in milliseconds. Check hover.completed.'
+              : ""),
+        }),
       );
     }
+    const args = parsed.data;
     if (scope.observation) {
       const inspection = [
         "status",
@@ -899,15 +974,29 @@ export class BrowserService {
         "专用浏览器已关闭，请核对现场后再继续，不要重复未确认的操作。",
       );
     const handoff = this.handoffs.get(e.context);
+    if (handoff?.ended)
+      throw new BrowserTaskError(
+        "page_unavailable",
+        "页面所属的任务已结束，这个窗口仍由你操作。",
+        { action: "not_started" },
+      );
+    const confirmed =
+      !!handoff?.confirmed &&
+      handoff.runId === scope.runId &&
+      handoff.pageId === e.id;
     const freshInstruction =
-      !!scope.instructionId && scope.instructionId !== handoff?.instructionId;
-    if (args.operation === "resume") {
+      confirmed ||
+      (!!scope.instructionId && scope.instructionId !== handoff?.instructionId);
+    if (
+      args.operation === "resume" ||
+      (confirmed && args.operation === "read")
+    ) {
       if (!handoff)
         throw Error("这个页面没有等待用户接手，请直接读取实际页面。");
       if (!freshInstruction)
         throw new BrowserTaskError(
           "user_operating",
-          "请等待用户通过新的对话消息确认操作完成，再继续页面工作。",
+          "网页操作已暂停，等待你确认继续。",
         );
       this.handoffs.delete(e.context);
       for (const entry of this.pages.values())
@@ -916,12 +1005,31 @@ export class BrowserService {
           entry.dialog = undefined;
         }
       this.notify();
-      return this.read(e, 0);
+      return this.read(
+        e,
+        args.offset ?? 0,
+        args.boxes,
+        "not_started",
+        args.findText,
+      );
     }
+    if (handoff && !confirmed && args.operation === "handoff")
+      return {
+        value: { pageId: e.id, display: e.display, waitingForUser: true },
+      };
     if (handoff && !(args.operation === "close" && freshInstruction))
       throw new BrowserTaskError(
         "user_operating",
-        "用户正在操作这个专用窗口；读取、截图与自动输入均已暂停，请等待新的用户指令。",
+        confirmed
+          ? "请先重新读取页面，确认目标后再继续。"
+          : "网页操作已暂停，等待你确认继续。",
+        {
+          action: "not_started",
+          pageId: e.id,
+          guidance: confirmed
+            ? "The user already continued. Use resume or read to re-check the current page before any action. Do not ask again."
+            : "SelfMe is waiting for the user. Do not issue another question or handoff.",
+        },
       );
     if (args.operation === "handoff") {
       if (e.display !== "window")
@@ -934,7 +1042,7 @@ export class BrowserService {
           pageId: e.id,
           display: e.display,
           waitingForUser: true,
-          note: "此窗口的自动操作与内容观察已暂停。请用户完成操作后在对话中告知，再调用 resume 并核对页面。",
+          note: "SelfMe has paused this task. Do not ask for another confirmation. Resume only after the user continues.",
         },
       };
     }
@@ -1316,9 +1424,18 @@ export class BrowserService {
       hidePointer(applied);
     }
   }
-  private async yieldWindow(e: Entry, scope: BrowserScope) {
+  private async yieldWindow(
+    e: Entry,
+    scope: BrowserScope,
+    progress?: Record<string, unknown>,
+  ) {
     this.handoffs.set(e.context, {
-      instructionId: scope.instructionId ?? null,
+      runId: scope.runId,
+      pageId: e.id,
+      instructionId: scope.currentInstruction
+        ? scope.currentInstruction()
+        : scope.instructionId,
+      progress,
     });
     await Promise.all(
       [...this.pages.values()]
@@ -1338,7 +1455,8 @@ export class BrowserService {
   ): Promise<BrowserResult> {
     const hover = { durationMs, elapsedMs: 0, completed: false };
     let exits = 0,
-      recovering = false;
+      recovering = false,
+      longestMs = 0;
     const details = () => ({
       pageId: entry.id,
       revision,
@@ -1346,6 +1464,7 @@ export class BrowserService {
       hover: {
         ...hover,
         ...(exits ? { restarts: exits } : {}),
+        ...(longestMs > hover.elapsedMs ? { longestMs } : {}),
         ...(recovering ? { recovering } : {}),
       },
     });
@@ -1371,9 +1490,11 @@ export class BrowserService {
               point,
               exits: w.exits,
               outside: w.outside,
+              resting: w.pressed || performance.now() < w.focusUntil,
               ready:
                 !w.pressed &&
                 window === window.top &&
+                performance.now() >= w.focusUntil &&
                 performance.now() - w.quietSince >= 350,
             };
           })
@@ -1382,11 +1503,12 @@ export class BrowserService {
       ]).finally(() => check.abort());
     };
     const stopOnInput = async () => {
+      recovering = false;
       if (entry.display === "window" && current())
-        await this.yieldWindow(entry, scope);
+        await this.yieldWindow(entry, scope, details());
       throw new BrowserTaskError(
         "user_operating",
-        "你正在操作这个页面，自动操作已暂停。请在对话中确认后再继续。",
+        "你正在操作页面，网页操作已暂停。",
         {
           ...details(),
           action: "interrupted",
@@ -1417,19 +1539,20 @@ export class BrowserService {
           reason = "指针未能稳定停留在原目标上，计时已停止。";
           break;
         }
-        if (sample.exits !== exits) {
+        if (sample.exits !== exits || sample.resting) {
           exits = sample.exits;
+          longestMs = Math.max(longestMs, hover.elapsedMs);
           start = 0;
           reported = -1;
           hover.elapsedMs = 0;
         }
-        if (sample.outside) {
+        if (sample.outside || sample.resting) {
           awaySince ||= now;
           if (!recovering) {
             recovering = true;
             scope.progress?.(details());
           }
-          if (sample.ready && now >= retryAt) {
+          if (sample.outside && sample.ready && now >= retryAt) {
             retryAt = now + 500;
             // Only the page pointer can be restored. Revalidate immediately
             // before dispatch. No scrolling, focusing, clicking or OS input.
@@ -1452,6 +1575,7 @@ export class BrowserService {
           await delay(120);
           continue;
         }
+        if (recovering) reported = -1;
         recovering = false;
         awaySince = 0;
         start ||= now;
@@ -1480,6 +1604,7 @@ export class BrowserService {
         }
         await delay(Math.min(250, durationMs - hover.elapsedMs));
       }
+      recovering = false;
       throw new BrowserTaskError(
         active() ? "hover_interrupted" : "work_stopped",
         active() ? reason : "工作已暂停，悬停计时已停止。",
@@ -1533,6 +1658,7 @@ export class BrowserService {
               const input = await observer
                 .evaluate((w) => ({
                   intervention: w.intervention,
+                  editingFocus: w.editingFocus,
                   pressed: w.pressed,
                 }))
                 .catch(() => null);
@@ -1542,12 +1668,18 @@ export class BrowserService {
                   "无法核对页面状态，后续点击已停止。",
                   { action: "not_started" },
                 );
-              if (input.intervention || (input.pressed && Date.now() >= due)) {
+              if (
+                input.intervention ||
+                input.editingFocus ||
+                (input.pressed && Date.now() >= due)
+              ) {
                 if (entry.display === "window")
-                  await this.yieldWindow(entry, scope);
+                  await this.yieldWindow(entry, scope, {
+                    repeat: { ...repeat, completed: actions.length },
+                  });
                 throw new BrowserTaskError(
                   "user_operating",
-                  "你正在操作这个页面，自动操作已暂停。请在对话中确认后再继续。",
+                  "你正在操作页面，网页操作已暂停。",
                   {
                     action: "not_started",
                     waitingForUser: entry.display === "window",

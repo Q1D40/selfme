@@ -942,3 +942,33 @@ test("Claude inherited effort and speed stay native, and a new run clears an old
     await f.close();
   }
 });
+
+test("native retry notices carry no provider messages or request payloads", async () => {
+  const f = await setup();
+  try {
+    const t = await f.start();
+    emit(t.native, {
+      type: "system",
+      subtype: "api_retry",
+      attempt: 3,
+      error_status: 503,
+      retry_delay_ms: 15000,
+      error: "private upstream details",
+    });
+    await until(() =>
+      f.notifications.some((n) => n.method === "agent/retrying"),
+    );
+    assert.deepEqual(
+      f.notifications.find((n) => n.method === "agent/retrying")!.params,
+      {
+        threadId: t.threadId,
+        turnId: t.turnId,
+        attempt: 3,
+        status: 503,
+        delayMs: 15000,
+      },
+    );
+  } finally {
+    await f.close();
+  }
+});
