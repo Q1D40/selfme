@@ -139,9 +139,9 @@ export class ComputerUseService {
     screen: "checking",
     input: "checking",
   };
-  private permissionRequests: NonNullable<
-    ComputerUseView["permissionRequests"]
-  > = {};
+  // Suppress repeated automatic prompts while macOS is processing a decision.
+  // This does not affect what a user-initiated request does.
+  private readonly prompted = new Set<ComputerPermission>();
   private asking?: ComputerPermission;
   private systemPrompt = false;
   private refreshAfterPrompt = false;
@@ -162,10 +162,6 @@ export class ComputerUseService {
   constructor(
     private readonly driver: ComputerDriver,
     private readonly publish: () => void,
-    private readonly grantHistory?: {
-      previous(permission: ComputerPermission): boolean;
-      record(permission: ComputerPermission, granted: boolean): void;
-    },
   ) {
     this.applications = new ApplicationService(driver);
   }
@@ -175,10 +171,7 @@ export class ComputerUseService {
       platform: this.driver.platform,
       screenLocked: this.locked,
       permissions: { ...this.permissions },
-      permissionRequests: {
-        ...this.permissionRequests,
-        ...(this.asking ? { [this.asking]: "asking" as const } : {}),
-      },
+      askingPermission: this.asking,
       session: this.session ? structuredClone(this.session.view) : null,
       pointer: this.pointer && { ...this.pointer },
       error: this.error,
@@ -233,18 +226,8 @@ export class ComputerUseService {
           screen: value.screen ? "granted" : missing,
           input: value.input ? "granted" : missing,
         };
-        for (const permission of ["screen", "input"] as const) {
-          if (value[permission]) {
-            delete this.permissionRequests[permission];
-            this.grantHistory?.record(permission, true);
-          } else if (
-            !this.permissionRequests[permission] &&
-            this.grantHistory?.previous(permission)
-          ) {
-            // Offer recovery up front. Only an explicit request for this permission can reset it.
-            this.permissionRequests[permission] = "requested";
-          }
-        }
+        for (const permission of this.prompted)
+          if (value[permission]) this.prompted.delete(permission);
         this.error = undefined;
         const session = this.session;
         if (session?.view.state === "permission")
@@ -286,7 +269,7 @@ export class ComputerUseService {
       this.asking ||
       this.driver.platform !== "darwin" ||
       this.error ||
-      (!this.permissionRequests.screen && !this.permissionRequests.input)
+      this.prompted.size === 0
     )
       return;
     clearTimeout(this.recheck);
@@ -300,11 +283,11 @@ export class ComputerUseService {
     if (
       this.permissions[permission] !== "required" ||
       this.asking ||
-      this.permissionRequests[permission]
+      this.prompted.has(permission)
     )
       return;
 
-    void this.ask(permission, false, session).catch((error) => {
+    void this.ask(permission, session).catch((error) => {
       if (!this.current(session)) return;
       this.error =
         error instanceof Error ? error.message : "电脑操作暂不可用。";
@@ -312,55 +295,60 @@ export class ComputerUseService {
     });
   }
 
-  // Called only by the user's settings / permission card. Neither a task,
-  // a focus change nor a passive permission check can trigger a reset.
-  async requestPermission(permission: ComputerPermission, retry: boolean) {
+  // Only the explicit Enable action in Settings or a task card may reset
+  // access. A tool call, a timer and regaining focus never take this path.
+  async requestPermission(permission: ComputerPermission) {
     this.requireUnlocked();
     if (this.driver.platform !== "darwin")
       throw Error("当前系统无法打开这项权限设置。");
-    if (this.asking || this.permissions[permission] === "granted") return;
-    if (retry !== (this.permissionRequests[permission] === "requested"))
-      throw Error("权限状态已变化，请重新检查。");
-    await this.ask(permission, retry);
+    if (
+      this.closed ||
+      this.asking ||
+      this.permissions[permission] === "granted"
+    )
+      return;
+    await this.ask(permission);
   }
 
-  private async ask(
-    permission: ComputerPermission,
-    retry: boolean,
-    session?: Session,
-  ) {
+  private async ask(permission: ComputerPermission, session?: Session) {
     const revision = this.lockRevision;
     const checking = this.checking;
     clearTimeout(this.recheck);
     this.asking = permission;
     this.publish();
     let granted = false;
+    let resetFailed = false;
     try {
       if (!session) {
         await checking;
-        this.requireUnlocked();
+        if (this.closed || this.locked || revision !== this.lockRevision)
+          return;
         await this.refresh();
         if (
-          this.permissions[permission] !== "required" ||
-          revision !== this.lockRevision
+          this.closed ||
+          this.locked ||
+          revision !== this.lockRevision ||
+          this.permissions[permission] !== "required"
         )
           return;
-        if (retry) {
-          if (this.permissionRequests[permission] !== "requested") return;
-          // Consume this recovery attempt even when macOS refuses a reset.
-          this.permissionRequests[permission] = "retried";
-          this.grantHistory?.record(permission, false);
-          await this.driver.call({ operation: "resetPermission", permission });
-        }
+        this.systemPrompt = true;
+        // No previous record is required. Still ask the OS if it couldn't
+        // remove an entry, e.g. on a first launch.
+        resetFailed = !(await this.driver.call<boolean>({
+          operation: "resetPermission",
+          permission,
+        }));
       }
-      this.requireUnlocked();
-      if (revision !== this.lockRevision) return;
-      this.permissionRequests[permission] ??= "requested";
+      if (this.closed || this.locked || revision !== this.lockRevision) return;
+      this.prompted.add(permission);
       this.systemPrompt = true;
       granted = await this.driver.call<boolean>({
         operation: "requestPermission",
         permission,
       });
+      // Accessibility can return before its native sheet is visible. Keep
+      // the same click in flight through a double-click and recheck once.
+      if (!session && !granted) await delay(600);
     } finally {
       this.systemPrompt = false;
       this.asking = undefined;
@@ -372,6 +360,19 @@ export class ComputerUseService {
       await checking;
       if (!session || this.current(session)) await this.refresh();
     } else this.schedulePermissionCheck(0);
+    if (
+      resetFailed &&
+      !granted &&
+      !this.closed &&
+      revision === this.lockRevision &&
+      this.permissions[permission] === "required"
+    ) {
+      throw Error(
+        permission === "screen"
+          ? "请在系统设置的「屏幕与系统录音」中开启 SelfMe。"
+          : "请在系统设置的「辅助功能」中开启 SelfMe。",
+      );
+    }
   }
 
   private hasPermission(access: ComputerAccess) {

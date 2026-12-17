@@ -444,7 +444,6 @@ export interface RuntimeOptions {
   projectFollowUpIntake?: boolean;
   browser?: import("./browser.ts").BrowserOptions;
   renderPublicPage?: PublicRender;
-  installedVersion?: string;
   computerRecoveryTimeoutMs?: number;
   computer?: ComputerDriver;
   contextPolicy?: Partial<ContextPolicy>;
@@ -1058,12 +1057,8 @@ export class Runtime extends EventEmitter {
       options.browser,
     );
     if (options.computer) {
-      this.computerUse = new ComputerUseService(
-        options.computer,
-        () => this.publish(),
-        options.installedVersion && options.computer.platform === "darwin"
-          ? store.computerGrantHistory(options.installedVersion)
-          : undefined,
+      this.computerUse = new ComputerUseService(options.computer, () =>
+        this.publish(),
       );
       this.capabilities.setManagedComputer();
     }
@@ -4153,12 +4148,8 @@ export class Runtime extends EventEmitter {
     switch (command.type) {
       case "computer.permissions.request":
         if (!this.computerUse) throw Error("电脑操作暂不可用。");
-        await this.computerUse.requestPermission(
-          command.permission,
-          command.retry,
-        );
+        await this.computerUse.requestPermission(command.permission);
         return { snapshot: this.snapshot() };
-      case "computer.permissions.open":
       case "computer.permissions.refresh":
         if (!this.computerUse) throw Error("电脑操作暂不可用。");
         await this.computerUse.refresh();

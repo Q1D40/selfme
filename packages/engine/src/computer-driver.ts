@@ -175,7 +175,7 @@ export class ComputerDriverError extends Error {
 export class NativeComputerDriver implements ComputerDriver {
   private readonly desktop: NativeComputerChannel;
   private readonly applications: NativeComputerChannel;
-  private refreshCapture = false;
+  private refreshPermissions = false;
 
   constructor(
     readonly platform: "darwin" | "win32",
@@ -198,19 +198,21 @@ export class NativeComputerDriver implements ComputerDriver {
       return this.applications.call<T>(request);
 
     const check = request.operation === "permissions";
-    const screenPrompt =
-      (request.operation === "requestPermission" ||
-        request.operation === "resetPermission") &&
-      request.permission === "screen";
-    if (this.platform === "darwin" && (check || screenPrompt)) {
-      if (this.refreshCapture && this.desktop.recycleIfIdle())
-        this.refreshCapture = false;
+    const prompt =
+      request.operation === "requestPermission" ||
+      request.operation === "resetPermission";
+    if (this.platform === "darwin" && (check || prompt)) {
+      if (
+        (this.refreshPermissions || request.operation === "resetPermission") &&
+        this.desktop.recycleIfIdle()
+      )
+        this.refreshPermissions = false;
       // An explicit reset and the following request must not share the
       // process which cached the old TCC decision, even if the request fails.
-      if (screenPrompt) this.refreshCapture = true;
+      if (prompt) this.refreshPermissions = true;
       const result = await this.desktop.call<T>(request);
       if (check && !(result as { screen?: boolean })?.screen)
-        this.refreshCapture = true;
+        this.refreshPermissions = true;
       return result;
     }
     return this.desktop.call<T>(request);

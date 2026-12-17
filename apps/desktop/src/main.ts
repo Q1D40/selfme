@@ -830,22 +830,6 @@ else {
               (screenLocked || !core.screenStateCurrent)
             )
               throw Error(COMPUTER_REQUIRES_UNLOCK);
-            if (command.type === "computer.permissions.open") {
-              if (screenLocked || !core.screenStateCurrent)
-                throw Error(COMPUTER_REQUIRES_UNLOCK);
-              if (
-                process.platform !== "darwin" ||
-                !core.cachedSnapshot()?.computerUse
-              )
-                throw Error("当前系统无法打开这项权限设置。");
-              const pane =
-                command.permission === "screen"
-                  ? "Privacy_ScreenCapture"
-                  : "Privacy_Accessibility";
-              await shell.openExternal(
-                `x-apple.systempreferences:com.apple.preference.security?${pane}`,
-              );
-            }
             pendingCommands++;
             let reply: Reply<CommandResult>;
             try {

@@ -67,7 +67,6 @@ export class CoreHost extends EventEmitter {
         ...process.env,
         SELFME_DATA_DIR: dataDirectory,
         SELFME_APP_LOCALE: appLocale,
-        SELFME_APP_VERSION: app.isPackaged ? app.getVersion() : "",
         SELFME_COMPUTER_HELPER: existsSync(helper) ? helper : "",
         SELFME_SCREEN_LOCKED: screen.locked ? "1" : "0",
         SELFME_PAUSE_TASKS_WHILE_LOCKED: screen.pauseTasks ? "1" : "0",

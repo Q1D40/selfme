@@ -7,7 +7,10 @@ import {
   ComputerDriverError,
   NativeComputerDriver,
 } from "../packages/engine/src/computer-driver.ts";
-import { computerUseCallSchema } from "../packages/contracts/src/computer-use.ts";
+import {
+  computerUseCallSchema,
+  computerUseCommands,
+} from "../packages/contracts/src/computer-use.ts";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { ComputerAccess } from "../packages/contracts/src/computer-use.ts";
@@ -16,7 +19,6 @@ import type {
   NativeApplicationProcess,
   NativeComputerRequest,
 } from "../packages/engine/src/computer-driver.ts";
-import { Store } from "../packages/engine/src/store.ts";
 import { ComputerUseService } from "../packages/engine/src/computer-use.ts";
 
 function fixture(platform: ComputerDriver["platform"]) {
@@ -46,7 +48,6 @@ function fixture(platform: ComputerDriver["platform"]) {
   return {
     permissions,
     calls,
-    driver,
     service: new ComputerUseService(driver, () => {}),
   };
 }
@@ -274,44 +275,147 @@ test("app launch and exit use one confirmation each, and only the original insta
   assert.equal(live.instance, "started-at-2");
 });
 
-test("settings use native permission requests without a task and reset only on an explicit, single scoped retry", async (t) => {
+test("settings and the task card have one scoped macOS permission action", () => {
+  const action = { type: "computer.permissions.request", permission: "screen" };
+  const accepts = (x: unknown) =>
+    computerUseCommands.some((c) => c.safeParse(x).success);
+  assert.equal(accepts(action), true);
+  assert.equal(accepts({ ...action, retry: true }), false);
+  assert.equal(accepts({ ...action, bundle: "other.app" }), false);
+  assert.equal(accepts({ ...action, permission: "microphone" }), false);
+});
+
+test("each intentional Enable cleans just that item once and asks, with no history or second click", async (t) => {
   for (const p of ["input", "screen"] as const) {
     const { service, calls, permissions } = fixture("darwin");
     t.after(() => service.close());
+    const other = p === "screen" ? "input" : "screen";
+    permissions[other] = true;
     await service.refresh();
-    await assert.rejects(service.requestPermission(p, true), /状态已变化/);
-    await service.requestPermission(p, false);
-    assert.equal(service.view().permissionRequests?.[p], "requested");
-    await service.refresh();
+    assert.deepEqual(calls, [{ operation: "permissions" }]);
+    const flow = [
+      { operation: "resetPermission", permission: p },
+      { operation: "requestPermission", permission: p },
+    ];
+    const requests = () => calls.filter((c) => c.operation !== "permissions");
+    const first = service.requestPermission(p);
+    assert.equal(service.view().askingPermission, p);
     await Promise.all([
-      service.requestPermission(p, true),
-      service.requestPermission(p, true),
+      first,
+      service.requestPermission(p),
+      service.requestPermission(other),
     ]);
+    assert.equal(service.view().askingPermission, undefined);
+    assert.deepEqual(requests(), flow);
+    assert.equal(service.view().permissions[other], "granted");
     await service.refresh();
-    assert.equal(service.view().permissionRequests?.[p], "retried");
-    await assert.rejects(service.requestPermission(p, true), /状态已变化/);
-    assert.deepEqual(
-      calls.filter((c) => c.operation !== "permissions"),
-      [
-        { operation: "requestPermission", permission: p },
-        { operation: "resetPermission", permission: p },
-        { operation: "requestPermission", permission: p },
-      ],
-    );
+    assert.deepEqual(requests(), flow);
+    await service.requestPermission(p);
+    assert.deepEqual(requests(), [...flow, ...flow]);
     assert.equal(service.view().session, null);
     permissions[p] = true;
     await service.refresh();
-    await service.requestPermission(p, true);
-    assert.equal(service.view().permissionRequests?.[p], undefined);
-    assert.equal(
-      calls.filter((c) => c.operation === "resetPermission").length,
-      1,
-    );
+    await service.requestPermission(p);
+    assert.deepEqual(requests(), [...flow, ...flow]);
   }
 });
-test("focus checks do not queue behind a native prompt and reset refusal never loops", async (t) => {
+
+test("while a system prompt is open, focus checks and repeated clicks cannot queue another reset", async (t) => {
   const waiting = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
+  const calls: string[] = [];
+  let granted = false;
+  const service = new ComputerUseService(
+    {
+      platform: "darwin",
+      async call<T>(request: NativeComputerRequest): Promise<T> {
+        calls.push(request.operation);
+        if (request.operation === "permissions")
+          return { screen: granted, input: false } as T;
+        if (request.operation === "resetPermission") return false as T;
+        assert.equal(request.operation, "requestPermission");
+        waiting.resolve();
+        await release.promise;
+        granted = true;
+        return true as T;
+      },
+      close() {},
+    },
+    () => {},
+  );
+  t.after(() => service.close());
+  const prompt = service.requestPermission("screen");
+  await waiting.promise;
+  await Promise.all([
+    service.refresh(),
+    service.refresh(),
+    service.requestPermission("input"),
+  ]);
+  assert.deepEqual(calls, [
+    "permissions",
+    "resetPermission",
+    "requestPermission",
+  ]);
+  release.resolve();
+  await prompt;
+  assert.equal(service.view().permissions.screen, "granted");
+  assert.deepEqual(calls, [
+    "permissions",
+    "resetPermission",
+    "requestPermission",
+    "permissions",
+  ]);
+});
+
+test("an unavailable reset still allows a fresh request and never retries by itself", async (t) => {
+  const calls: string[] = [];
+  let granted = false;
+  const service = new ComputerUseService(
+    {
+      platform: "darwin",
+      async call<T>(request: NativeComputerRequest): Promise<T> {
+        calls.push(request.operation);
+        if (request.operation === "permissions")
+          return { screen: true, input: granted } as T;
+        return false as T;
+      },
+      close() {},
+    },
+    () => {},
+  );
+  t.after(() => service.close());
+  await assert.rejects(
+    service.requestPermission("input"),
+    /系统设置.*辅助功能/,
+  );
+  granted = true;
+  await service.refresh();
+  assert.equal(service.view().permissions.input, "granted");
+  assert.deepEqual(
+    calls.filter((c) => c !== "permissions"),
+    ["resetPermission", "requestPermission"],
+  );
+});
+test("a grant received since the last check, a lock, and Windows never trigger a reset", async (t) => {
+  const { service, calls, permissions } = fixture("darwin");
+  t.after(() => service.close());
+  await service.refresh();
+  permissions.input = true;
+  await service.requestPermission("input");
+  assert.equal(service.view().permissions.input, "granted");
+  assert.ok(calls.every((c) => c.operation === "permissions"));
+  await service.setScreenLocked(true);
+  await assert.rejects(service.requestPermission("screen"), /解锁/);
+  assert.ok(calls.every((c) => c.operation === "permissions"));
+  const win = fixture("win32");
+  t.after(() => win.service.close());
+  await assert.rejects(win.service.requestPermission("screen"));
+  assert.deepEqual(win.calls, []);
+});
+
+test("locking while an explicit reset is in progress cancels the following prompt", async (t) => {
+  const started = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
   const calls: string[] = [];
   const service = new ComputerUseService(
     {
@@ -320,51 +424,44 @@ test("focus checks do not queue behind a native prompt and reset refusal never l
         calls.push(request.operation);
         if (request.operation === "permissions")
           return { screen: false, input: false } as T;
-        if (request.operation === "resetPermission")
-          throw Error("reset refused");
-        assert.equal(request.operation, "requestPermission");
-        waiting.resolve();
-        await release.promise;
-        return false as T;
+        assert.equal(request.operation, "resetPermission");
+        started.resolve();
+        await finish.promise;
+        return true as T;
       },
       close() {},
     },
     () => {},
   );
   t.after(() => service.close());
-  const prompt = service.requestPermission("screen", false);
-  await waiting.promise;
-  await Promise.all([service.refresh(), service.refresh()]);
-  assert.deepEqual(calls, ["permissions", "requestPermission"]);
-  release.resolve();
-  await prompt;
-  assert.deepEqual(calls, ["permissions", "requestPermission", "permissions"]);
-  await assert.rejects(
-    service.requestPermission("screen", true),
-    /reset refused/,
-  );
-  assert.equal(service.view().permissionRequests?.screen, "retried");
-  await service.refresh();
-  await assert.rejects(service.requestPermission("screen", true), /状态已变化/);
-  assert.equal(calls.filter((c) => c === "resetPermission").length, 1);
+  const enable = service.requestPermission("input");
+  await started.promise;
+  await service.setScreenLocked(true);
+  finish.resolve();
+  await enable;
+  assert.equal(service.view().askingPermission, undefined);
+  assert.deepEqual(calls, ["permissions", "resetPermission"]);
 });
 
-test("a stale retry cannot revoke a recent grant, request while locked or reset Windows", async (t) => {
+test("automatic task prompts never reset, an explicit card action can reopen the request", async (t) => {
   const { service, calls, permissions } = fixture("darwin");
   t.after(() => service.close());
-  await service.requestPermission("input", false);
-  permissions.input = true;
-  await service.requestPermission("input", true);
-  assert.equal(
-    calls.filter((c) => c.operation === "resetPermission").length,
-    0,
+  void requestWindow(service, "observe");
+  await service.refresh();
+  await service.refresh();
+  await service.requestPermission("screen");
+  await service.refresh();
+  assert.deepEqual(
+    calls.filter((c) => c.operation !== "permissions"),
+    [
+      { operation: "requestPermission", permission: "screen" },
+      { operation: "resetPermission", permission: "screen" },
+      { operation: "requestPermission", permission: "screen" },
+    ],
   );
-  await service.setScreenLocked(true);
-  await assert.rejects(service.requestPermission("screen", false), /解锁/);
-  const win = fixture("win32");
-  t.after(() => win.service.close());
-  await assert.rejects(win.service.requestPermission("screen", false));
-  assert.deepEqual(win.calls, []);
+  permissions.screen = true;
+  await service.refresh();
+  assert.equal(service.view().session?.state, "confirm");
 });
 
 test("protected targets stop before requesting permissions, and missing session IDs get actionable guidance", async (t) => {
@@ -500,21 +597,20 @@ test("unlock refreshes permissions without applying a check from before the lock
 test("a delayed macOS grant updates settings without another request or reset", async (t) => {
   const { service, permissions, calls } = fixture("darwin");
   t.after(() => service.close());
-  await service.requestPermission("screen", false);
-  await service.requestPermission("screen", true);
+  await service.requestPermission("screen");
   assert.equal(service.view().permissions.screen, "required");
   permissions.screen = true;
   await delay(700);
   assert.equal(service.view().permissions.screen, "granted");
-  assert.equal(service.view().permissionRequests?.screen, undefined);
+  assert.equal(service.view().askingPermission, undefined);
   assert.deepEqual(
     calls.filter((c) => c.operation !== "permissions").map((c) => c.operation),
-    ["requestPermission", "resetPermission", "requestPermission"],
+    ["resetPermission", "requestPermission"],
   );
 });
 
 test(
-  "Mac capture retry refreshes the process while preserving application launch tickets",
+  "Mac permission requests refresh both helpers without losing application launch tickets",
   { skip: process.platform === "win32" },
   async (t) => {
     const directory = await mkdtemp(path.join(tmpdir(), "selfme-probe-"));
@@ -554,6 +650,20 @@ lines.on("line", message=>{
     const last = await probe();
     assert.equal(
       new Set([first.pid, reset.pid, request.pid, last.pid]).size,
+      4,
+    );
+    const inputReset = await driver.call<{ pid: number }>({
+      operation: "resetPermission",
+      permission: "input",
+    });
+    const inputRequest = await driver.call<{ pid: number }>({
+      operation: "requestPermission",
+      permission: "input",
+    });
+    const afterInput = await probe();
+    assert.equal(
+      new Set([last.pid, inputReset.pid, inputRequest.pid, afterInput.pid])
+        .size,
       4,
     );
     const launched = await driver.call<{ pid: number; ticket: string }>({
@@ -988,37 +1098,3 @@ for (const platform of ["darwin", "win32"] as const) {
     },
   );
 }
-
-test("an upgraded installation offers a single scoped repair only for previously granted permissions", async (t) => {
-  const store = new Store(":memory:");
-  t.after(() => store.close());
-  const first = store.computerGrantHistory("1");
-  first.record("screen", true);
-  first.record("input", true);
-  assert.equal(store.computerGrantHistory("1").previous("screen"), false);
-  const { driver, permissions, calls } = fixture("darwin");
-  const service = new ComputerUseService(
-    driver,
-    () => {},
-    store.computerGrantHistory("2"),
-  );
-  t.after(() => service.close());
-  await service.refresh();
-  assert.deepEqual(service.view().permissionRequests, {
-    screen: "requested",
-    input: "requested",
-  });
-  assert.ok(calls.every((c) => c.operation === "permissions"));
-  permissions.input = true;
-  await service.requestPermission("input", true);
-  await service.requestPermission("screen", true);
-  assert.deepEqual(
-    calls.filter((c) => c.operation !== "permissions"),
-    [
-      { operation: "resetPermission", permission: "screen" },
-      { operation: "requestPermission", permission: "screen" },
-    ],
-  );
-  assert.equal(store.computerGrantHistory("2").previous("screen"), false);
-  assert.equal(store.computerGrantHistory("3").previous("input"), true);
-});

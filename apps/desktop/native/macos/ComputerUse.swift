@@ -759,14 +759,16 @@ private struct ComputerUse {
       guard root.pathExtension == "app",
         helper.path == root.appendingPathComponent("Contents/Resources/computer-use/SelfMeComputerUse").path,
         let identifier = Bundle(url: root)?.bundleIdentifier, isSelfMe(identifier)
-      else { throw ControlFailure("permission", "请在系统设置中移除此应用的旧权限记录，再重新授权。") }
+      else { return false }
       let service: String
       switch request["permission"] as? String {
       case "screen":
         if CGPreflightScreenCaptureAccess() { return true }
         service = "ScreenCapture"
       case "input":
-        if AXIsProcessTrusted() && CGPreflightPostEventAccess() { return true }
+        // Never remove working Accessibility access when only posting
+        // events still needs approval. requestPermission handles that step.
+        if AXIsProcessTrusted() { return true }
         service = "Accessibility"
       default:
         throw ControlFailure("permission", "当前系统无法打开这项权限设置。")
@@ -781,8 +783,8 @@ private struct ComputerUse {
         try reset.run()
         reset.waitUntilExit()
         if reset.terminationStatus == 0 { return true }
-      } catch { /* Keep the manual recovery path available. */ }
-      throw ControlFailure("permission", "请在系统设置中移除此应用的旧权限记录，再重新授权。")
+      } catch { /* A fresh permission request may still work. */ }
+      return false
     }
     if operation == "requestPermission" {
       switch request["permission"] as? String {

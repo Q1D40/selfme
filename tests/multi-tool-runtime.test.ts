@@ -8257,9 +8257,6 @@ test("ordinary resume carries confirmed clicks and browser preference across all
       });
       await until(() => job.run().status === "paused");
       await action.catch(() => {});
-      const history = f.store.computerGrantHistory("new");
-      assert.ok(history.previous("input"));
-      assert.ok(history.previous("screen"));
       const done = counter.clicks.length;
       assert.ok(done >= 1 && done < 8);
       await f.runtime.command({

@@ -75,9 +75,7 @@ export interface ComputerUseView {
   platform: "darwin" | "win32";
   screenLocked?: boolean;
   permissions: Record<ComputerPermission, ComputerPermissionState>;
-  permissionRequests?: Partial<
-    Record<ComputerPermission, "asking" | "requested" | "retried">
-  >;
+  askingPermission?: ComputerPermission;
   session: ComputerSessionView | null;
   pointer: ComputerPointer | null;
   error?: string;
@@ -109,15 +107,8 @@ export const computerUseCommands = [
   z.object({ type: z.literal("computer.permissions.refresh") }).strict(),
   z
     .object({
-      type: z.literal("computer.permissions.open"),
-      permission: computerPermission,
-    })
-    .strict(),
-  z
-    .object({
       type: z.literal("computer.permissions.request"),
       permission: computerPermission,
-      retry: z.boolean(),
     })
     .strict(),
   computerSessionCommand,

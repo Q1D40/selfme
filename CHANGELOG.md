@@ -4,6 +4,10 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
+## [0.1.7](https://github.com/Q1D40/selfme/releases/tag/v0.1.7)
+
+- **macOS 电脑操作**　在设置或任务中，点「开启」即可申请缺少的权限。升级后如果系统开关已打开但权限仍未生效，SelfMe 会在你点击时尝试清理当前应用的该项旧记录，再向系统申请。回到应用后自动复查。
+
 ## [0.1.6](https://github.com/Q1D40/selfme/releases/tag/v0.1.6)
 
 - **电脑操作**　窗口面板会显示正在查看、等待下一步和本组点击进度。继续被打断的连续点击时，SelfMe 会提供已确认的次数，便于工具核对后再操作。
@@ -66,6 +70,10 @@
 ## English
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### [0.1.7](https://github.com/Q1D40/selfme/releases/tag/v0.1.7)
+
+- **Computer Use on macOS**　Select **Enable** in Settings or a task to request missing access. If a permission has stopped working after an update, SelfMe tries to clear the stale entry for that permission before asking macOS again. The status refreshes when you return.
 
 ### [0.1.6](https://github.com/Q1D40/selfme/releases/tag/v0.1.6)
 

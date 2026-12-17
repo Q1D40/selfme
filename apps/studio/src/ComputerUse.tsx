@@ -9,36 +9,49 @@ import type {
 } from "../../../packages/contracts/src/computer-use.ts";
 import { DesignIcon } from "./DesignIcon.tsx";
 import { SettingSelect } from "./SettingSelect.tsx";
-import { useT } from "./localization.tsx";
+import { useLocale, useT } from "./localization.tsx";
 import "./computer-use.css";
 
 type Command = (value: RendererCommand) => Promise<unknown>;
 const labels = { screen: "屏幕录制", input: "辅助功能" } as const;
 const permissionState = {
   checking: "正在检查…",
-  granted: "已授权",
+  granted: "已开启",
   required: "需要授权",
   unavailable: "暂不可用",
 } as const;
 
-function useComputerCommand(command: Command) {
+function useComputerCommand(command: Command, view?: ComputerUseView) {
   const lock = useRef(false);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState<{
+    message: string;
+    permission?: ComputerPermission;
+  }>();
   async function send(value: RendererCommand) {
     if (lock.current) return;
     lock.current = true;
     setPending(true);
-    setError("");
+    setFailure(undefined);
     try {
       await command(value);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setFailure({
+        message: cause instanceof Error ? cause.message : String(cause),
+        permission:
+          value.type === "computer.permissions.request"
+            ? value.permission
+            : undefined,
+      });
     } finally {
       lock.current = false;
       setPending(false);
     }
   }
+  const error =
+    failure?.permission && view?.permissions[failure.permission] === "granted"
+      ? undefined
+      : failure?.message;
   return { pending, error, send };
 }
 
@@ -56,47 +69,22 @@ function ComputerPermissionButton({
   className: string;
 }) {
   const tr = useT();
-  const state = view.permissionRequests?.[permission];
-  const retry = state === "requested";
-  const disabled =
-    pending ||
-    view.screenLocked ||
-    Object.values(view.permissionRequests ?? {}).includes("asking");
-  const label = tr(
-    state === "asking" ? "正在请求…" : retry ? "重新授权" : "请求授权",
-  );
+  const locale = useLocale();
+  const asking = view.askingPermission === permission;
+  const label = asking ? tr("正在开启…") : locale === "en" ? "Enable" : "开启";
   return (
-    <>
-      {state && state !== "asking" && (
-        <button
-          type="button"
-          className="text-button"
-          disabled={disabled}
-          aria-label={tr("打开{0}设置", tr(labels[permission]))}
-          onClick={() =>
-            void send({ type: "computer.permissions.open", permission })
-          }
-        >
-          {tr("打开系统设置")}
-        </button>
-      )}
-      <button
-        type="button"
-        className={className}
-        disabled={disabled}
-        aria-label={label + " · " + tr(labels[permission])}
-        title={
-          retry
-            ? tr("清除此应用的这项旧授权记录，再向 macOS 请求授权。")
-            : undefined
-        }
-        onClick={() =>
-          void send({ type: "computer.permissions.request", permission, retry })
-        }
-      >
-        {label}
-      </button>
-    </>
+    <button
+      type="button"
+      className={className}
+      disabled={pending || view.screenLocked || !!view.askingPermission}
+      aria-busy={asking}
+      aria-label={label + " · " + tr(labels[permission])}
+      onClick={() =>
+        void send({ type: "computer.permissions.request", permission })
+      }
+    >
+      {label}
+    </button>
   );
 }
 
@@ -108,7 +96,7 @@ export function ComputerSettings({
   command: Command;
 }) {
   const tr = useT();
-  const { pending, error, send } = useComputerCommand(command);
+  const { pending, error, send } = useComputerCommand(command, view);
   return (
     <section
       className="settings-group computer-settings"
@@ -136,67 +124,48 @@ export function ComputerSettings({
                           : "在你确认后操作目标窗口。",
                       )}
                     </p>
-                    {state === "required" &&
-                      view.permissionRequests?.[permission] === "requested" && (
-                        <p className="ui-hint computer-recovery">
-                          {tr(
-                            "若已开启仍无效，重新授权会先清除此应用的这项旧记录。",
-                          )}
-                        </p>
-                      )}
-                    {state === "required" &&
-                      view.permissionRequests?.[permission] === "retried" && (
-                        <p className="ui-hint computer-recovery">
-                          {tr(
-                            "开启后会自动检查。若仍未生效，请按系统提示退出并重新打开 SelfMe。",
-                          )}
-                        </p>
-                      )}
                   </div>
-                  <div className="computer-permission-state" data-state={state}>
-                    <span>
-                      {tr(
-                        view.platform === "win32" && state === "granted"
-                          ? "可用"
-                          : permissionState[state],
-                      )}
-                    </span>
-                    {state === "required" && view.platform === "darwin" && (
+                  <div
+                    className="computer-permission-state"
+                    data-state={state}
+                    aria-live="polite"
+                  >
+                    {state === "required" && view.platform === "darwin" ? (
                       <ComputerPermissionButton
                         view={view}
                         permission={permission}
                         pending={pending}
                         send={send}
-                        className="ui-button ui-button--ghost ui-button--small"
+                        className="ui-button ui-button--outline ui-button--small"
                       />
+                    ) : (
+                      <span>
+                        {tr(
+                          view.platform === "win32" && state === "granted"
+                            ? "可用"
+                            : permissionState[state],
+                        )}
+                      </span>
                     )}
                   </div>
                 </div>
               );
             })}
           </div>
-          <div className="computer-settings-footer">
-            {view.platform === "darwin" &&
-              Object.values(view.permissions).includes("required") && (
-                <p className="ui-hint">
-                  {tr("使用独立浏览器窗口无需这两项权限。")}
-                </p>
-              )}
-            <button
-              type="button"
-              className="text-button"
-              disabled={
-                pending ||
-                view.screenLocked ||
-                Object.values(view.permissionRequests ?? {}).includes("asking")
-              }
-              onClick={() =>
-                void send({ type: "computer.permissions.refresh" })
-              }
-            >
-              {tr("检查权限")}
-            </button>
-          </div>
+          {view.platform === "win32" && (
+            <div className="computer-settings-footer">
+              <button
+                type="button"
+                className="text-button"
+                disabled={pending || view.screenLocked}
+                onClick={() =>
+                  void send({ type: "computer.permissions.refresh" })
+                }
+              >
+                {tr("检查权限")}
+              </button>
+            </div>
+          )}
         </>
       ) : (
         <p className="ui-hint">{tr("当前应用无法使用电脑操作。")}</p>
@@ -244,7 +213,7 @@ export function ComputerSession({
   command: Command;
 }) {
   const tr = useT();
-  const { pending, error, send } = useComputerCommand(command);
+  const { pending, error, send } = useComputerCommand(command, view);
   const [selected, setSelected] = useState("");
   const { state, access } = session;
   const activity =
@@ -335,11 +304,7 @@ export function ComputerSession({
       )
     : state === "permission"
       ? required
-        ? tr(
-            "授予{0}权限后，回来确认「{1}」窗口。",
-            tr(labels[required]),
-            target,
-          )
+        ? tr("开启{0}后，确认「{1}」窗口。", tr(labels[required]), target)
         : tr("正在核对「{0}」所需的权限。", target)
       : state === "confirm" ||
           (state === "launch" && !session.applicationAction)

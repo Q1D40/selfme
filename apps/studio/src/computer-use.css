@@ -1,61 +1,19 @@
-.computer-settings {
-  container-type: inline-size;
-}
-@container (max-width: 405px) {
-  .computer-settings
-    .ui-setting-row:has(.computer-recovery)
-    .computer-permission-state {
-    width: 100%;
-    row-gap: 4px;
-  }
-  .computer-settings
-    .ui-setting-row:has(.computer-recovery)
-    .computer-permission-state
-    > span {
-    flex: 1 0 100%;
-    text-align: right;
-  }
-}
-.computer-settings .computer-recovery {
-  margin-top: 6px;
-  max-width: 44ch;
-  text-wrap: pretty;
-}
-.computer-settings .ui-setting-row:has(.computer-recovery) {
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.computer-settings .ui-setting-row:has(.computer-recovery) > div:first-child {
-  flex: 1 1 230px;
-}
-.computer-settings .computer-permission-state {
-  margin-left: auto;
-}
 .computer-permission-state {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px 12px;
+  margin-left: auto;
+  flex-shrink: 0;
   color: var(--color-muted);
   font-size: 12px;
 }
-.computer-permission-state[data-state="granted"] > span {
-  color: var(--color-text);
+.computer-permission-state[data-state="granted"] {
+  color: var(--color-success);
 }
 .computer-settings-footer {
   display: flex;
-  align-items: center;
   justify-content: flex-end;
-  gap: 12px;
   padding: 8px 2px 0;
-}
-.computer-settings-footer .ui-hint {
-  margin: 0 auto 0 0;
-  min-width: 0;
-}
-.computer-settings-footer button {
-  flex-shrink: 0;
 }
 .computer-session {
   display: flex;
