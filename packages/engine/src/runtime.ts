@@ -416,12 +416,13 @@ interface LiveRun {
   agentMessageIds: string[];
   computer?: {
     turnId: string;
-    state: "working" | "unverified" | "verified" | "unavailable";
+    state: "working" | "unverified" | "verified" | "unavailable" | "browser";
     windowBound?: boolean;
     notes: Set<string>;
     repeat?: ComputerRepeatWork;
   };
   computerDeniedTurn?: string;
+  independentBrowserTurn?: string;
 }
 type RunPauseCause =
   | { kind: "computer"; reason: string; reuseWindow: boolean }
@@ -12512,9 +12513,12 @@ export class Runtime extends EventEmitter {
       context.computer.state !== "verified"
     ) {
       const unavailable = context.computer.state === "unavailable";
-      const reason = unavailable
-        ? "尚未连接到目标窗口。请将窗口切到前台后继续。"
-        : "电脑操作的结果还未核对。";
+      const reason =
+        context.computer.state === "browser"
+          ? "已选择独立窗口，尚未确认页面已打开。请核对后继续。"
+          : unavailable
+            ? "尚未连接到目标窗口。请将窗口切到前台后继续。"
+            : "电脑操作的结果还未核对。";
       this.change(
         runId,
         unavailable
@@ -12761,7 +12765,9 @@ export class Runtime extends EventEmitter {
     }
     if (
       nativeComputerPermission(request) &&
-      this.computerUse?.ownsWindow(run.id)
+      (this.computerUse?.ownsWindow(run.id) ||
+        (!!context.independentBrowserTurn &&
+          context.independentBrowserTurn === context.turnId))
     ) {
       // A second, independent desktop controller must not inherit the
       // selected window's consent, or prompt in the middle of a gesture.
@@ -12773,7 +12779,18 @@ export class Runtime extends EventEmitter {
         this.client?.reject(request.id, "这项调用已不属于当前在途回合。");
         return;
       }
-      const args = request.params.arguments;
+      const rawArgs = request.params.arguments;
+      // Honor the explicit window choice even when an adapter defaults to
+      // headless mode. Never promote external-only links into controlled pages.
+      const args =
+        request.params.tool === "selfme_browser" &&
+        context.independentBrowserTurn === context.turnId &&
+        rawArgs &&
+        typeof rawArgs === "object" &&
+        "operation" in rawArgs &&
+        ["open", "search"].includes(String(rawArgs.operation))
+          ? { ...rawArgs, display: "window" }
+          : rawArgs;
       let invocation: CapabilityInvocation | undefined;
       let browserRecordId: string | undefined;
       const publicWebCall = request.params.tool === WEB_RESEARCH_TOOL.name;
@@ -12822,9 +12839,18 @@ export class Runtime extends EventEmitter {
                 request.id,
             ),
             ...(error ? { text: error } : {}),
-            ...(windowOperation && result
-              ? { verified: result.verified === true }
-              : {}),
+            ...(result?.windowTool === "selfme_browser"
+              ? {
+                  result: {
+                    structuredContent: {
+                      windowTool: "selfme_browser",
+                      display: "window",
+                    },
+                  },
+                }
+              : windowOperation && result
+                ? { verified: result.verified === true }
+                : {}),
             ...(result?.hover
               ? { result: { structuredContent: { hover: result.hover } } }
               : {}),
@@ -13131,6 +13157,17 @@ export class Runtime extends EventEmitter {
             );
           const operation = parsed.data;
           if (
+            context.independentBrowserTurn &&
+            context.independentBrowserTurn === context.turnId &&
+            ["open", "startApplication"].includes(operation.operation) &&
+            operation.application &&
+            this.browser.canOpenWindowFor(operation.application)
+          )
+            throw new ComputerDriverError(
+              "browser_selected",
+              "已选择独立窗口。请使用 selfme_browser 打开网页，无需再申请操作桌面。",
+            );
+          if (
             context.computerDeniedTurn === context.turnId ||
             [...context.pending.values()].some(nativeComputerPermission)
           )
@@ -13173,6 +13210,14 @@ export class Runtime extends EventEmitter {
               runId: run.id,
               allowControl: !this.readOnlyWork(run),
               scopeKey: this.computerScopeKey(run),
+              canOpenBrowserWindow: (application) =>
+                !computer?.windowBound &&
+                run.permissionSnapshot?.policy.sandbox.networkAccess !==
+                  false &&
+                this.runTools(run).some(
+                  (tool) => tool.name === "selfme_browser",
+                ) &&
+                this.browser.canOpenWindowFor(application),
               applicationScope: JSON.stringify([
                 run.conversationId ?? run.id,
                 run.executionEpoch ?? 0,
@@ -13225,7 +13270,14 @@ export class Runtime extends EventEmitter {
           );
           value = result.value;
           computerImage = result.image;
-          if (computer) {
+          if (
+            computer &&
+            result.value.windowTool === "selfme_browser" &&
+            !computer.windowBound
+          ) {
+            context.independentBrowserTurn = turnId;
+            computer.state = "browser";
+          } else if (computer) {
             if (
               operation.operation === "open" ||
               operation.operation === "observe"
@@ -13312,6 +13364,15 @@ export class Runtime extends EventEmitter {
               id: browserRecordId,
             },
           };
+          if (
+            !publicWebCall &&
+            context.computer?.turnId === context.turnId &&
+            context.computer?.state === "browser" &&
+            browserResult.value.pageId &&
+            browserResult.value.display === "window" &&
+            !browserResult.value.loadFailed
+          )
+            context.computer = undefined;
           // A successful page interaction supersedes a failed admission, never
           // an unverified action in an already authorized desktop window.
           if (

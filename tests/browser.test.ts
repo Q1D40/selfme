@@ -31,6 +31,7 @@ import {
 } from "../packages/engine/src/tool-content.ts";
 import {
   BrowserService,
+  BrowserTaskError,
   type BrowserScope,
 } from "../packages/engine/src/browser.ts";
 import { Store } from "../packages/engine/src/store.ts";
@@ -124,6 +125,135 @@ test("timed page hover verifies the same node without repeated input, cancels on
     active = false;
   }
   await pending;
+});
+
+test("page hover ignores observation, restarts after a blank click, and yields to input", async (t) => {
+  if (!installedBrowser()) return t.skip("No local Chromium browser");
+  const server = createServer((_request, response) => {
+    response.setHeader("Content-Type", "text/html");
+    response.end(`<button style="width:180px;height:60px" id="hold" onclick="this.textContent='Clicked'">Hold</button>
+      <button id="other">Take over</button><input id="text"> `);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const store = new Store(":memory:");
+  const browser = new BrowserService(store, () => {});
+  t.after(async () => {
+    await browser.close();
+    store.close();
+    server.close();
+  });
+  const s = scope();
+  const call = async (args: object) =>
+    (await browser.call(s, randomUUID(), args)).value;
+  const { pageId } = await call({
+    operation: "open",
+    display: "background",
+    url: `http://127.0.0.1:${(server.address() as { port: number }).port}/`,
+  });
+  const page = (
+    browser as unknown as {
+      pages: Map<string, { page: import("playwright-core").Page }>;
+    }
+  ).pages.get(String(pageId))!.page;
+  const hold = async (durationMs: number, disturb: () => Promise<void>) => {
+    const { revision } = await call({ operation: "read", pageId });
+    const ready = Promise.withResolvers<void>();
+    s.progress = () => ready.resolve();
+    const pending = call({
+      operation: "hover",
+      pageId,
+      revision,
+      durationMs,
+      target: { id: "hold" },
+    });
+    await Promise.race([
+      ready.promise,
+      pending.then(() => assert.fail("no hover")),
+    ]);
+    await disturb();
+    return pending;
+  };
+  const passive = await hold(350, async () => {
+    await page.mouse.move(22, 32);
+    await page.keyboard.press("Shift");
+  });
+  assert.deepEqual(passive.hover, {
+    durationMs: 350,
+    elapsedMs: 350,
+    completed: true,
+  });
+  const started = performance.now();
+  const restored = await hold(480, async () => {
+    await page.mouse.click(480, 250);
+    await assert.rejects(
+      call({ operation: "click", pageId, revision: 1, target: { id: "hold" } }),
+      { code: "hover_in_progress" },
+    );
+  });
+  assert.ok(performance.now() - started >= 830);
+  assert.deepEqual(restored.hover, {
+    durationMs: 480,
+    elapsedMs: 480,
+    completed: true,
+    restarts: 1,
+  });
+  assert.equal(await page.textContent("#hold"), "Hold");
+  await assert.rejects(
+    hold(1500, () => page.locator("#other").click()),
+    { code: "user_operating" },
+  );
+  await assert.rejects(
+    hold(1500, async () => {
+      await page.locator("#text").focus();
+      await page.keyboard.type("x");
+    }),
+    { code: "user_operating" },
+  );
+  const repeated = async () =>
+    call({
+      operation: "click",
+      pageId,
+      revision: (await call({ operation: "read", pageId })).revision,
+      target: { id: "other" },
+      repeat: { count: 2, intervalMs: 650 },
+    });
+  const readyForBlank = Promise.withResolvers<void>();
+  s.progress = () => readyForBlank.resolve();
+  const continueClicking = repeated();
+  await Promise.race([
+    readyForBlank.promise,
+    continueClicking.then(() => assert.fail("no clicks")),
+  ]);
+  await page.mouse.click(700, 450);
+  assert.equal(
+    ((await continueClicking).repeat as { completed: number }).completed,
+    2,
+  );
+  const readyForInput = Promise.withResolvers<void>();
+  s.progress = () => readyForInput.resolve();
+  const interrupted = assert.rejects(
+    repeated(),
+    (error) =>
+      error instanceof BrowserTaskError &&
+      error.code === "user_operating" &&
+      (error.details.repeat as { completed: number }).completed === 1,
+  );
+  await Promise.race([
+    readyForInput.promise,
+    interrupted.then(() => assert.fail("no clicks")),
+  ]);
+  await page.locator("#text").click();
+  await interrupted;
+  await assert.rejects(
+    hold(1500, async () => {
+      await page.mouse.move(400, 250);
+      await page.locator("#hold").evaluate((node) => {
+        (node as HTMLElement).style.visibility = "hidden";
+      });
+    }),
+    { code: "hover_interrupted" },
+  );
 });
 
 test("delivered app starts from a private source copy and keeps the same result through restart", async (t) => {

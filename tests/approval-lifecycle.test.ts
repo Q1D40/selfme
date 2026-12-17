@@ -32,7 +32,10 @@ class ApprovalFixture extends CodexRPC {
   malformedTurn = false;
   responses = new Map<string, any>();
   turns = new Map<string, { id: string; status: string; items: [] }>();
-  constructor(readonly tool: AgentToolId) {
+  constructor(
+    readonly tool: AgentToolId,
+    readonly networkAccess = false,
+  ) {
     super(process.execPath, []);
   }
   override async connect() {}
@@ -54,7 +57,7 @@ class ApprovalFixture extends CodexRPC {
             sandbox: {
               type: "workspaceWrite",
               writableRoots: [],
-              networkAccess: false,
+              networkAccess: this.networkAccess,
             },
             approvalPolicy: "on-request",
             approvalsReviewer: "user",
@@ -566,6 +569,118 @@ const computerStops = [
   { tool: "codex" as const, reason: "pause" },
   ...AGENT_TOOL_IDS.map((tool) => ({ tool, reason: "screen lock" })),
 ];
+for (const tool of AGENT_TOOL_IDS) {
+  test(
+    tool +
+      ": dedicated window choice survives a background default and does not authorize a desktop",
+    async (t) => {
+      const root = await realpath(
+        await mkdtemp(path.join(os.tmpdir(), "selfme-window-choice-")),
+      );
+      const client = new ApprovalFixture(tool, true);
+      const runtime = new Runtime(new Store(":memory:"), {
+        workspaceRoot: path.join(root, "workspaces"),
+        browser: { executablePath: path.join(root, "Google Chrome") },
+        computer: {
+          platform: "darwin",
+          close() {},
+          async call<T>(req: NativeComputerRequest) {
+            if (req.operation === "permissions")
+              return { screen: true, input: true } as T;
+            if (req.operation === "list")
+              return [
+                {
+                  id: "existing",
+                  application: "Chrome",
+                  title: "Personal",
+                  pid: 100,
+                  bounds: { x: 1, y: 1, width: 440, height: 320 },
+                },
+              ] as T;
+            assert.fail("unexpected desktop action: " + req.operation);
+          },
+        },
+        [tool === "codex" ? "client" : tool + "Client"]: client,
+        [tool === "codex" ? "toolInfo" : tool + "ToolInfo"]: {
+          path: process.execPath,
+          version: "fixture",
+        },
+      });
+      t.after(async () => {
+        await runtime.close();
+        await rm(root, { recursive: true, force: true });
+      });
+      const pages: unknown[] = [];
+      runtime.browser.call = async (_scope, _id, args) => {
+        pages.push(args);
+        return { value: { pageId: "fixture", display: "window", revision: 1 } };
+      };
+      const { projectId } = await runtime.command({
+        type: "project.add",
+        path: root,
+      });
+      const { runId } = await runtime.command({
+        type: "conversation.start",
+        projectId,
+        toolId: tool,
+        text: "Open a new browser page.",
+        commandId: randomUUID(),
+      });
+      const current = () =>
+        runtime.snapshot().runs.find((r) => r.id === runId)!;
+      await until(() => !!current()?.turnId);
+      const { threadId, turnId } = current();
+      const invoke = (id: string, tool: string, args: object) =>
+        client.emit("request", {
+          id,
+          method: "item/tool/call",
+          params: { threadId, turnId, tool, itemId: id, arguments: args },
+        });
+      const read = async (id: string) => {
+        await until(() => client.responses.has(id));
+        return JSON.parse(client.responses.get(id).contentItems[0].text);
+      };
+      const open = {
+        operation: "open",
+        application: "Chrome",
+        access: "control",
+        launch: true,
+      };
+      invoke("choose", "selfme_computer", open);
+      await until(
+        () => runtime.computerUse?.view().session?.state === "confirm",
+      );
+      const session = runtime.computerUse!.view().session!;
+      assert.equal(session.browserAlternative, true);
+      await runtime.command({
+        type: "computer.session.control",
+        action: "browser",
+        runId: runId!,
+        sessionId: session.id,
+        revision: session.revision,
+      });
+      const selected = await read("choose");
+      assert.equal(selected.windowTool, "selfme_browser");
+      assert.equal(selected.desktopAccess, false);
+      assert.equal(runtime.computerUse!.view().session, null);
+      assert.deepEqual(pages, []);
+      invoke("retry", "selfme_computer", open);
+      assert.equal((await read("retry")).code, "browser_selected");
+      const page = {
+        operation: "open",
+        url: "https://example.org/",
+        display: "background",
+      };
+      invoke("web", "selfme_browser", page);
+      assert.equal((await read("web")).display, "window");
+      assert.deepEqual(pages, [{ ...page, display: "window" }]);
+      assert.equal(runtime.computerUse!.view().session, null);
+      client.finish(threadId!, "completed");
+      await until(() => current().status !== "running");
+      assert.notEqual(current().status, "paused");
+    },
+  );
+}
 for (const { tool, reason } of computerStops) {
   test(`${tool}: ${reason} drains computer input, explicit resume rebinds, and final results need evidence`, async () => {
     const root = await realpath(

@@ -60,6 +60,7 @@ export interface NativeComputerObservation {
 export interface NativeComputerResult {
   point?: { x: number; y: number };
   pointerVisible?: boolean;
+  inputStamp?: string;
   verified?: boolean;
 }
 export type NativeComputerRequest =
@@ -101,6 +102,7 @@ export type NativeComputerRequest =
       window: NativeComputerWindow;
       checkFocus: boolean;
       trackPointer?: boolean;
+      inputStamp?: string;
       element?: NativeComputerElement;
       pointer?: { x: number; y: number };
     }

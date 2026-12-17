@@ -31,6 +31,7 @@ export interface ComputerOwner {
   runId: string;
   alive(): boolean;
   allowControl: boolean;
+  canOpenBrowserWindow?(application: string): boolean;
   scopeKey?: string;
   applicationScope?: string;
   interrupt?(reason: string, reuseWindow: boolean): Promise<void>;
@@ -72,6 +73,7 @@ interface HoverProgress {
   durationMs: number;
   elapsedMs: number;
   completed: boolean;
+  restarts?: number;
 }
 class HoverStopped extends ComputerDriverError {
   constructor(
@@ -104,7 +106,9 @@ interface Session {
   observation?: Observation;
   busy: boolean;
   focusMisses?: number;
+  windowMisses?: number;
   repeating?: AbortController;
+  repeatInputStamp?: string;
   repeated?: true;
   hovering?: AbortController;
   hover?: HoverProgress;
@@ -428,6 +432,10 @@ export class ComputerUseService {
         this.transition(session, "launch");
         return;
       }
+      if (session.view.browserAlternative) {
+        this.offerWindows(session, []);
+        return;
+      }
       this.end(
         session,
         new ComputerDriverError(
@@ -458,6 +466,7 @@ export class ComputerUseService {
     )
       return;
     if (!this.hasPermission(session.view.access)) {
+      if (session.view.browserAlternative) return;
       if (this.driver.platform === "win32")
         this.end(
           session,
@@ -680,7 +689,22 @@ export class ComputerUseService {
         session.view.state === "active" &&
         error instanceof ComputerDriverError
       ) {
-        if (error.code === "foreground_required") {
+        if (
+          error.code === "window_changed" ||
+          error.code === "window_unstable"
+        ) {
+          session.observation = undefined;
+          this.clearPointer();
+          session.windowMisses = (session.windowMisses ?? 0) + 1;
+          if (session.windowMisses >= 2 || error.code === "window_unstable") {
+            session.windowMisses = 0;
+            await this.interrupt(
+              session,
+              "paused",
+              "暂时无法确认所选窗口。请将它显示在桌面上，等窗口稳定后继续。",
+            );
+          }
+        } else if (error.code === "foreground_required") {
           this.clearPointer();
           session.observation = undefined;
           this.transition(session, "foreground", error.message);
@@ -799,7 +823,7 @@ export class ComputerUseService {
           session.applicationRun?.id === call.applicationRunId) &&
         session.view.access === call.access &&
         session.title === call.window &&
-        session.canLaunch === canLaunch
+        (!!session.window || session.canLaunch === canLaunch)
       )
         return session.admission;
       throw Error("已有一个窗口操作会话。请先结束该会话。");
@@ -814,6 +838,12 @@ export class ComputerUseService {
       applicationRun: record,
       title: call.window,
       canLaunch,
+      browserAlternative:
+        call.access === "control" &&
+        !call.window &&
+        !record &&
+        !grant?.armed &&
+        owner.canOpenBrowserWindow?.(query) === true,
     });
     this.timer = setInterval(() => void this.checkFocus(), 180);
     this.timer.unref();
@@ -831,6 +861,7 @@ export class ComputerUseService {
       applicationAction?: ComputerSessionView["applicationAction"];
       title?: string;
       canLaunch?: boolean;
+      browserAlternative?: boolean;
     },
   ) {
     let accept!: Session["accept"], reject!: Session["reject"];
@@ -847,6 +878,7 @@ export class ComputerUseService {
         windows: [],
         access,
         applicationAction: options.applicationAction,
+        ...(options.browserAlternative ? { browserAlternative: true } : {}),
         state:
           options.applicationAction === "start"
             ? "launch"
@@ -886,6 +918,36 @@ export class ComputerUseService {
     )
       throw Error("电脑操作状态已经变化，请查看当前状态。");
     switch (command.action) {
+      case "browser": {
+        if (
+          !session.view.browserAlternative ||
+          session.window ||
+          !["permission", "confirm", "launch"].includes(session.view.state) ||
+          !session.owner.canOpenBrowserWindow?.(session.applicationQuery)
+        )
+          throw Error("独立窗口暂不可用，请重新确认浏览器。");
+        session.accept({
+          value: {
+            windowTool: "selfme_browser",
+            display: "window",
+            desktopAccess: false,
+            guidance:
+              "The user selected an independent visible browser with its own page pointer. No desktop window was authorized. Call selfme_browser open with display=window and the requested URL now. No further window choice or desktop tool. Verify the page action before reporting success.",
+          },
+        });
+        this.end(session, "已选择独立窗口。");
+        return;
+      }
+      case "desktop":
+        if (
+          !session.view.browserAlternative ||
+          session.view.state !== "permission"
+        )
+          throw Error("电脑操作状态已经变化，请查看当前状态。");
+        delete session.view.browserAlternative;
+        this.transition(session, "permission");
+        await this.resolveWindows(session);
+        return;
       case "end":
         if (session.owner.interrupt) {
           await this.interrupt(
@@ -916,6 +978,7 @@ export class ComputerUseService {
           !session.owner.allowControl
         )
           throw Error("当前没有等待确认的应用。");
+        delete session.view.browserAlternative;
         await this.launch(session);
         return;
       case "stop":
@@ -936,6 +999,7 @@ export class ComputerUseService {
             ? session.choices[0]
             : undefined;
         if (!choice) throw Error("请选择这次允许操作的窗口。");
+        delete session.view.browserAlternative;
         await this.bind(session, choice);
         return;
       }
@@ -1244,6 +1308,7 @@ export class ComputerUseService {
     screenshot: boolean,
   ): Promise<ComputerResult> {
     this.requireUnlocked();
+    session.observation = undefined;
     const result = await this.driver.call<NativeComputerObservation>({
       operation: "observe",
       window: session.window!,
@@ -1262,6 +1327,19 @@ export class ComputerUseService {
         "target_mismatch",
         "目标窗口已经变化。已停止操作，请重新确认目标。",
       );
+    if (screenshot && !result.png)
+      throw Error("这个窗口没有返回可读取的画面。");
+    session.window = result.window;
+    if (
+      session.view.window &&
+      session.view.window.title !== result.window.title
+    ) {
+      session.view.window = {
+        ...session.view.window,
+        title: result.window.title,
+      };
+      this.publish();
+    }
     const elements = new Map(
       result.elements.map((element, index) => [
         `control-${index + 1}`,
@@ -1275,8 +1353,7 @@ export class ComputerUseService {
       window: result.window,
       elements,
     };
-    if (screenshot && !result.png)
-      throw Error("这个窗口没有返回可读取的画面。");
+    session.windowMisses = 0;
     return {
       value: {
         sessionId: session.view.id,
@@ -1406,12 +1483,16 @@ export class ComputerUseService {
     // Never move back automatically if the user takes the mouse.
     let started: number | undefined;
     let previous: number | undefined;
+    let awaySince: number | undefined;
+    let inputStamp = result.inputStamp;
+    let takeover = false;
+    const deadline = performance.now() + durationMs * 2 + 30000;
     let reason = "悬停已中断，请重新确认目标位置。";
     try {
       if (!result.point) throw Error(reason);
       while (true) {
         await delay(
-          started === undefined
+          started === undefined && awaySince === undefined
             ? 65
             : Math.min(250, durationMs - progress.elapsedMs),
           undefined,
@@ -1422,28 +1503,64 @@ export class ComputerUseService {
         const state = await this.driver.call<{
           focused: boolean;
           pointerAtTarget?: boolean;
+          pointerVisible?: boolean;
+          targetChanged?: boolean;
+          userIntervened?: boolean;
+          inputStamp?: string;
         }>({
           operation: "state",
           window,
           checkFocus: true,
           trackPointer: true,
+          inputStamp,
           pointer: result.point,
           element,
         });
         this.assertRevision(session, revision);
         const now = performance.now();
+        inputStamp = state.focused ? state.inputStamp : undefined;
+        if (state.userIntervened) {
+          takeover = true;
+          reason = "你正在操作目标窗口，电脑操作已暂停。";
+          throw Error(reason);
+        }
+        if (state.targetChanged || now > deadline) throw Error(reason);
         if (
           !state.focused ||
           !state.pointerAtTarget ||
           (previous !== undefined && now - previous > 2000)
         ) {
-          if (!state.focused) reason = "目标窗口已失焦，电脑操作已暂停。";
-          else if (!state.pointerAtTarget)
-            reason = "鼠标已离开目标位置，悬停已暂停。";
-          throw Error(reason);
+          const message = !state.focused
+            ? "回到目标窗口并移回目标后，悬停会重新计时。"
+            : "鼠标回到目标后，悬停会重新计时。";
+          if (awaySince === undefined) {
+            awaySince = now;
+            started = undefined;
+            delete session.view.hoverUntil;
+            this.pointer = null;
+          }
+          previous = now;
+          if (session.view.reason !== message) {
+            session.view.reason = message;
+            this.publish();
+          }
+          if (now - awaySince >= 15000) {
+            reason = "未能恢复悬停，已暂停。请确认目标位置后继续。";
+            throw Error(reason);
+          }
+          continue;
         }
         previous = now;
         if (started === undefined) {
+          if (awaySince !== undefined) {
+            progress.restarts = (progress.restarts ?? 0) + 1;
+            awaySince = undefined;
+            session.view.reason = undefined;
+            this.pointer =
+              state.pointerVisible === false
+                ? null
+                : (this.pointerTarget ?? null);
+          }
           started = now;
           session.view.hoverUntil = Date.now() + durationMs;
           this.publish();
@@ -1470,7 +1587,7 @@ export class ComputerUseService {
         reason = session.view.reason ?? "悬停已中断，请重新确认目标位置。";
       else {
         if (error instanceof ComputerDriverError) reason = error.message;
-        await this.interrupt(session, "handoff", reason);
+        await this.interrupt(session, takeover ? "handoff" : "paused", reason);
       }
       throw new HoverStopped(reason, progress);
     } finally {
@@ -1571,6 +1688,7 @@ export class ComputerUseService {
           true,
         );
         waitingForClick = false;
+        session.repeatInputStamp = result.inputStamp;
         actions.push({ startedAtMs, completedAtMs: Date.now() });
         onProgress?.(progress());
         this.assertRevision(session, revision);
@@ -1609,6 +1727,7 @@ export class ComputerUseService {
           );
     } finally {
       session.repeating = undefined;
+      session.repeatInputStamp = undefined;
     }
   }
 
@@ -1682,27 +1801,50 @@ export class ComputerUseService {
     const revision = session.view.revision;
     try {
       const target = this.pointerTarget;
+      const samplingRepeat = !!(session.repeating && target);
+      const stamp = session.repeatInputStamp;
       const result = await this.driver.call<{
         focused: boolean;
         pointerVisible?: boolean;
         pointerAtTarget?: boolean;
+        inputStamp?: string;
+        userIntervened?: boolean;
       }>({
         operation: "state",
         window: session.window,
-        checkFocus: foreground,
-        ...(foreground && target?.mode === "hover"
-          ? { trackPointer: true }
+        checkFocus: foreground || samplingRepeat,
+        ...(samplingRepeat || (foreground && target?.mode === "hover")
+          ? { trackPointer: true, inputStamp: stamp }
           : {}),
         pointer: target && { x: target.x, y: target.y },
       });
       if (!this.current(session) || revision !== session.view.revision) return;
+      if (
+        samplingRepeat &&
+        session.repeating &&
+        target === this.pointerTarget
+      ) {
+        session.repeatInputStamp = result.focused
+          ? result.inputStamp
+          : undefined;
+        if (result.userIntervened) {
+          await this.interrupt(
+            session,
+            "handoff",
+            "你正在操作目标窗口，电脑操作已暂停。",
+          );
+          return;
+        }
+      }
+      if (session.busy && !session.repeating) return;
       if (
         target &&
         this.pointerTarget === target &&
         result.pointerVisible !== undefined
       ) {
         const visible =
-          result.pointerVisible && result.pointerAtTarget !== false
+          result.pointerVisible &&
+          (samplingRepeat || result.pointerAtTarget !== false)
             ? target
             : null;
         if (this.pointer !== visible) {
@@ -1713,10 +1855,14 @@ export class ComputerUseService {
       if (awaitingFocus) {
         if (result.focused && this.hasPermission(session.view.access))
           this.activate(session);
+      } else if (foreground && !result.focused && !session.busy) {
+        session.observation = undefined;
+        this.clearPointer();
+        this.transition(session, "resuming", "切换到目标窗口后继续。");
       } else if (foreground && !result.focused) {
         await this.interrupt(
           session,
-          "handoff",
+          "paused",
           "目标窗口已失焦，电脑操作已暂停。",
         );
       }

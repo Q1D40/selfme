@@ -87,6 +87,15 @@ private func processInstance(_ pid: pid_t) -> String? {
   }
 }
 
+// Only compare event counts while the granted window has focus. No event tap,
+// keystroke content, or additional Input Monitoring permission is involved.
+private func hoverInputStamp() -> String {
+  let keys = CGEventSource.counterForEventType(.combinedSessionState, eventType: .keyDown)
+  let left = CGEventSource.counterForEventType(.combinedSessionState, eventType: .leftMouseDown)
+  let right = CGEventSource.counterForEventType(.combinedSessionState, eventType: .rightMouseDown)
+  return "\(keys):\(left):\(right)"
+}
+
 private func describe(_ element: AXUIElement, path: [Int], window: CGRect) -> Object {
   let role = attribute(element, kAXRoleAttribute) as? String ?? "AXUnknown"
   let subrole = attribute(element, kAXSubroleAttribute) as? String
@@ -147,12 +156,14 @@ private struct Target {
       AXUIElementSetMessagingTimeout(ax, 0.35)
       axApp = ax
       let windows = attribute(ax, kAXWindowsAttribute) as? [AXUIElement] ?? []
-      let matching = windows.filter { candidate in
+      let boundsMatches = windows.filter { candidate in
         guard let bounds = axRect(candidate) else { return false }
         return matchesRect(rect, bounds, tolerance: 5)
-          && (currentTitle.isEmpty
-            || (attribute(candidate, kAXTitleAttribute) as? String) == currentTitle)
       }
+      // A browser may already have changed its tab title in AX while CG
+      // still reports the previous one. A tie must never pick a sibling.
+      let matching = boundsMatches.count <= 1 || currentTitle.isEmpty ? boundsMatches :
+        boundsMatches.filter { (attribute($0, kAXTitleAttribute) as? String) == currentTitle }
       axWindow = matching.count == 1 ? matching.first : nil
     } else {
       axApp = nil
@@ -182,6 +193,27 @@ private struct Target {
       let sample = CGPoint(x: point.x + x, y: point.y + y)
       return !rect.contains(sample) || hits(sample)
     }
+  }
+
+  func actionable(at point: CGPoint) -> Bool {
+    guard hits(point), let app = axApp, let window = axWindow else { return false }
+    var result: AXUIElement?
+    guard AXUIElementCopyElementAtPosition(app, Float(point.x), Float(point.y), &result) == .success,
+      var node = result else { return false }
+    var actionable = false
+    for _ in 0..<16 {
+      if CFEqual(node, window) { return actionable }
+      if attribute(node, kAXEnabledAttribute) as? Bool == false { return false }
+      let role = attribute(node, kAXRoleAttribute) as? String ?? ""
+      if ["AXButton", "AXLink", "AXMenuItem", "AXPopUpButton", "AXCheckBox", "AXRadioButton",
+        "AXTextField", "AXTextArea", "AXComboBox", "AXSlider", "AXSecureTextField"].contains(role) {
+        actionable = true
+      }
+      guard let parent = attribute(node, kAXParentAttribute),
+        CFGetTypeID(parent) == AXUIElementGetTypeID() else { return false }
+      node = parent as! AXUIElement
+    }
+    return false
   }
 
   var focused: Bool {
@@ -215,6 +247,22 @@ private struct Target {
       node = parent as! AXUIElement
     }
     return nil
+  }
+
+  // A freshly opened browser can have a focused window but no focused child.
+  // Only the two window-level shortcuts are meaningful in that state. Text
+  // and every control-specific keystroke still require the exact AX field.
+  func browserWindowShortcut(_ action: Object) -> Bool {
+    guard action["kind"] as? String == "key",
+      action["modifiers"] as? [String] == ["meta"],
+      let key = action["key"] as? String, ["l", "t"].contains(key.lowercased()),
+      let bundle = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+      ["com.google.Chrome", "com.microsoft.edgemac"].contains(bundle),
+      let app = axApp, let window = axWindow, focused,
+      let current = attribute(app, kAXFocusedWindowAttribute), CFEqual(current, window)
+    else { return false }
+    var child: CFTypeRef?
+    return AXUIElementCopyAttributeValue(app, kAXFocusedUIElementAttribute as CFString, &child) == .noValue
   }
 
   func controls() -> [Object] {
@@ -384,6 +432,8 @@ private func list(_ request: Object) async throws -> [Object] {
   let path = request["path"] as? String
   let process = request["process"] as? Object
   let allowedPids = id.map { Set(runningApplications(id: $0, path: path, process: process).map(\.processIdentifier)) }
+  // The on-screen-only catalog can omit a completely covered window even
+  // when WindowServer still considers it on the current desktop.
   let content = try await SCShareableContent.excludingDesktopWindows(
     true, onScreenWindowsOnly: false)
   return content.windows.filter { window in
@@ -392,6 +442,10 @@ private func list(_ request: Object) async throws -> [Object] {
       window.windowLayer == 0, window.isOnScreen, window.frame.width >= 64,
       window.frame.height >= 48
     else { return false }
+    // Chromium publishes toolbar and tab-strip surfaces at layer zero too.
+    // Do not offer a transient strip as an independent browser window.
+    if ["com.google.Chrome", "com.microsoft.edgemac"].contains(app.bundleIdentifier),
+      window.frame.height < 120 || window.frame.width < 160 { return false }
     let names = [
       app.applicationName, app.bundleIdentifier,
       NSRunningApplication(processIdentifier: app.processID)?.executableURL?.lastPathComponent
@@ -412,15 +466,28 @@ private func list(_ request: Object) async throws -> [Object] {
 }
 
 @MainActor
-private func observe(_ target: Target, screenshot: Bool) async throws -> Object {
+private func observe(_ original: Target, screenshot: Bool) async throws -> Object {
+  // WindowServer and ScreenCaptureKit can publish different snapshots
+  // during launch, resizing or a Space transition. Never retry an input.
+  for delay in [0, 90, 210, 400] {
+    if delay > 0 { try await Task.sleep(for: .milliseconds(delay)) }
+    let target = delay == 0 ? original : try Target(original.label)
+    do { return try await stableObservation(target, screenshot: screenshot) }
+    catch let failure as ControlFailure where failure.code == "window_changed" { continue }
+  }
+  throw ControlFailure("window_unstable", "暂时无法确认所选窗口。请将它显示在桌面上，等窗口稳定后继续。")
+}
+
+@MainActor
+private func stableObservation(_ target: Target, screenshot: Bool) async throws -> Object {
   guard CGPreflightScreenCaptureAccess() else { throw ControlFailure("permission", "请先授予屏幕录制权限。") }
   var result: Object = ["window": target.label, "elements": target.controls()]
   if screenshot {
     let content = try await SCShareableContent.excludingDesktopWindows(
-      true, onScreenWindowsOnly: true)
+      true, onScreenWindowsOnly: false)
     guard
       let window = content.windows.first(where: {
-        $0.windowID == target.id && $0.owningApplication?.processID == target.pid
+        $0.windowID == target.id && $0.owningApplication?.processID == target.pid && $0.isOnScreen
       }),
       matchesRect(window.frame, target.rect)
     else { throw ControlFailure("window_changed", "目标窗口的位置已变化，请重新观察。") }
@@ -440,6 +507,10 @@ private func observe(_ target: Target, screenshot: Bool) async throws -> Object 
     result["png"] = png.base64EncodedString()
     result["width"] = image.width
     result["height"] = image.height
+  }
+  let latest = try Target(target.label, resolveAccessibility: false)
+  guard matchesRect(latest.rect, target.rect) else {
+    throw ControlFailure("window_changed", "目标窗口的位置已变化，请重新观察。")
   }
   return result
 }
@@ -493,7 +564,7 @@ private func perform(_ target: Target, _ request: Object) async throws -> Object
     guard (known["value"] as? String) == (latest["value"] as? String)
     else { throw ControlFailure("control_value_changed", "控件内容已变化，请重新观察。") }
     element = found
-    let indicator: Object = currentBounds.map { bounds -> Object in
+    var indicator: Object = currentBounds.map { bounds -> Object in
       let point = CGPoint(x: bounds.midX, y: bounds.midY)
       return ["point": ["x": point.x, "y": point.y],
         "pointerVisible": target.revealsPointer(at: point)]
@@ -504,6 +575,7 @@ private func perform(_ target: Target, _ request: Object) async throws -> Object
       }
       guard AXUIElementPerformAction(found, kAXPressAction as CFString) == .success
       else { throw ControlFailure("input", "目标控件没有接受点击。") }
+      if requireControlPress && target.focused { indicator["inputStamp"] = hoverInputStamp() }
       return indicator
     }
     if kind == "type", latest["editable"] as? Bool == true, let text = action["text"] as? String {
@@ -539,14 +611,16 @@ private func perform(_ target: Target, _ request: Object) async throws -> Object
       guard target.focused else { throw ControlFailure("focus_changed", "目标窗口已失焦。") }
       candidate = target.keyboardTarget(element)
     }
-    guard let focused = candidate
-    else { throw ControlFailure("input_focus", "尚未确认目标窗口的键盘输入位置。请重新观察。") }
-    let focusEntry = describe(focused, path: [], window: target.rect)
-    guard focusEntry["protected"] as? Bool != true
-    else { throw ControlFailure("protected", "请接手完成这个受保护的输入。") }
-    if kind == "type", focusEntry["editable"] as? Bool != true,
-      !["AXTextField", "AXTextArea", "AXComboBox"].contains(focusEntry["role"] as? String ?? "")
-    {
+    if let focused = candidate {
+      let focusEntry = describe(focused, path: [], window: target.rect)
+      guard focusEntry["protected"] as? Bool != true
+      else { throw ControlFailure("protected", "请接手完成这个受保护的输入。") }
+      if kind == "type", focusEntry["editable"] as? Bool != true,
+        !["AXTextField", "AXTextArea", "AXComboBox"].contains(focusEntry["role"] as? String ?? "")
+      {
+        throw ControlFailure("input_focus", "尚未确认目标窗口的键盘输入位置。请重新观察。")
+      }
+    } else if element != nil || !target.browserWindowShortcut(action) {
       throw ControlFailure("input_focus", "尚未确认目标窗口的键盘输入位置。请重新观察。")
     }
     let code = kind == "type" ? 0 : (action["key"] as? String).flatMap(keyCode)
@@ -569,7 +643,9 @@ private func perform(_ target: Target, _ request: Object) async throws -> Object
       up.flags = flags
     }
     guard target.focused else { throw ControlFailure("focus_changed", "目标窗口已失焦。") }
-    guard target.keyboardTarget(focused) != nil else {
+    let sameFocus = candidate.map { target.keyboardTarget($0) != nil }
+      ?? target.browserWindowShortcut(action)
+    guard sameFocus else {
       throw ControlFailure("input_focus", "尚未确认目标窗口的键盘输入位置。请重新观察。")
     }
     down.postToPid(target.pid)
@@ -629,7 +705,9 @@ private func perform(_ target: Target, _ request: Object) async throws -> Object
     }
   default: throw ControlFailure("action", "当前桌面操作不可用。")
   }
-  return ["point": ["x": end.x, "y": end.y], "pointerVisible": target.revealsPointer(at: end)]
+  var result: Object = ["point": ["x": end.x, "y": end.y], "pointerVisible": target.revealsPointer(at: end)]
+  if kind == "move", action["durationMs"] != nil { result["inputStamp"] = hoverInputStamp() }
+  return result
 }
 
 @main
@@ -810,20 +888,43 @@ private struct ComputerUse {
         state["pointerVisible"] = target.revealsPointer(at: point)
         if request["trackPointer"] as? Bool == true {
           var matches = false
-          if let cursor = CGEvent(source: nil)?.location,
-            let bounds = decodeRect(window["bounds"]), matchesRect(bounds, target.rect)
+          let sameWindow = decodeRect(window["bounds"]).map { matchesRect($0, target.rect) } ?? false
+          state["targetChanged"] = !sameWindow
+          if let cursor = CGEvent(source: nil)?.location, sameWindow,
+            state["focused"] as? Bool == true
           {
-            matches = abs(cursor.x - x) <= 2 && abs(cursor.y - y) <= 2 && target.hits(cursor)
+            let stamp = hoverInputStamp()
+            state["inputStamp"] = stamp
+            if let previous = request["inputStamp"] as? String, previous != stamp {
+              let before = previous.split(separator: ":")
+              let after = stamp.split(separator: ":")
+              if before.count == 3 {
+                state["userIntervened"] = before[0] != after[0] || before[2] != after[2]
+                  || (before[1] != after[1] && target.actionable(at: cursor))
+              }
+            }
+            let stationary = abs(cursor.x - x) <= 2 && abs(cursor.y - y) <= 2
+            matches = target.hits(cursor) && stationary
             if let known = request["element"] as? Object {
               if let path = known["path"] as? [Int], let root = target.axWindow,
                 let found = findElement(path, in: root)
               {
                 let latest = describe(found, path: path, window: target.rect)
-                matches = matches && latest["protected"] as? Bool != true
+                let valid = latest["protected"] as? Bool != true
                   && (known["role"] as? String) == (latest["role"] as? String)
                   && (known["name"] as? String) == (latest["name"] as? String)
-                  && decodeRect(latest["bounds"])?.contains(cursor) == true
-              } else { matches = false }
+                let region = decodeRect(latest["bounds"])
+                let stable = valid && region.map { rect in
+                  decodeRect(known["bounds"]).map { matchesRect($0, rect) } ?? false
+                } == true
+                state["targetChanged"] = !stable
+                let control = latest["press"] as? Bool == true || latest["editable"] as? Bool == true
+                matches = stable && (stationary || control) && target.hits(cursor)
+                  && region?.contains(cursor) == true
+              } else {
+                matches = false
+                state["targetChanged"] = true
+              }
             }
           }
           state["pointerAtTarget"] = matches

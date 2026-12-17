@@ -588,12 +588,15 @@ async function verifyDesktopService() {
     }, "Coordinate click did not reach the fixture");
     fixture.stdin.write("focus-other\n");
     await waitFor(
-      () => service.view().session?.state === "handoff",
+      () => service.view().session?.state === "resuming",
       "Changing to the second window did not pause input",
     );
     assert.equal(service.view().pointer, null);
     const blocked = act(current, { kind: "click", point });
-    await control("resume");
+    assert.equal(
+      (await driver.call({ operation: "focus", window: targetWindow })).focused,
+      true,
+    );
     assert.equal((await blocked).value.performed, false);
     const after = await observe(true);
     assert.notEqual(after.image?.imageUrl, first.image?.imageUrl);

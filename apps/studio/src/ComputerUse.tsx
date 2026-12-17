@@ -242,6 +242,15 @@ export function ComputerSession({
   const target =
     session.window?.title || session.window?.application || session.application;
   const input = access === "control";
+  const offerBrowser =
+    session.browserAlternative &&
+    (state === "confirm" ||
+      state === "launch" ||
+      (state === "permission" &&
+        (view.permissions.screen === "required" ||
+          view.permissions.input === "required" ||
+          view.permissions.screen === "unavailable" ||
+          view.permissions.input === "unavailable")));
   const required = (
     ["screen", ...(input ? ["input" as const] : [])] as ComputerPermission[]
   ).find((permission) => view.permissions[permission] === "required");
@@ -259,28 +268,46 @@ export function ComputerSession({
         ? { windowId: selectedWindow.id }
         : {}),
     });
-  const title = tr(
-    {
-      permission: "需要电脑操作权限",
-      confirm: input ? "允许操作窗口？" : "允许查看窗口？",
-      launch: "允许打开 {0}？",
-      launching: "正在打开 {0}…",
-      stop: "允许退出 {0}？",
-      stopping: "正在退出 {0}…",
-      foreground: "需要使用前台鼠标和键盘",
-      active: input ? "正在操作 {0}" : "正在查看 {0}",
-      resuming: "正在确认目标窗口…",
-      paused: "电脑操作已暂停",
-      handoff: "等你操作完再继续",
-    }[state],
-    target,
-  );
+  const title = offerBrowser
+    ? tr("选择 {0} 窗口", session.application)
+    : tr(
+        {
+          permission: "需要电脑操作权限",
+          confirm: input ? "允许操作窗口？" : "允许查看窗口？",
+          launch: "允许打开 {0}？",
+          launching: "正在打开 {0}…",
+          stop: "允许退出 {0}？",
+          stopping: "正在退出 {0}…",
+          foreground: "需要使用前台鼠标和键盘",
+          active: session.reason
+            ? "等待恢复悬停"
+            : input
+              ? "正在操作 {0}"
+              : "正在查看 {0}",
+          resuming: session.reason
+            ? "等待目标窗口回到前台"
+            : "正在确认目标窗口…",
+          paused: "电脑操作已暂停",
+          handoff: "等你操作完再继续",
+        }[state],
+        target,
+      );
   const inputNotice =
-    !session.applicationAction && input && view.platform === "win32"
+    !offerBrowser &&
+    !session.applicationAction &&
+    input &&
+    view.platform === "win32"
       ? tr("电脑操作将使用当前桌面的鼠标和键盘。")
       : undefined;
-  const detail =
-    state === "permission"
+  const detail = offerBrowser
+    ? tr(
+        state === "confirm" && session.windows.length === 0
+          ? "没有找到可操作的窗口。独立窗口使用网页指针，不会移动你的鼠标。"
+          : view.platform === "win32"
+            ? "AI 工具能看到所选窗口的内容。独立窗口有自己的指针，操作应用窗口会使用系统鼠标和键盘。"
+            : "AI 工具能看到所选窗口的内容。独立窗口使用网页指针，不会移动你的鼠标。",
+      )
+    : state === "permission"
       ? required
         ? tr(
             "授予{0}权限后，回来确认「{1}」窗口。",
@@ -317,7 +344,12 @@ export function ComputerSession({
                 className="computer-session-window"
                 title={selectedWindow.title}
               >
-                {selectedWindow.title || selectedWindow.application}
+                {offerBrowser
+                  ? tr(
+                      "已有窗口 · {0}",
+                      selectedWindow.title || selectedWindow.application,
+                    )
+                  : selectedWindow.title || selectedWindow.application}
               </p>
             )}
           {detail && <p className="ui-hint">{tr(detail)}</p>}
@@ -344,23 +376,54 @@ export function ComputerSession({
           <HoverCountdown until={session.hoverUntil} />
         )}
         <div className="computer-session-actions">
-          {state === "permission" && required && view.platform === "darwin" && (
-            <ComputerPermissionButton
-              view={view}
-              permission={required}
-              pending={pending}
-              send={send}
-              className="ui-button ui-button--small"
-            />
-          )}
-          {state === "confirm" && (
+          {offerBrowser && (
             <button
               type="button"
               className="ui-button ui-button--small"
+              disabled={pending}
+              onClick={() => void control("browser")}
+            >
+              {tr("使用独立窗口")}
+            </button>
+          )}
+          {offerBrowser &&
+            state === "permission" &&
+            view.platform === "darwin" && (
+              <button
+                type="button"
+                className="ui-button ui-button--ghost ui-button--small"
+                disabled={pending}
+                onClick={() => void control("desktop")}
+              >
+                {tr("授权操作应用窗口")}
+              </button>
+            )}
+          {!offerBrowser &&
+            state === "permission" &&
+            required &&
+            view.platform === "darwin" && (
+              <ComputerPermissionButton
+                view={view}
+                permission={required}
+                pending={pending}
+                send={send}
+                className="ui-button ui-button--small"
+              />
+            )}
+          {state === "confirm" && session.windows.length > 0 && (
+            <button
+              type="button"
+              className={
+                offerBrowser
+                  ? "ui-button ui-button--ghost ui-button--small"
+                  : "ui-button ui-button--small"
+              }
               disabled={pending || !selectedWindow}
               onClick={() => void control("allow")}
             >
-              {tr(input ? "允许操作" : "允许查看")}
+              {tr(
+                offerBrowser ? "操作所选窗口" : input ? "允许操作" : "允许查看",
+              )}
             </button>
           )}
           {state === "active" && (
@@ -387,7 +450,11 @@ export function ComputerSession({
           {state === "launch" && (
             <button
               type="button"
-              className="ui-button ui-button--small"
+              className={
+                offerBrowser
+                  ? "ui-button ui-button--ghost ui-button--small"
+                  : "ui-button ui-button--small"
+              }
               disabled={pending}
               onClick={() => void control("launch")}
             >

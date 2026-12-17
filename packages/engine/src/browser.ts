@@ -28,6 +28,11 @@ import {
 } from "./browser-policy.ts";
 import type { Store } from "./store.ts";
 import { clearBrowserPointer, showBrowserPointer } from "./browser-pointer.ts";
+import {
+  watchPageInput,
+  releaseWitness,
+  type HoverWitness,
+} from "./browser-input.ts";
 import { openBrowserPage } from "./browser-launch.ts";
 import {
   verifyLocalApp,
@@ -63,6 +68,7 @@ interface Entry {
   epoch: number;
   revision: number;
   navigation: number;
+  holding?: number;
   failedLoad?: { url: string; networkError?: string };
   documentResponse?: { url: string; status: number };
   discoveryUrl?: string;
@@ -84,17 +90,6 @@ export interface BrowserResult {
   image?: { type: "inputImage"; imageUrl: string };
 }
 type StartedAction = BrowserResult & { monitor?: () => Promise<BrowserResult> };
-interface HoverWitness {
-  node: Element;
-  controller: AbortController;
-  point: { x: number; y: number } | null;
-  lost: boolean;
-}
-
-async function releaseWitness(witness: JSHandle<HoverWitness>) {
-  await witness.evaluate((w) => w.controller.abort()).catch(() => {});
-  await witness.dispose().catch(() => {});
-}
 const mutations = new Set([
   "navigate",
   "click",
@@ -203,6 +198,25 @@ export class BrowserService {
       this.options.executablePath ||
       installedBrowser(this.configuration.preference)
     );
+  }
+  canOpenWindowFor(application: string) {
+    const executable = this.launchPath();
+    if (!executable || this.closed) return false;
+    const name = path.basename(executable).toLowerCase();
+    const aliases = ["chrome.exe", "google chrome", "google-chrome"].includes(
+      name,
+    )
+      ? ["chrome", "google chrome", "chrome.exe", "com.google.chrome"]
+      : ["msedge.exe", "microsoft edge", "microsoft-edge"].includes(name)
+        ? [
+            "edge",
+            "msedge",
+            "msedge.exe",
+            "microsoft edge",
+            "com.microsoft.edgemac",
+          ]
+        : [];
+    return aliases.includes(application.trim().toLowerCase());
   }
   view(): BrowserView {
     return {
@@ -508,6 +522,7 @@ export class BrowserService {
         if (!errorPage || !entry.failedLoad) entry.revision++;
         if (!errorPage) entry.failedLoad = undefined;
         entry.navigation++;
+        if (entry.holding !== undefined) void clearBrowserPointer(page);
         this.notify();
       }
     };
@@ -524,6 +539,7 @@ export class BrowserService {
     };
     const dialog = (d: import("playwright-core").Dialog) => {
       if (this.handoffs.has(context)) return;
+      if (entry.holding !== undefined) void clearBrowserPointer(page);
       entry.dialog = d;
       entry.revision++;
       this.notify();
@@ -912,15 +928,7 @@ export class BrowserService {
         throw Error(
           "后台页面无法交给用户操作；需要用户参与时，请明确打开专用可见窗口，不自动迁移或重放页面动作。",
         );
-      this.handoffs.set(e.context, {
-        instructionId: scope.instructionId ?? null,
-      });
-      await Promise.all(
-        [...this.pages.values()]
-          .filter((entry) => entry.context === e.context)
-          .map((entry) => clearBrowserPointer(entry.page)),
-      );
-      this.notify();
+      await this.yieldWindow(e, scope);
       return {
         value: {
           pageId: e.id,
@@ -940,6 +948,16 @@ export class BrowserService {
       pageLoadFailed(e)
     )
       throw this.loadFailure(e);
+    if (
+      e.holding !== undefined &&
+      e.holding === e.revision &&
+      (mutations.has(args.operation) || args.repeat) &&
+      !["close", "dialog"].includes(args.operation)
+    )
+      throw new BrowserTaskError(
+        "hover_in_progress",
+        "这个页面正在持续悬停。请等待悬停结束，或先暂停当前操作。",
+      );
     if (args.repeat) return this.repeat(scope, e, args);
     if (
       !interactive &&
@@ -1208,44 +1226,12 @@ export class BrowserService {
             revision = e.revision;
           // Chromium can report :hover=false after a real input in an
           // unfocused tab. Observe the trusted event and hit-test its point.
-          witness = await target.evaluateHandle((node): HoverWitness => {
-            const state: HoverWitness = {
-              node,
-              controller: new AbortController(),
-              point: null,
-              lost: false,
-            };
-            const options = { capture: true, signal: state.controller.signal };
-            node.addEventListener(
-              "mousemove",
-              (event) => {
-                const mouse = event as MouseEvent;
-                if (mouse.isTrusted)
-                  state.point = { x: mouse.clientX, y: mouse.clientY };
-              },
-              options,
-            );
-            node.addEventListener(
-              "mouseleave",
-              (event) => {
-                if (event.isTrusted && event.target === node && state.point)
-                  state.lost = true;
-              },
-              options,
-            );
-            document.addEventListener(
-              "pointerdown",
-              (event) => {
-                if (event.isTrusted) state.lost = true;
-              },
-              options,
-            );
-            return state;
-          });
+          witness = await target.evaluateHandle(watchPageInput);
           assertActive();
           await target.hover({ timeout: 6000, signal });
           assertActive();
           applied = true;
+          e.holding = revision;
           if (pointer) e.pointer = pointer;
           return {
             value: {},
@@ -1330,6 +1316,18 @@ export class BrowserService {
       hidePointer(applied);
     }
   }
+  private async yieldWindow(e: Entry, scope: BrowserScope) {
+    this.handoffs.set(e.context, {
+      instructionId: scope.instructionId ?? null,
+    });
+    await Promise.all(
+      [...this.pages.values()]
+        .filter((page) => page.context === e.context)
+        .map((page) => clearBrowserPointer(page.page)),
+    );
+    this.notify();
+  }
+
   private async monitorHover(
     scope: BrowserScope,
     entry: Entry,
@@ -1339,11 +1337,17 @@ export class BrowserService {
     durationMs: number,
   ): Promise<BrowserResult> {
     const hover = { durationMs, elapsedMs: 0, completed: false };
+    let exits = 0,
+      recovering = false;
     const details = () => ({
       pageId: entry.id,
       revision,
       display: entry.display,
-      hover: { ...hover },
+      hover: {
+        ...hover,
+        ...(exits ? { restarts: exits } : {}),
+        ...(recovering ? { recovering } : {}),
+      },
     });
     const current = () =>
       !entry.page.isClosed() &&
@@ -1352,32 +1356,114 @@ export class BrowserService {
       entry.navigation === navigation &&
       !this.handoffs.has(entry.context);
     const active = () => !this.closed && scope.active();
+    const inspect = async () => {
+      const check = new AbortController();
+      return Promise.race([
+        target
+          .evaluate((w) => {
+            if (w.intervention) return "input" as const;
+            const { node, point } = w;
+            if (!point || !node.isConnected) return "changed" as const;
+            const root = node.getRootNode() as Document | ShadowRoot;
+            if (!node.contains(root.elementFromPoint(point.x, point.y)))
+              return "changed" as const;
+            return {
+              point,
+              exits: w.exits,
+              outside: w.outside,
+              ready:
+                !w.pressed &&
+                window === window.top &&
+                performance.now() - w.quietSince >= 350,
+            };
+          })
+          .catch(() => null),
+        delay(1800, null, { signal: check.signal }),
+      ]).finally(() => check.abort());
+    };
+    const stopOnInput = async () => {
+      if (entry.display === "window" && current())
+        await this.yieldWindow(entry, scope);
+      throw new BrowserTaskError(
+        "user_operating",
+        "你正在操作这个页面，自动操作已暂停。请在对话中确认后再继续。",
+        {
+          ...details(),
+          action: "interrupted",
+          waitingForUser: entry.display === "window",
+        },
+      );
+    };
     let start = 0,
       last = 0,
-      reported = -1;
+      reported = -1,
+      awaySince = 0,
+      retryAt = 0;
+    let reason = "页面或悬停目标已变化，持续悬停已中断。";
+    const deadline = performance.now() + durationMs * 2 + 30000;
     try {
       while (active() && current()) {
-        // Bind to the original DOM node, even if a matching replacement appears.
-        const check = new AbortController();
-        const over = await Promise.race([
-          target
-            .evaluate(({ node, point, lost }) => {
-              if (!point || lost || !node.isConnected) return false;
-              const root = node.getRootNode() as Document | ShadowRoot;
-              return node.contains(root.elementFromPoint(point.x, point.y));
-            })
-            .catch(() => false),
-          delay(1800, false, { signal: check.signal }),
-        ]).finally(() => check.abort());
+        const sample = await inspect();
         const now = performance.now();
-        if (!over || !active() || !current() || (last && now - last > 2000))
+        if (!active() || !current()) break;
+        if (sample === "input") return await stopOnInput();
+        if (sample === "changed") break;
+        if (!sample || (last && now - last > 2000)) {
+          reason = "无法连续确认悬停状态，计时已停止。";
           break;
-        start ||= now;
+        }
         last = now;
+        if (now > deadline || (awaySince && now - awaySince > 15000)) {
+          reason = "指针未能稳定停留在原目标上，计时已停止。";
+          break;
+        }
+        if (sample.exits !== exits) {
+          exits = sample.exits;
+          start = 0;
+          reported = -1;
+          hover.elapsedMs = 0;
+        }
+        if (sample.outside) {
+          awaySince ||= now;
+          if (!recovering) {
+            recovering = true;
+            scope.progress?.(details());
+          }
+          if (sample.ready && now >= retryAt) {
+            retryAt = now + 500;
+            // Only the page pointer can be restored. Revalidate immediately
+            // before dispatch. No scrolling, focusing, clicking or OS input.
+            const moved = await this.serial(async () => {
+              if (!active() || !current()) return false;
+              const fresh = await inspect();
+              if (!active() || !current()) return false;
+              if (fresh === "input") return "input" as const;
+              if (!fresh || fresh === "changed") return false;
+              if (!fresh.ready || !fresh.outside || fresh.exits !== exits)
+                return true;
+              return entry.page.mouse.move(fresh.point.x, fresh.point.y).then(
+                () => true,
+                () => false,
+              );
+            });
+            if (moved === "input") return await stopOnInput();
+            if (!moved) break;
+          }
+          await delay(120);
+          continue;
+        }
+        recovering = false;
+        awaySince = 0;
+        start ||= now;
         hover.elapsedMs = Math.min(durationMs, Math.floor(now - start));
         if (hover.elapsedMs >= durationMs) {
           const result = await this.read(entry, 0, undefined, "completed");
           if (!active() || !current()) break;
+          const final = await inspect();
+          if (!active() || !current()) break;
+          if (final === "input") return await stopOnInput();
+          if (!final || final === "changed") break;
+          if (final.outside || final.exits !== exits) continue;
           hover.completed = true;
           return {
             ...result,
@@ -1396,12 +1482,11 @@ export class BrowserService {
       }
       throw new BrowserTaskError(
         active() ? "hover_interrupted" : "work_stopped",
-        active()
-          ? "页面或悬停目标已变化，持续悬停已中断。"
-          : "工作已暂停，悬停计时已停止。",
+        active() ? reason : "工作已暂停，悬停计时已停止。",
         { ...details(), action: "interrupted" },
       );
     } finally {
+      if (entry.holding === revision) delete entry.holding;
       if (!hover.completed && entry.revision === revision)
         await clearBrowserPointer(entry.page);
       await releaseWitness(target);
@@ -1423,6 +1508,7 @@ export class BrowserService {
     let result: BrowserResult | undefined,
       revision = args.revision;
     const controller = new AbortController();
+    let observer: JSHandle<HoverWitness> | undefined;
     const watch = setInterval(() => {
       if (this.closed || !scope.active()) controller.abort();
     }, 40);
@@ -1430,9 +1516,48 @@ export class BrowserService {
       for (let index = 0; index < repeat!.count; index++) {
         if (index > 0) {
           const due = actions.at(-1)!.startedAtMs + repeat!.intervalMs;
-          await delay(Math.max(0, due - Date.now()), undefined, {
-            signal: controller.signal,
-          });
+          // Only listen in the gap between inputs. Playwright's own clicks
+          // are trusted DOM events too, so disconnect before dispatch.
+          do {
+            const remaining = Math.max(0, due - Date.now());
+            await delay(Math.min(200, remaining), undefined, {
+              signal: controller.signal,
+            });
+            if (
+              entry.navigation !== navigation ||
+              entry.dialog ||
+              !scope.active()
+            )
+              break;
+            if (observer) {
+              const input = await observer
+                .evaluate((w) => ({
+                  intervention: w.intervention,
+                  pressed: w.pressed,
+                }))
+                .catch(() => null);
+              if (!input)
+                throw new BrowserTaskError(
+                  "page_changed",
+                  "无法核对页面状态，后续点击已停止。",
+                  { action: "not_started" },
+                );
+              if (input.intervention || (input.pressed && Date.now() >= due)) {
+                if (entry.display === "window")
+                  await this.yieldWindow(entry, scope);
+                throw new BrowserTaskError(
+                  "user_operating",
+                  "你正在操作这个页面，自动操作已暂停。请在对话中确认后再继续。",
+                  {
+                    action: "not_started",
+                    waitingForUser: entry.display === "window",
+                  },
+                );
+              }
+            }
+          } while (Date.now() < due);
+          if (observer) await releaseWitness(observer);
+          observer = undefined;
         }
         if (this.closed || !scope.active())
           throw new BrowserTaskError(
@@ -1440,7 +1565,11 @@ export class BrowserService {
             "工作已暂停，后续网页操作已停止。",
             { action: "not_started" },
           );
-        if (entry.navigation !== navigation || entry.page.url() !== initialURL)
+        if (
+          entry.dialog ||
+          entry.navigation !== navigation ||
+          entry.page.url() !== initialURL
+        )
           throw new BrowserTaskError(
             "page_changed",
             "页面已跳转，后续重复操作没有执行。请核对页面后再决定。",
@@ -1458,6 +1587,15 @@ export class BrowserService {
           completedAtMs: Date.now(),
         });
         revision = Number(result.value.revision);
+        if (
+          index + 1 < repeat!.count &&
+          !entry.dialog &&
+          entry.navigation === navigation
+        ) {
+          observer = await entry.page
+            .locator("html")
+            .evaluateHandle(watchPageInput, undefined, { timeout: 1500 });
+        }
         scope.progress?.({
           pageId: entry.id,
           repeat: { ...repeat, completed: actions.length, actions },
@@ -1491,6 +1629,7 @@ export class BrowserService {
       });
     } finally {
       clearInterval(watch);
+      if (observer) await releaseWitness(observer);
     }
   }
   private loadFailure(

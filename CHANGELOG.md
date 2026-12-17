@@ -4,6 +4,12 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
+## [0.1.4](https://github.com/Q1D40/selfme/releases/tag/v0.1.4)
+
+- **电脑操作**　打开新网页时，可在支持的 Chrome 或 Edge 窗口选择卡中选择「使用独立窗口」。网页指针独立工作，无需授权操作已有窗口。macOS 上改进了窗口识别，减少切换应用、调整窗口大小或页面标题改变后找不到目标的情况。
+- **持续悬停**　移动鼠标或点击空白处通常不会触发接管。网页指针离开目标后，SelfMe 会核对原控件和位置，再恢复悬停并重新计时。使用系统鼠标时，SelfMe 最多等待 15 秒让你移回原目标。
+- **接管操作**　悬停或连续点击期间，检测到你操作目标控件或输入文字时，SelfMe 会暂停自动操作。
+
 ## [0.1.3](https://github.com/Q1D40/selfme/releases/tag/v0.1.3)
 
 - **电脑操作**　macOS 上，允许打开应用后，SelfMe 会尝试恢复隐藏的窗口。找不到窗口时会提示如何继续。连续两次无法确认输入位置时会暂停，等你选中输入框。
@@ -48,6 +54,12 @@
 ## English
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### [0.1.4](https://github.com/Q1D40/selfme/releases/tag/v0.1.4)
+
+- **Computer Use**　When opening a new page in Chrome or Edge, choose “Use a separate window” when offered. Its page pointer works independently, without granting control of an existing window. On macOS, SelfMe is better at finding the selected window after you switch apps, resize it or navigate to a page with a different title.
+- **Timed hovers**　Moving the mouse or clicking empty space usually leaves the task running. If the page pointer moves away, SelfMe checks the original control and position before restarting the hover timer. When using the system pointer, SelfMe waits up to 15 seconds for you to return it to the target.
+- **Taking over**　During a timed hover or repeated clicks, SelfMe pauses when it detects you using a control or entering text in the target window.
 
 ### [0.1.3](https://github.com/Q1D40/selfme/releases/tag/v0.1.3)
 

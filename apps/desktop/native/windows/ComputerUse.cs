@@ -96,19 +96,28 @@ internal static partial class ComputerUse
                 var pointerVisible = focused && live.Bounds.Contains(point) && Hits(window, point);
                 if (!request.TryGetProperty("trackPointer", out var tracking) || tracking.ValueKind != JsonValueKind.True)
                     return new { focused, pointerVisible };
-                var pointerAtTarget = GetCursorPos(out var cursor) && live.Bounds.Matches(expected.Bounds) &&
-                    Math.Abs(cursor.X - point.X) <= 2 && Math.Abs(cursor.Y - point.Y) <= 2 &&
-                    live.Bounds.Contains(cursor) && Hits(window, cursor);
-                if (pointerAtTarget && request.TryGetProperty("element", out var saved) && saved.ValueKind == JsonValueKind.Object)
+                var targetChanged = !live.Bounds.Matches(expected.Bounds);
+                var hasCursor = GetCursorPos(out var cursor);
+                var inWindow = focused && hasCursor && live.Bounds.Contains(cursor) && Hits(window, cursor);
+                var stationary = Math.Abs(cursor.X - point.X) <= 2 && Math.Abs(cursor.Y - point.Y) <= 2;
+                var pointerAtTarget = inWindow && !targetChanged && stationary;
+                if (focused && !targetChanged && request.TryGetProperty("element", out var saved) && saved.ValueKind == JsonValueKind.Object)
                 {
                     var prior = saved.Deserialize<ControlData>(Json);
                     var control = prior == null ? null : FindControl(window, prior.Path);
                     var current = control == null ? null : Describe(control, prior!.Path);
-                    pointerAtTarget = prior != null && current != null && !current.Protected &&
-                        current.Role == prior.Role && current.Name == prior.Name &&
-                        current.Bounds?.Contains(cursor) == true && !control!.Current.IsOffscreen;
+                    targetChanged = prior?.Bounds == null || current?.Bounds == null || current.Protected ||
+                        current.Role != prior.Role || current.Name != prior.Name ||
+                        !current.Bounds.Matches(prior.Bounds) || control!.Current.IsOffscreen;
+                    pointerAtTarget = inWindow && !targetChanged && (stationary || current!.Press || current!.Editable)
+                        && current!.Bounds!.Contains(cursor);
                 }
-                return new { focused, pointerVisible, pointerAtTarget };
+                var inputStamp = focused ? HoverInputStamp(window) : null;
+                var userIntervened = focused && Text(request, "inputStamp") is { } previous &&
+                    ((inputStamp != null && inputStamp != previous && inputStamp != "none") ||
+                    (inWindow && ((GetAsyncKeyState(2) & 0x8000) != 0 ||
+                    ((GetAsyncKeyState(1) & 0x8000) != 0 && Actionable(window, cursor)))));
+                return new { focused, pointerVisible, pointerAtTarget, targetChanged, inputStamp, userIntervened };
             case "focus":
                 if (IsIconic(window)) ShowWindow(window, 9);
                 SetForegroundWindow(window);
@@ -578,7 +587,8 @@ internal static partial class ComputerUse
                     throw new ComputerFailure("control_changed", "目标控件已变化，请重新观察。");
                 press.Invoke();
                 if (center is { } location)
-                    return new { point = location, pointerVisible = Focused(window) && Hits(window, location) };
+                    return new { point = location, pointerVisible = Focused(window) && Hits(window, location),
+                        inputStamp = requireControlPress ? HoverInputStamp(window) : null };
                 return new { };
             }
             if (kind == "type")
@@ -653,7 +663,49 @@ internal static partial class ComputerUse
                 break;
             default: throw new ComputerFailure("action", "当前桌面操作不可用。");
         }
+        if (kind == "move" && action.TryGetProperty("durationMs", out _))
+            return new { point = end, inputStamp = HoverInputStamp(window) };
         return new { point = end };
+    }
+
+    // Observe focus/caret changes within the granted window. Never collect keys or field values.
+    private static string? HoverInputStamp(IntPtr window)
+    {
+        if (!Focused(window)) return null;
+        try
+        {
+            var element = AutomationElement.FocusedElement;
+            if (element == null || !BelongsToWindow(element, window)) return "none";
+            var type = element.Current.ControlType;
+            if (type == ControlType.Window || type == ControlType.Pane || type == ControlType.Group || type == ControlType.Document)
+                return "none";
+            var id = string.Join(".", element.GetRuntimeId());
+            var info = new GuiThreadInfo { Size = Marshal.SizeOf<GuiThreadInfo>() };
+            if (GetGUIThreadInfo(GetWindowThreadProcessId(window, out _), ref info) && info.Caret != IntPtr.Zero)
+                return $"{id}:{info.CaretRect.Left}:{info.CaretRect.Top}";
+            return id;
+        }
+        catch (ElementNotAvailableException) { return null; }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private static bool Actionable(IntPtr window, Point point)
+    {
+        try
+        {
+            var element = AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y));
+            if (element == null || !BelongsToWindow(element, window)) return false;
+            for (var node = element; node != null; node = TreeWalker.ControlViewWalker.GetParent(node))
+            {
+                if (!node.Current.IsEnabled || new IntPtr(node.Current.NativeWindowHandle) == window) break;
+                if (node.Current.ControlType == ControlType.Edit || node.TryGetCurrentPattern(InvokePattern.Pattern, out _) ||
+                    node.TryGetCurrentPattern(TogglePattern.Pattern, out _) || node.TryGetCurrentPattern(SelectionItemPattern.Pattern, out _))
+                    return true;
+            }
+        }
+        catch (ElementNotAvailableException) { }
+        catch (InvalidOperationException) { }
+        return false;
     }
 
     private static bool BelongsToWindow(AutomationElement element, IntPtr window)
@@ -742,6 +794,14 @@ internal static partial class ComputerUse
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(IntPtr window, int attr, out int value, int size);
     [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThreadInfo
+    {
+        public int Size, Flags;
+        public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret;
+        public Rect CaretRect;
+    }
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(int threadId, ref GuiThreadInfo info);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point cursor);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, [In] Input[] inputs, int size);

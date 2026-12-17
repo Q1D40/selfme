@@ -397,8 +397,9 @@ export function isStructuredActivityOutput(output: string): boolean {
 }
 
 /** Normalize recorded evidence only; missing fields never imply completion. */
-function hoverTime(value: unknown) {
+function hoverTime(value: unknown, tr: (source: string) => string) {
   const hover = object(value);
+  if (hover.recovering === true) return " · " + tr("正在恢复悬停");
   if (Number.isInteger(hover.durationMs) && Number.isInteger(hover.elapsedMs)) {
     const clock = (ms: unknown) => {
       const seconds = Math.floor(Number(ms) / 1000);
@@ -668,7 +669,9 @@ export function activityAction(
         label = tr("已请求打开应用");
       else if (operation === "stopApplication" && value.stopped === false)
         label = tr(value.requested ? "已请求退出应用" : "应用仍在运行");
-      if (operation === "hover") label += hoverTime(value.hover);
+      if (operation === "open" && value.windowTool === "selfme_browser")
+        label = tr("已选择独立窗口");
+      if (operation === "hover") label += hoverTime(value.hover, tr);
       const repeat = object(value.repeat);
       if (Number.isInteger(repeat.count) && Number.isInteger(repeat.completed))
         label += ` · ${repeat.completed}/${repeat.count}`;
@@ -730,7 +733,7 @@ export function activityAction(
       label = tr(labels[activityText(args.operation)] || "操作浏览器");
       const value = activityToolValue(raw);
       if (args.operation === "hover" && args.durationMs)
-        label = tr("持续悬停") + hoverTime(value.hover);
+        label = tr("持续悬停") + hoverTime(value.hover, tr);
       const repeated = object(args.repeat),
         progress = object(value.repeat);
       if (Number.isInteger(repeated.count) && Number(repeated.count) > 1)

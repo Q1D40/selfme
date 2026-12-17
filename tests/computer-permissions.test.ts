@@ -3,7 +3,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { NativeComputerDriver } from "../packages/engine/src/computer-driver.ts";
+import {
+  ComputerDriverError,
+  NativeComputerDriver,
+} from "../packages/engine/src/computer-driver.ts";
 import { computerUseCallSchema } from "../packages/contracts/src/computer-use.ts";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
@@ -581,14 +584,238 @@ test("a duration belongs only to hover and is bounded", () => {
     );
 });
 
+test("choosing a dedicated page grants no window, launches no app and requests no system permissions", async (t) => {
+  for (const granted of [false, true]) {
+    const { service, permissions, calls } = fixture("darwin");
+    t.after(() => service.close());
+    permissions.input = permissions.screen = granted;
+    const owner = {
+      runId: randomUUID(),
+      alive: () => true,
+      allowControl: true,
+      canOpenBrowserWindow: (q: string) => q === "Chrome",
+    };
+    const admission = service.call(owner, {
+      operation: "open",
+      application: "Chrome",
+      access: "control",
+      launch: true,
+    });
+    await delay(0);
+    const session = service.view().session!;
+    assert.equal(session.browserAlternative, true);
+    assert.equal(session.state, granted ? "confirm" : "permission");
+    const command = {
+      type: "computer.session.control",
+      action: "browser",
+      sessionId: session.id,
+      runId: owner.runId,
+      revision: session.revision,
+    } as const;
+    await service.control(command);
+    const result = (await admission).value;
+    assert.equal(result.windowTool, "selfme_browser");
+    assert.equal(result.display, "window");
+    assert.equal(result.desktopAccess, false);
+    assert.equal(result.sessionId, undefined);
+    assert.equal(service.view().session, null);
+    assert.ok(
+      calls.every((c) => ["permissions", "list"].includes(c.operation)),
+    );
+    await assert.rejects(service.control(command), /状态已经变化/);
+  }
+});
+
+test("an explicit browser title or observation cannot be silently moved to a separate page", async (t) => {
+  for (const args of [
+    { access: "control", window: "My work" },
+    { access: "observe" },
+  ] as const) {
+    const { service, permissions } = fixture("darwin");
+    t.after(() => service.close());
+    permissions.input = permissions.screen = true;
+    const owner = {
+      runId: randomUUID(),
+      alive: () => true,
+      allowControl: true,
+      canOpenBrowserWindow: () => true,
+    };
+    const admission = service.call(owner, {
+      operation: "open",
+      application: "Chrome",
+      ...args,
+    });
+    await delay(0);
+    const session = service.view().session!;
+    assert.equal(session.browserAlternative, undefined);
+    await assert.rejects(
+      service.control({
+        type: "computer.session.control",
+        action: "browser",
+        sessionId: session.id,
+        runId: owner.runId,
+        revision: session.revision,
+      }),
+      /独立窗口暂不可用/,
+    );
+    service.endRun(owner.runId);
+    await assert.rejects(admission);
+  }
+});
+
 for (const platform of ["darwin", "win32"] as const) {
   test(
     platform +
-      ": sustained hover records elapsed time and stops on pointer takeover without replay",
+      ": foreground changes invalidate old actions and user input stops repeat before click two",
+    async (t) => {
+      const window = {
+        id: "chosen",
+        pid: 22,
+        instance: "process",
+        application: "Test",
+        title: "Window",
+        bounds: { x: 0, y: 0, width: 500, height: 300 },
+      };
+      let focused = true,
+        actions = 0,
+        unstable = false;
+      const service = new ComputerUseService(
+        {
+          platform,
+          close() {},
+          async call<T>(request: NativeComputerRequest) {
+            switch (request.operation) {
+              case "permissions":
+                return { screen: true, input: true } as T;
+              case "list":
+                return [window] as T;
+              case "focus":
+                return { focused } as T;
+              case "observe":
+                if (unstable)
+                  throw new ComputerDriverError(
+                    "window_unstable",
+                    "target unstable",
+                  );
+                return {
+                  window,
+                  elements: [
+                    {
+                      path: [0],
+                      name: "Apply",
+                      role: "button",
+                      press: true,
+                      bounds: { x: 40, y: 40, width: 80, height: 30 },
+                    },
+                  ],
+                } as T;
+              case "state":
+                return {
+                  focused,
+                  pointerVisible: true,
+                  userIntervened: request.inputStamp === "after-click",
+                } as T;
+              case "act":
+                actions++;
+                return {
+                  point: { x: 80, y: 55 },
+                  inputStamp: "after-click",
+                } as T;
+              default:
+                throw Error(request.operation);
+            }
+          },
+        },
+        () => {},
+      );
+      t.after(() => service.close());
+      const owner = {
+        runId: randomUUID(),
+        allowControl: true,
+        alive: () => true,
+      };
+      const pending = service.call(owner, {
+        operation: "open",
+        application: "Test",
+        access: "control",
+      });
+      await delay(0);
+      const session = () => service.view().session!;
+      const command = (action: "allow" | "resume") =>
+        service.control({
+          type: "computer.session.control",
+          action,
+          runId: owner.runId,
+          sessionId: session().id,
+          revision: session().revision,
+        });
+      await command("allow");
+      const { sessionId } = (await pending).value;
+      const observe = () =>
+        service.call(owner, {
+          operation: "observe",
+          sessionId,
+          screenshot: false,
+        });
+      const first = (await observe()).value;
+      assert.equal(
+        (
+          await service.call(owner, {
+            operation: "open",
+            application: "Test",
+            access: "control",
+            launch: true,
+          })
+        ).value.sessionId,
+        sessionId,
+      );
+      if (platform === "win32") {
+        focused = false;
+        await delay(360);
+        assert.equal(session().state, "resuming");
+        const stale = service.call(owner, {
+          operation: "act",
+          sessionId,
+          observationId: first.observationId,
+          action: { kind: "click", ref: "control-1" },
+        });
+        await delay(30);
+        assert.equal(actions, 0);
+        focused = true;
+        assert.equal((await stale).value.performed, false);
+        assert.equal(actions, 0);
+      }
+      unstable = true;
+      const failed = observe();
+      await delay(20);
+      assert.equal(session().state, "paused");
+      assert.match(session().reason!, /窗口稳定/);
+      unstable = false;
+      await command("resume");
+      assert.equal((await failed).value.observeAgain, true);
+      const { observationId } = (await observe()).value;
+      await assert.rejects(
+        service.call(owner, {
+          operation: "repeat",
+          sessionId,
+          observationId,
+          repeat: { refs: ["control-1"], count: 3, intervalMs: 800 },
+        }),
+        { code: "work_stopped" },
+      );
+      assert.equal(actions, 1);
+      assert.equal(session().state, "handoff");
+    },
+  );
+  test(
+    platform +
+      ": sustained hover can recover without replay and stops on effective takeover",
     async (t) => {
       let moves = 0,
         samples = 0,
-        atTarget = true;
+        atTarget = true,
+        focused = true,
+        userIntervened = false;
       const win = {
         id: "selected",
         application: "Test",
@@ -622,7 +849,8 @@ for (const platform of ["darwin", "win32"] as const) {
             case "state":
               if (request.trackPointer) samples++;
               return {
-                focused: true,
+                focused,
+                userIntervened,
                 pointerAtTarget: atTarget,
                 pointerVisible: true,
               } as T;
@@ -674,18 +902,42 @@ for (const platform of ["darwin", "win32"] as const) {
       assert.equal(service.view().session?.hoverUntil, undefined);
       assert.equal(moves, 1);
       assert.ok(samples >= 2);
+      const returnToTarget = hover(490);
+      await delay(155);
+      atTarget = false;
+      await delay(320);
+      assert.equal(service.view().session?.state, "active");
+      assert.equal(service.view().session?.hoverUntil, undefined);
+      assert.match(service.view().session!.reason!, /回到目标/);
+      assert.equal(service.view().pointer, null);
+      focused = false;
+      await delay(300);
+      assert.match(service.view().session!.reason!, /回到目标窗口/);
+      focused = true;
+      atTarget = true;
+      const back = performance.now();
+      assert.deepEqual((await returnToTarget).value.hover, {
+        durationMs: 490,
+        elapsedMs: 490,
+        completed: true,
+        restarts: 1,
+      });
+      assert.ok(performance.now() - back >= 490);
+      assert.equal(moves, 2);
+      assert.equal(service.view().session?.reason, undefined);
       const long = hover(300000);
       await delay(140);
       assert.ok(service.view().session?.hoverUntil);
-      atTarget = false;
+      userIntervened = true;
       await assert.rejects(long, {
         code: "work_stopped",
-        message: "鼠标已离开目标位置，悬停已暂停。",
+        message: "你正在操作目标窗口，电脑操作已暂停。",
       });
+      userIntervened = false;
       assert.equal(service.view().session?.state, "handoff");
       assert.equal(service.view().session?.hoverUntil, undefined);
       assert.equal(service.view().pointer, null);
-      assert.equal(moves, 2);
+      assert.equal(moves, 3);
       service.preparePause(owner.runId, "pause", true);
       owner.alive = () => false;
       service.reconcile();
@@ -717,7 +969,7 @@ for (const platform of ["darwin", "win32"] as const) {
         elapsedMs: 0,
         completed: false,
       });
-      assert.equal(moves, 2);
+      assert.equal(moves, 3);
       atTarget = true;
       const nextId = rebound.value.sessionId;
       const active = service.call(next, {
@@ -730,7 +982,7 @@ for (const platform of ["darwin", "win32"] as const) {
       service.endRun(next.runId);
       await assert.rejects(active, { code: "work_stopped" });
       assert.equal(service.view().session, null);
-      assert.equal(moves, 3);
+      assert.equal(moves, 4);
     },
   );
 }
