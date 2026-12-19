@@ -97,10 +97,6 @@
         // A modal dialog's top layer cannot be crossed by a body-level z-index.
         if (tooltip.parentElement !== host) host.appendChild(tooltip);
         tooltip.textContent = target.dataset.tooltip;
-        tooltip.classList.toggle(
-          "ui-tooltip--message-preview",
-          target.dataset.tooltipPreview === "message",
-        );
         tooltip.hidden = false;
         // Measure intrinsic content without shrink-to-fit constraints from the
         // previous tooltip position, especially after a window resize.

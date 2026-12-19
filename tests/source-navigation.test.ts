@@ -11,6 +11,27 @@ import {
 import { ConversationActivity } from "../apps/studio/src/ConversationActivity.tsx";
 
 const run = { id: "run", inputs: [{ id: "decision" }] } as RunView;
+test("published expert progress is anchored to its public message without opening a private child run", async () => {
+  const root = {
+    ...run,
+    collaboration: {
+      messages: [{ id: "event", publicAt: "now", publicUpdate: "check" }],
+    },
+  } as RunView;
+  const source = {
+    type: "item" as const,
+    runId: root.id,
+    id: "expert-update:event",
+  };
+  const notRead = async () => {
+    throw Error("unexpected read");
+  };
+  assert.deepEqual(await resolveSource(source, root, [], notRead, notRead), {});
+  await assert.rejects(
+    resolveSource(source, run, [], async () => [], notRead),
+    /无法读取/,
+  );
+});
 const item = (id: string, runId = "run"): WorkItem => ({
   id,
   runId,

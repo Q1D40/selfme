@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { replyActionText } from "../apps/studio/src/remark-file-citations.ts";
 import { Markdown } from "../apps/studio/src/components.tsx";
 import {
   citedFileIndex,
@@ -64,6 +65,15 @@ test("a complete citation is atomic Markdown and an unfinished source never expo
       /codex-file-citation|path=|\/tmp|draft/,
     );
   }
+  assert.equal(
+    replyActionText("**见** " + token + " 或 " + marker("/tmp/note.txt")),
+    "**见** " + name + " 或 note.txt",
+  );
+  assert.equal(
+    replyActionText("a `" + token + "`\n\n```\n" + token + "\n```"),
+    "a `" + token + "`\n\n```\n" + token + "\n```",
+  );
+  assert.equal(replyActionText("正在核对 " + token.slice(0, -1)), "正在核对 ");
   const literal = render(
     "\x60" + token + "\x60\n\n\x60\x60\x60txt\n" + token + "\n\x60\x60\x60",
   );

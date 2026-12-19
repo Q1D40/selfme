@@ -1,3 +1,4 @@
+import { expertUpdateMessageId } from "../../contracts/src/collaboration.ts";
 import { randomUUID } from "node:crypto";
 import type {
   Conversation,
@@ -7,6 +8,10 @@ import type {
 } from "../../contracts/src/contracts.ts";
 import {
   changeDiscussionNotes,
+  sameDiscussionSelection,
+  selectedDiscussionNote,
+  discussionScopeKey,
+  type DiscussionSelectionCommand,
   discussionNoteStatus,
   discussionPlainText as plain,
   discussionScopeOf,
@@ -657,6 +662,56 @@ export class DiscussionNotes {
       ...(focus ? { discussionFocus: focus } : {}),
     });
     return run;
+  }
+
+  addSelection(command: DiscussionSelectionCommand, hash: string) {
+    const { source, scope, conversationId } = command;
+    const owner = this.organization.conversation(conversationId);
+    this.organization.assertEditable(owner);
+    const run = this.store.run(source.runId);
+    if (
+      (run.conversationId ?? run.id) !== owner.id ||
+      discussionScopeKey(discussionScopeOf(owner)) !== discussionScopeKey(scope)
+    )
+      throw Error("对话归属已变化，请重新选择原文。");
+    if (source.type === "input") {
+      const input = this.store.input(source.id);
+      if (input?.runId !== run.id || input.delivery !== "delivered")
+        throw Error("请在消息送达后重新选择原文。");
+    } else {
+      const publicId = expertUpdateMessageId(source.id);
+      if (publicId) {
+        const available = this.store.db
+          .prepare(
+            `SELECT 1 FROM agent_messages WHERE root_run_id=? AND id=?
+          AND json_extract(data,'$.publicAt') IS NOT NULL AND length(json_extract(data,'$.publicUpdate'))>0`,
+          )
+          .get(run.id, publicId);
+        if (!available) throw Error("这条消息已无法引用。");
+      } else {
+        const item = this.store.item(run.id, source.id);
+        if (!["agentMessage", "discussionReply"].includes(item.type))
+          throw Error("这条消息已无法引用。");
+      }
+    }
+    this.store.transaction(() => {
+      const existing = this.store
+        .discussionNotes(scope)
+        .find((n) => sameDiscussionSelection(n, command));
+      const note = existing ?? selectedDiscussionNote(command);
+      if (!existing) {
+        this.store.addDiscussionNote(
+          note.id,
+          scope,
+          note.title,
+          note.source.inputId,
+          owner.id,
+          { ...source, text: command.text },
+        );
+        this.store.event(null, command.type, { scope, noteId: note.id });
+      }
+      this.store.putReceipt(command.commandId, command.type, note.id, hash);
+    });
   }
 
   change(command: DiscussionCommand, hash: string): void {

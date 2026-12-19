@@ -34,6 +34,8 @@ export interface DiscussionNote {
     conversationId: string;
     runId: string;
     inputId: string;
+    /** A human saved an excerpt directly, including from a published reply. */
+    selection?: DiscussionReference;
     text: string;
   };
   discussedAt: string | null;
@@ -115,6 +117,69 @@ export function scopedDiscussionNotes(
 ): DiscussionNote[] {
   const key = discussionScopeKey(scope);
   return notes.filter((note) => discussionScopeKey(note.scope) === key);
+}
+
+export const discussionSelectionLimit = 2000;
+export const discussionSelectionCommand = z
+  .object({
+    type: z.literal("discussion.add-selection"),
+    commandId: id,
+    conversationId: id,
+    scope: discussionScopeSchema,
+    source: z
+      .object({
+        runId: id,
+        type: z.enum(["input", "item"]),
+        id: z.string().min(1).max(16000),
+      })
+      .strict(),
+    text: z.string().trim().min(1).max(discussionSelectionLimit),
+  })
+  .strict();
+export type DiscussionSelectionCommand = z.infer<
+  typeof discussionSelectionCommand
+>;
+
+export function selectedDiscussionNote(
+  command: DiscussionSelectionCommand,
+): DiscussionNote {
+  const { scope, source, conversationId, text } = command;
+  const caption = text.replace(/\s+/gu, " ").trim();
+  return {
+    id: command.commandId,
+    scope,
+    discussedAt: null,
+    title:
+      caption.length > 160
+        ? caption
+            .slice(0, 159)
+            .replace(/[\uD800-\uDBFF]$/u, "")
+            .trimEnd() + "…"
+        : caption,
+    source: {
+      conversationId,
+      runId: source.runId,
+      inputId: source.type === "input" ? source.id : "",
+      selection: source,
+      text,
+    },
+  };
+}
+
+export function sameDiscussionSelection(
+  note: DiscussionNote,
+  command: DiscussionSelectionCommand,
+) {
+  const origin = note.source.selection;
+  return (
+    !note.discussedAt &&
+    origin?.type === command.source.type &&
+    origin.runId === command.source.runId &&
+    origin.id === command.source.id &&
+    note.source.text === command.text &&
+    note.source.conversationId === command.conversationId &&
+    discussionScopeKey(note.scope) === discussionScopeKey(command.scope)
+  );
 }
 
 const fields = { scope: discussionScopeSchema, noteId: id, commandId: id };

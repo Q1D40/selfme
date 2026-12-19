@@ -15,6 +15,7 @@ import {
   coreCommandSchema,
   handoffSchema,
   isRunFinished,
+  setMessageBookmark,
   LOCAL_ATTACHMENTS_HEADER,
   presentSchema,
   type CoreCommand,
@@ -3890,6 +3891,7 @@ export class Runtime extends EventEmitter {
         if (receipt.hash !== this.commandHash(command))
           throw new Error("这条操作标识已用于其他请求。");
         if (
+          command.type === "discussion.add-selection" ||
           command.type === "discussion.set-discussed" ||
           command.type === "discussion.move"
         )
@@ -4452,6 +4454,10 @@ export class Runtime extends EventEmitter {
             : await this.productOutline.read(command.projectId);
         return { snapshot: this.snapshot(), outline };
       }
+      case "discussion.add-selection":
+        this.discussionNotes.addSelection(command, this.commandHash(command));
+        this.publish();
+        return { snapshot: this.snapshot() };
       case "discussion.set-discussed":
       case "discussion.move": {
         this.discussionNotes.change(command, this.commandHash(command));
@@ -10117,6 +10123,15 @@ export class Runtime extends EventEmitter {
     this.store.transaction(() => {
       if (cancel) {
         this.discussionNotes.preserveQueuedSource(conversation, message);
+        if (conversation.bookmarkedInputIds?.includes(inputId)) {
+          setMessageBookmark(
+            conversation,
+            run,
+            { id: inputId, runId, kind: "supplement" },
+            false,
+          );
+          this.store.putConversation(conversation);
+        }
         this.store.deletePendingRunningMessage(inputId);
       } else if (repeat) {
         this.commitRunningAdjustment(

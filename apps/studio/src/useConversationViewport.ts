@@ -179,7 +179,6 @@ export function useConversationViewport(
   const frame = useRef<number | null>(null);
   const [showJump, setShowJump] = useState(false);
   const jump = useRef(false);
-
   const stateFor = useCallback((stateKey: string): ReadingState => {
     let state = states.current.get(stateKey);
     if (!state) {

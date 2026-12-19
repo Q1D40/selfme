@@ -2,139 +2,215 @@
   position: absolute;
   z-index: 6;
   inset-inline-start: max(
-    3px,
-    calc((100% - var(--conversation-max-width)) / 2 + 3px)
+    1px,
+    calc((100% - var(--conversation-max-width)) / 2 + 1px)
   );
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
+  width: 35px;
   pointer-events: none;
 }
 
 .message-navigation-track {
-  display: grid;
-}
-
-.message-navigation-marker {
-  --message-mark-width: 6px;
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 14px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: color-mix(in srgb, var(--color-subtle) 29%, transparent);
-  cursor: pointer;
+  --top-fade: 0px;
+  --bottom-fade: 0px;
+  position: absolute;
+  width: 100%;
   pointer-events: auto;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--top-fade),
+    #000 calc(100% - var(--bottom-fade)),
+    transparent
+  );
+}
+.message-navigation-track[data-before] {
+  --top-fade: 25px;
+}
+.message-navigation-track[data-after] {
+  --bottom-fade: 25px;
+}
+.message-navigation-track:is(:hover, :focus-within) {
+  mask-image: none;
+}
+.message-navigation-track::-webkit-scrollbar {
+  display: none;
+}
+.message-navigation-marker {
+  --wave: 6px;
+  position: absolute;
+  inset-inline-start: 0;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 0 0 0 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  color: color-mix(in srgb, var(--color-subtle) 30%, transparent);
 }
 
 .message-navigation-marker > span {
-  display: grid;
-  justify-items: center;
-  gap: 2px;
-  width: var(--message-mark-width);
   pointer-events: none;
-  transition:
-    width 160ms cubic-bezier(0.2, 0.75, 0.3, 1),
-    color 160ms ease-out;
-}
-
-.message-navigation-marker > span::before,
-.message-navigation-marker[data-group="true"] > span::after {
-  width: 100%;
+  width: var(--wave);
   height: 2px;
   border-radius: 2px;
   background: currentColor;
-  content: "";
+  transition:
+    width 130ms cubic-bezier(0.2, 0.75, 0.3, 1),
+    background-color 150ms ease-out;
 }
 
-.message-navigation-marker[data-group="true"] > span::after {
-  width: 67%;
+.message-navigation-marker[data-in-view] {
+  color: color-mix(in srgb, var(--color-muted) 70%, transparent);
 }
-
-.message-navigation-marker:has(
-  + :where(
-    .message-navigation-marker:hover,
-    .message-navigation-marker:focus-visible
-  )
-),
-:where(
-    .message-navigation-marker:hover,
-    .message-navigation-marker:focus-visible
-  )
-  + .message-navigation-marker {
-  --message-mark-width: 10px;
-  color: color-mix(in srgb, var(--color-subtle) 55%, transparent);
-}
-
-.message-navigation-marker[aria-current="true"] {
-  --message-mark-width: 10px;
-  color: color-mix(in srgb, var(--color-subtle) 66%, transparent);
-}
-
-.message-navigation-marker:is(:hover, :focus-visible, [aria-expanded="true"]) {
-  --message-mark-width: 16px;
-  color: var(--color-accent);
-}
-
-.conversation-message-navigation[data-compact="true"] {
-  padding-top: 7px;
-  justify-content: flex-start;
-}
-
-.conversation-message-navigation[data-compact="true"]
+/* Browsing the rail and reading the transcript are mutually exclusive. */
+.conversation-message-navigation:is(:hover, [data-exploring])
   .message-navigation-marker {
-  height: 26px;
-  border-radius: 7px;
-  color: var(--color-subtle);
+  color: color-mix(in srgb, var(--color-subtle) 58%, transparent);
 }
-
-.conversation-message-navigation[data-compact="true"]
-  .message-navigation-marker:is(
-    :hover,
-    :focus-visible,
-    [aria-expanded="true"]
-  ) {
-  background: var(--color-hover);
+.message-navigation-marker[data-distance="3"] {
+  --wave: 10px;
+}
+.message-navigation-marker[data-distance="2"] {
+  --wave: 14px;
+}
+.message-navigation-marker[data-distance="1"] {
+  --wave: 20px;
+}
+.conversation-message-navigation
+  .message-navigation-track
+  .message-navigation-marker[data-distance="0"] {
+  --wave: 26px;
+  color: var(--color-text);
+}
+.conversation-message-navigation
+  .message-navigation-track
+  .message-navigation-marker[data-bookmarked] {
   color: var(--color-accent);
 }
-
-.message-navigation-marker > .ui-icon {
-  width: 14px;
-  height: 14px;
+.conversation-message-navigation:not(:hover, [data-exploring])
+  .message-navigation-marker[data-bookmarked]:not([data-in-view]) {
+  color: color-mix(in srgb, var(--color-accent) 78%, transparent);
 }
-
-.message-navigation-popup.ui-popup {
+.message-navigation-marker[data-bookmarked] > span {
+  height: 3px;
+}
+.navigation-position {
   position: absolute;
-  inset-inline-start: calc(100% + 8px);
-  width: 274px;
-  min-width: 0;
-  overscroll-behavior: contain;
+  left: 6px;
+  width: 6px;
+  height: 6px;
+  border: solid var(--color-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.navigation-position[data-above="true"] {
+  transform: rotate(225deg);
+}
+.navigation-filter,
+.navigation-bookmark {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--color-subtle);
+  border-radius: 7px;
+  cursor: pointer;
+}
+.navigation-filter {
+  position: absolute;
+  left: 0;
+  pointer-events: auto;
+  opacity: 0;
+  transition: opacity 130ms ease-out;
+}
+.conversation-message-navigation:is(:hover, :focus-within, [data-browsing])
+  .navigation-filter {
+  opacity: 1;
+}
+.navigation-filter::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 -6px;
+}
+:is(.navigation-bookmark, .navigation-filter):hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+:is(.navigation-bookmark, .navigation-filter)[aria-pressed="true"] {
+  color: var(--color-accent);
+}
+.message-navigation-preview {
+  position: absolute;
+  inset-inline-start: calc(100% + 6px);
+  width: 360px;
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px 9px;
+  border-radius: 14px;
+  background: var(--color-popup);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--color-field-line) 72%, transparent),
+    0 2px 6px #00000009,
+    0 9px 30px #00000012;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-text);
   pointer-events: auto;
 }
-
-.message-navigation-popup .ui-popup-item {
-  min-height: 34px;
+.message-navigation-preview::before {
+  content: "";
+  position: absolute;
+  inset: -1px 100% -1px -7px;
+}
+.message-navigation-preview footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 8px -6px 0 0;
+  color: var(--color-subtle);
   font-size: 12px;
-  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
 }
-
-.message-navigation-popup .ui-popup-item[aria-current="true"] {
-  color: var(--color-accent);
+.navigation-exchange {
+  user-select: text;
+  cursor: text;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
-
-.message-navigation-popup .ui-popup-item > span {
+.navigation-question,
+.navigation-reply {
   display: -webkit-box;
-  overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  white-space: pre-line;
+  overflow: hidden;
+  overflow-wrap: anywhere;
 }
-
+.navigation-question {
+  -webkit-line-clamp: 3;
+  font-weight: 550;
+}
+.navigation-reply,
+.navigation-status {
+  margin-top: 8px;
+  color: var(--color-muted);
+  -webkit-line-clamp: 5;
+}
+.navigation-status {
+  font-size: 12px;
+}
 @media (prefers-reduced-motion: reduce) {
-  .message-navigation-marker > span {
+  .message-navigation-marker > span,
+  .navigation-filter {
     transition: none;
   }
 }

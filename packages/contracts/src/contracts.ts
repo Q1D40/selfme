@@ -20,6 +20,7 @@ import { memoryDreamCommands, type MemoryDreamView } from "./memory-dream.ts";
 import { compassClaimCommand, type CompassDisplayQuote } from "./compass.ts";
 import {
   discussionCommands,
+  discussionSelectionCommand,
   discussionFocusSchema,
   type DiscussionFocus,
   type DiscussionNote,
@@ -205,6 +206,8 @@ export interface Project {
 }
 
 export interface Conversation {
+  /** Local reading marks. Never change execution context or last activity. */
+  bookmarkedInputIds?: string[];
   workbench?: WorkbenchBinding;
   /** Experts invited by a later workbench change are available from the next task that was sent with them. */
   workbenchInvitedExperts?: string[];
@@ -237,6 +240,35 @@ export interface Conversation {
   permissions?: ConversationPermissionState;
   /** Shared choice; native permission receipts remain scoped to their original execution. */
   approvalPolicy?: ConversationApprovalPolicy;
+}
+
+export const navigableInput = (
+  input: Pick<UserInput, "kind">,
+  owner: Pick<Run, "evolution">,
+) =>
+  input.kind !== "answer" && (input.kind === "supplement" || !owner.evolution);
+
+export function setMessageBookmark(
+  conversation: Conversation,
+  owner: Run | undefined,
+  input: Pick<UserInput, "kind" | "id" | "runId"> | null | undefined,
+  bookmarked: boolean,
+) {
+  if (
+    !owner ||
+    !input ||
+    input.runId !== owner.id ||
+    owner.agent ||
+    (owner.conversationId ?? owner.id) !== conversation.id ||
+    conversation.deletedAt ||
+    !navigableInput(input, owner)
+  )
+    throw new Error("这条消息已不存在。");
+  const ids = new Set(conversation.bookmarkedInputIds);
+  if (bookmarked) ids.add(input.id);
+  else ids.delete(input.id);
+  if (ids.size) conversation.bookmarkedInputIds = [...ids];
+  else delete conversation.bookmarkedInputIds;
 }
 
 export function conversationAfterMessage(
@@ -811,6 +843,7 @@ export const rendererCommandSchema = z.discriminatedUnion("type", [
   ...memoryDreamCommands,
   compassClaimCommand,
   ...discussionCommands,
+  discussionSelectionCommand,
   ...collaborationCommandSchemas,
   ...agentRoleCommands,
   ...workbenchCommands,
@@ -1109,6 +1142,15 @@ export const rendererCommandSchema = z.discriminatedUnion("type", [
       type: z.literal("conversation.archive"),
       conversationId: id,
       archived: z.boolean(),
+      commandId,
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("conversation.bookmark"),
+      conversationId: id,
+      inputId: id,
+      bookmarked: z.boolean(),
       commandId,
     })
     .strict(),

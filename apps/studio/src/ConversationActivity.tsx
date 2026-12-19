@@ -627,6 +627,7 @@ export function ConversationActivity({
     <section
       className="conversation-activity-message"
       data-activity-id={groupId}
+      data-navigation-run={items[0]?.runId}
       data-status={status}
     >
       <ActivityDisclosure

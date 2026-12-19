@@ -1156,12 +1156,6 @@ button:disabled {
   overflow-wrap: anywhere;
   pointer-events: none;
 }
-.ui-tooltip--message-preview:not([hidden]) {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
 .ui-toasts {
   position: fixed;
   z-index: 200;

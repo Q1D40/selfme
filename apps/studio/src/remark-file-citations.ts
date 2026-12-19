@@ -1,3 +1,5 @@
+import { parse, postprocess, preprocess } from "micromark";
+import { gfm } from "micromark-extension-gfm";
 import type { Plugin } from "unified";
 import type {} from "remark-parse";
 import type { State, Tokenizer } from "micromark-util-types";
@@ -63,6 +65,29 @@ function pathAttribute(raw: string) {
     }
   }
   return path;
+}
+
+// Keep the original Markdown, including literal examples inside code. Only
+// replace the same inline transport directives that the reader renders as files.
+export function replyActionText(text: string) {
+  if (!text.includes(marker)) return text;
+  const parser = parse({ extensions: [gfm(), { text: { 58: { tokenize } } }] });
+  const events = postprocess(
+    parser.document().write(preprocess()(text, undefined, true)),
+  );
+  let result = "",
+    offset = 0;
+  for (const [event, token] of events) {
+    if (event !== "enter" || token.type !== "selfmeFileCitation") continue;
+    const path = pathAttribute(
+      text.slice(token.start.offset, token.end.offset),
+    );
+    result +=
+      text.slice(offset, token.start.offset) +
+      (path ? citationFileName(path) : "");
+    offset = token.end.offset;
+  }
+  return result + text.slice(offset);
 }
 
 export const remarkFileCitations: Plugin<[readonly ChatAttachment[]], Root> =

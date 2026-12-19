@@ -1204,10 +1204,10 @@ export class Store {
       .prepare(
         `
       SELECT n.id,n.scope_kind,n.scope_id,n.title,n.discussed_at,n.outcome,n.source_input_id,
-        c.id AS conversation_id, COALESCE(i.run_id,q.after_run_id) AS run_id,
+        c.id AS conversation_id, COALESCE(json_extract(n.outcome,'$.selection.runId'),i.run_id,q.after_run_id) AS run_id,
         CASE WHEN json_extract(c.data,'$.deletedAt') IS NULL AND
           (n.scope_kind='conversation' OR json_extract(c.data,'$.projectId')=n.scope_id)
-          THEN COALESCE(json_extract(i.data,'$.text'),json_extract(q.data,'$.text'),'') ELSE '' END AS source_text
+          THEN COALESCE(json_extract(n.outcome,'$.selection.text'),json_extract(i.data,'$.text'),json_extract(q.data,'$.text'),'') ELSE '' END AS source_text
       FROM discussion_notes n
       JOIN conversations c ON c.id=n.source_conversation_id
       LEFT JOIN inputs i ON i.id=n.source_input_id
@@ -1229,7 +1229,8 @@ export class Store {
       const outcome = JSON.parse(String(row.outcome)) as Omit<
         DiscussionStatus,
         "discussedAt"
-      >;
+      > & { selection?: DiscussionReference & { text: string } };
+      const selected = outcome.selection;
       return {
         id: String(row.id),
         scope: owner,
@@ -1255,6 +1256,13 @@ export class Store {
           conversationId: String(row.conversation_id),
           runId: String(row.run_id ?? ""),
           inputId: String(row.source_input_id),
+          ...(selected && {
+            selection: {
+              type: selected.type,
+              id: selected.id,
+              runId: selected.runId,
+            },
+          }),
           text: String(row.source_text ?? ""),
         },
       };
@@ -1297,12 +1305,13 @@ export class Store {
     title: string,
     inputId: string,
     conversationId: string,
+    selection?: DiscussionReference & { text: string },
   ): void {
     this.db
       .prepare(
         `
-      INSERT INTO discussion_notes(id,scope_kind,scope_id,title,source_input_id,source_conversation_id,position)
-      VALUES(?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM discussion_notes WHERE scope_kind=? AND scope_id=?))
+      INSERT INTO discussion_notes(id,scope_kind,scope_id,title,source_input_id,source_conversation_id,outcome,position)
+      VALUES(?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM discussion_notes WHERE scope_kind=? AND scope_id=?))
     `,
       )
       .run(
@@ -1312,6 +1321,7 @@ export class Store {
         title,
         inputId,
         conversationId,
+        JSON.stringify({ selection }),
         scope.kind,
         scope.id,
       );
@@ -1323,7 +1333,10 @@ export class Store {
   ): void {
     this.db
       .prepare(
-        "UPDATE discussion_notes SET discussed_at=?,outcome=? WHERE id=?",
+        // Preserve human-selected source metadata across all status transitions.
+        `UPDATE discussion_notes SET discussed_at=?,
+         outcome=json_patch(json_object('selection',json_extract(outcome,'$.selection')),json(?))
+         WHERE id=?`,
       )
       .run(
         discussedAt,

@@ -21,6 +21,13 @@ import {
   type ChatAttachment,
 } from "./ComposerAttachments.tsx";
 import { ComposerMessage } from "./ComposerMessage.tsx";
+import { replyActionText } from "./remark-file-citations.ts";
+import { MessageActions, type MessageActionProps } from "./MessageActions.tsx";
+import {
+  appendMessageDraft,
+  inputBody,
+  messageReference,
+} from "./message-actions.ts";
 import { ConversationQuoteSelection } from "./ComposerQuoteSelection.tsx";
 import {
   referenceToken,
@@ -63,6 +70,7 @@ import {
   RoleAvatar,
   RoleTool,
 } from "./ConversationExperts.tsx";
+import { canReceiveReply, navigationEntries } from "./message-navigation.ts";
 import { ConversationMessageNavigation } from "./ConversationMessageNavigation.tsx";
 import {
   detachDraftExpert,
@@ -74,7 +82,10 @@ import {
   type MentionRole,
 } from "./role-mentions.tsx";
 import { expertRemovalInSnapshot } from "../../../packages/contracts/src/expert-membership.ts";
-import { publishedExpertReply } from "../../../packages/contracts/src/collaboration.ts";
+import {
+  expertUpdateAnchor,
+  publishedExpertReply,
+} from "../../../packages/contracts/src/collaboration.ts";
 import { delegatedReplyItems } from "./conversation-activity-model.ts";
 import { RoleSettings } from "./RoleSettings.tsx";
 import {
@@ -140,11 +151,13 @@ import {
   canContinue,
   canEndRun,
   isRunFinished,
+  navigableInput,
   LOCAL_ATTACHMENTS_HEADER,
   type CommandResult,
   type Reply,
   type RendererCommand,
   type Snapshot,
+  type UserInput,
   type WorkItem,
   type RunView,
   type ProjectContextDecision,
@@ -279,6 +292,8 @@ import { DiscussionNotesDialog } from "./DiscussionNotesDialog.tsx";
 import {
   discussionScopeKey,
   discussionScopeOf,
+  sameDiscussionSelection,
+  type DiscussionSelectionCommand,
   scopedDiscussionNotes,
   type DiscussionNote,
   type DiscussionScope,
@@ -1142,6 +1157,7 @@ function Application() {
         {
           kind: "expert-reply" as const,
           id: `expert-reply:${task.id}`,
+          replyItemId: task.replyItemId,
           createdAt:
             task.attempts.find((attempt) => attempt.id === result.attemptId)
               ?.completedAt ?? task.updatedAt,
@@ -1242,7 +1258,7 @@ function Application() {
       return [
         {
           kind: "expert-update" as const,
-          id: `expert-update:${message.id}`,
+          id: expertUpdateAnchor(message.id),
           createdAt: message.publicAt,
           role: task.role,
           execution: snapshot.agentRuns?.find(
@@ -1265,9 +1281,7 @@ function Application() {
           id: `input:${input.id}`,
           createdAt: input.createdAt,
           input,
-          navigable:
-            input.kind !== "answer" &&
-            (input.kind === "supplement" || !owner.evolution),
+          navigable: navigableInput(input, owner),
           taskStatus: owner.status,
           currentScope:
             owner.projectId ===
@@ -1344,8 +1358,14 @@ function Application() {
         })),
     ),
   ].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const navigableInputs = timeline.flatMap((entry) =>
-    entry.kind === "user" && entry.navigable ? [entry.input] : [],
+  const messageIndex = navigationEntries(
+    timeline.filter(
+      (entry) =>
+        entry.kind === "user" ||
+        entry.kind === "agent" ||
+        entry.kind === "expert-reply",
+    ),
+    processNotes,
   );
   const evolutionObservationIds = snapshot.projects
     .filter((p) => p.evolution?.enabled && !p.archivedAt)
@@ -4522,6 +4542,8 @@ function Application() {
                     <article
                       className={`assistant-message${sourceTarget?.type === "item" && sourceTarget.runId === item.runId && sourceTarget.id === item.id ? " source-message-hit" : ""}`}
                       key={item.id}
+                      data-quote-id={item.id}
+                      data-quote-run={item.runId}
                       id={sourceAnchor({
                         runId: item.runId,
                         type: "item",
@@ -4534,6 +4556,7 @@ function Application() {
                         fileSources={replyFileSources(item.createdAt)}
                         onOpenLink={(href) => void openLink(href)}
                       />
+                      {renderReplyActions(item)}
                     </article>
                   ))}
                 {activityGroups(items).map(renderActivity)}
@@ -5253,24 +5276,173 @@ function Application() {
         (participantIds.has(role.id) && role.id !== ASSISTANT_ROLE_ID),
     );
   }
+  function messageNotice(text: string) {
+    if (activeDraftKey.current === draftKey) setToast({ text });
+  }
+  function quoteIntoDraft(source: ComposerReferenceSource) {
+    if (activeDraftKey.current !== draftKey || composerInputDisabled) return;
+    if (latestDrafts.current[draftKey] !== drafts[draftKey]) {
+      messageNotice("草稿已变化，请重新引用。");
+      return;
+    }
+    // An inactive composer may still have a selection. Never overwrite it.
+    const { end } = insertionRange();
+    const position =
+      [...draftReferences, ...draftMentions].find(
+        (m) => m.start < end && end < m.end,
+      )?.end ?? end;
+    insertComposerReference(source, { start: position, end: position });
+  }
+  function quoteMessage(origin: { runId: string; id: string }, text: string) {
+    if (!currentConversation) return;
+    const source = messageReference(
+      {
+        id: origin.id,
+        runId: origin.runId,
+        conversationId: currentConversation.id,
+        projectId: project?.id,
+      },
+      text,
+    );
+    if (text.trim().length > source.excerpt!.length)
+      messageNotice("已引用消息开头。可选中原文引用指定段落。");
+    quoteIntoDraft(source);
+  }
+  function inputActions(input: UserInput): MessageActionProps {
+    const editable = !composerInputDisabled && input.delivery === "delivered";
+    return {
+      read: () => inputBody(input),
+      notice: messageNotice,
+      onQuote: editable ? (text) => quoteMessage(input, text) : undefined,
+      onReuse: editable
+        ? () => {
+            if (
+              input.sampleMaterials?.some(
+                (m) => !acceptsWorkbenchMaterial(sampleSource, m),
+              )
+            )
+              throw Error("工作台的样例材料已变化，请重新选择。");
+            const updated = appendMessageDraft(
+              {
+                ...drafts[draftKey],
+                text: draft,
+                roleMentions: draftMentions,
+                expertRoleId: undefined,
+              },
+              input,
+              mentionRoles.map((role) => role.id),
+            );
+            setDrafts((previous) => ({ ...previous, [draftKey]: updated }));
+            setRecipientMenu(null);
+            focusComposer(updated.text.length, updated.text);
+            if (draft.trim()) messageNotice("已追加到草稿，原有内容已保留。");
+          }
+        : undefined,
+    };
+  }
+  function renderReplyActions(item: WorkItem) {
+    if (!item.text.trim() || item.status !== "completed") return null;
+    return (
+      <MessageActions
+        notice={messageNotice}
+        onQuote={
+          composerInputDisabled ? undefined : (text) => quoteMessage(item, text)
+        }
+        read={async () => {
+          const expanded = expandedOutputs[item.runId + "/" + item.id];
+          let text = item.text;
+          if (item.truncated) {
+            const full =
+              expanded?.totalLength === item.totalLength
+                ? expanded
+                : (
+                    await capabilityCommand({
+                      type: "item.read",
+                      runId: item.runId,
+                      itemId: item.id,
+                    })
+                  ).item;
+            if (!full || full.truncated)
+              throw Error("无法读取完整消息，请重试。");
+            text = full.text;
+          }
+          return replyActionText(text);
+        }}
+      />
+    );
+  }
+  async function discussSelection(
+    source: ComposerReferenceSource,
+    text: string,
+    type: "input" | "item",
+  ) {
+    if (
+      !currentConversation ||
+      source.conversationId !== currentConversation.id ||
+      !source.runId ||
+      composerInputDisabled
+    )
+      return;
+    const scope = discussionScopeOf(currentConversation);
+    const command: DiscussionSelectionCommand = {
+      type: "discussion.add-selection",
+      commandId: crypto.randomUUID(),
+      conversationId: currentConversation.id,
+      scope,
+      source: { type, id: source.id, runId: source.runId },
+      text,
+    };
+    const exists = snapshot.discussionNotes?.some((note) =>
+      sameDiscussionSelection(note, command),
+    );
+    try {
+      if (!exists) await capabilityCommand(command);
+      if (activeDraftKey.current === draftKey)
+        setToast({
+          text: exists ? "这段内容已在讨论清单中。" : "已加入讨论清单",
+          label: "查看清单",
+          action: () => setDiscussionScope(scope),
+        });
+    } catch (error) {
+      messageNotice(
+        error instanceof Error ? error.message : "操作未能完成，请重试。",
+      );
+    }
+  }
   function renderExpertMessage(
     entry: (typeof expertReplies)[number] | (typeof expertUpdates)[number],
   ) {
-    const { item, role, execution } = entry;
+    const { role, execution } = entry;
+    const item =
+      entry.item ??
+      (entry.kind === "expert-reply" && entry.replyItemId && execution
+        ? itemsFor(execution).find(
+            (candidate) => candidate.id === entry.replyItemId,
+          )
+        : undefined);
+    const origin =
+      item ??
+      (entry.kind === "expert-update"
+        ? { runId: entry.owner.id, id: entry.id }
+        : entry.replyItemId && execution
+          ? { runId: execution.id, id: entry.replyItemId }
+          : undefined);
     const expanded = item && expandedOutputs[`${item.runId}/${item.id}`];
     const full =
       expanded?.totalLength === item?.totalLength ? expanded?.text : undefined;
     const name = displayExpert(role);
     return (
       <article
-        className="assistant-message expert-public-reply"
+        className={`assistant-message expert-public-reply${origin && sourceTarget?.type === "item" && sourceTarget.runId === origin.runId && sourceTarget.id === origin.id ? " source-message-hit" : ""}`}
         key={entry.id}
         id={
-          item && sourceAnchor({ runId: item.runId, type: "item", id: item.id })
+          origin &&
+          sourceAnchor({ runId: origin.runId, type: "item", id: origin.id })
         }
         tabIndex={-1}
-        data-quote-id={item?.id}
-        data-quote-run={item?.runId}
+        data-quote-id={origin?.id}
+        data-quote-run={origin?.runId}
+        data-navigation-run={entry.owner.id}
         data-expert-reply={entry.kind === "expert-reply" ? role.id : undefined}
         data-expert-update={
           entry.kind === "expert-update" ? role.id : undefined
@@ -5308,6 +5480,19 @@ function Application() {
           >
             {tr("读取完整消息")}
           </button>
+        )}
+        {item ? (
+          renderReplyActions(item)
+        ) : (
+          <MessageActions
+            read={() => replyActionText(entry.text)}
+            notice={messageNotice}
+            onQuote={
+              origin && !composerInputDisabled
+                ? (text) => quoteMessage(origin, text)
+                : undefined
+            }
+          />
         )}
       </article>
     );
@@ -6090,6 +6275,7 @@ function Application() {
                                     key={entry.id}
                                     data-quote-id={entry.item.id}
                                     data-quote-run={entry.item.runId}
+                                    data-navigation-run={entry.item.runId}
                                     id={sourceAnchor({
                                       runId: entry.item.runId,
                                       type: "item",
@@ -6223,6 +6409,10 @@ function Application() {
                                           {tr("读取完整消息")}
                                         </button>
                                       )}
+                                    {!processNotes.has(entry.item) &&
+                                      activityDetails(entry.item)
+                                        .computerNote !== true &&
+                                      renderReplyActions(entry.item)}
                                     {groups
                                       .filter(
                                         (group) =>
@@ -6489,6 +6679,16 @@ function Application() {
                                     key={entry.id}
                                     data-quote-id={entry.input.id}
                                     data-quote-run={entry.input.runId}
+                                    data-navigation-input={
+                                      entry.navigable
+                                        ? entry.input.id
+                                        : undefined
+                                    }
+                                    data-navigation-run={
+                                      canReceiveReply(entry.input)
+                                        ? entry.input.runId
+                                        : undefined
+                                    }
                                     id={inputSourceAnchor(entry.input)}
                                     data-submission-anchor={submissionAnchor(
                                       entry.input.id,
@@ -6524,6 +6724,12 @@ function Application() {
                                         references={entry.input.references}
                                       />
                                     </div>
+                                    {entry.navigable &&
+                                      entry.input.delivery === "delivered" && (
+                                        <MessageActions
+                                          {...inputActions(entry.input)}
+                                        />
+                                      )}
                                     <RunningMessageReceipt
                                       status={
                                         entry.input.runningMessageState ??
@@ -6779,21 +6985,38 @@ function Application() {
                         aria-hidden="true"
                       />
                     </div>
-                    {!outlineProjectId && navigableInputs.length > 1 && (
-                      <ConversationMessageNavigation
-                        key={`message-navigation:${draftKey}`}
-                        inputs={navigableInputs}
-                        scrollRef={scroll}
-                        contentRef={viewport.contentRef}
-                        onLocate={(input) => {
-                          if (!viewport.locateMessage(inputSourceAnchor(input)))
-                            return;
-                          sourceRequests.current.cancel();
-                          setSourceTarget(null);
-                          setLocatedInput({ key: draftKey, id: input.id });
-                        }}
-                      />
-                    )}
+                    {!outlineProjectId &&
+                      currentConversation &&
+                      messageIndex.length > 1 && (
+                        <ConversationMessageNavigation
+                          key={`message-navigation:${draftKey}`}
+                          entries={messageIndex}
+                          bookmarks={currentConversation.bookmarkedInputIds}
+                          displayExpert={displayExpert}
+                          saving={busy}
+                          onBookmark={(inputId, bookmarked) =>
+                            void perform({
+                              type: "conversation.bookmark",
+                              conversationId: currentConversation.id,
+                              inputId,
+                              bookmarked,
+                              commandId: crypto.randomUUID(),
+                            })
+                          }
+                          scrollRef={scroll}
+                          contentRef={viewport.contentRef}
+                          onLocate={(input) => {
+                            if (
+                              !viewport.locateMessage(inputSourceAnchor(input))
+                            )
+                              return false;
+                            sourceRequests.current.cancel();
+                            setSourceTarget(null);
+                            setLocatedInput({ key: draftKey, id: input.id });
+                            return true;
+                          }}
+                        />
+                      )}
                     {viewport.showJump && (
                       <button
                         className="icon-button conversation-jump"
@@ -6808,7 +7031,9 @@ function Application() {
                       <ConversationQuoteSelection
                         key={draftKey}
                         container={scroll}
-                        onQuote={insertComposerReference}
+                        onQuote={quoteIntoDraft}
+                        notice={messageNotice}
+                        onDiscuss={discussSelection}
                         conversationId={currentConversation?.id}
                         projectId={project?.id}
                       />
@@ -7526,11 +7751,13 @@ function Application() {
             canReadSource={(note) => !!discussionSource(note)}
             onSource={(note) => {
               setDiscussionScope(null);
-              void openSource({
-                runId: note.source.runId,
-                type: "input",
-                id: note.source.inputId,
-              });
+              void openSource(
+                note.source.selection ?? {
+                  runId: note.source.runId,
+                  type: "input",
+                  id: note.source.inputId,
+                },
+              );
             }}
             onReference={(reference) => {
               setDiscussionScope(null);

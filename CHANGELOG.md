@@ -4,6 +4,12 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
+## [0.1.8](https://github.com/Q1D40/selfme/releases/tag/v0.1.8)
+
+- **长对话导航**　每条提问都有独立的短线，颜色随当前可见的问答变化。悬停可预览问题、回复和发送时间。长对话中可以单独滚动导航，点击短线才跳到原文。
+- **消息书签**　在预览卡片里标记重要问答，重新打开对话后仍可找到。导航需要滚动时，可以切换到「只看书签」。
+- **消息操作**　悬停可复制和引用消息。重新编辑自己发过的消息时，文字和附件会追加到当前草稿，原消息保留。选中文字即可加入讨论清单，之后能从清单回到原话，包括专家回复。
+
 ## [0.1.7](https://github.com/Q1D40/selfme/releases/tag/v0.1.7)
 
 - **macOS 电脑操作**　在设置或任务中，点「开启」即可申请缺少的权限。升级后如果系统开关已打开但权限仍未生效，SelfMe 会在你点击时尝试清理当前应用的该项旧记录，再向系统申请。回到应用后自动复查。
@@ -70,6 +76,12 @@
 ## English
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### [0.1.8](https://github.com/Q1D40/selfme/releases/tag/v0.1.8)
+
+- **Long conversations** · Each question has its own mark. The marks highlight the turns on screen. Hover to preview a question, the reply and the time you sent it. Scroll the marks independently and click one to jump to the original.
+- **Bookmarks** · Bookmark a turn from its preview and find it again when you reopen the conversation. When the navigation scrolls, choose **Bookmarks only** to narrow the list.
+- **Message actions** · Hover to copy or quote a message. **Edit again** appends your text and attachments to the current draft and keeps the original. Select a passage to add it to the discussion list and return to the source later, including replies from experts.
 
 ### [0.1.7](https://github.com/Q1D40/selfme/releases/tag/v0.1.7)
 

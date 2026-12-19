@@ -97,6 +97,95 @@ async function setup(t: TestContext) {
   };
 }
 
+test("directly adding excerpts keeps the actual reply or input as source through reopen and status changes", async (t) => {
+  const f = await setup(t);
+  const a = await f.start("给我看一下讨论清单", [{ action: "list" }]);
+  const input = f.store.inputs(a.runId)[0];
+  const item = f.store
+    .items(a.runId)
+    .find((item) => item.type === "discussionReply")!;
+  assert.ok(item);
+  const scope = { kind: "project", id: f.projectId } as const;
+  const cmd = {
+    type: "discussion.add-selection" as const,
+    commandId: randomUUID(),
+    conversationId: a.conversationId,
+    scope,
+    source: { runId: a.runId, type: "item" as const, id: item.id },
+    text: item.text.slice(0, 5),
+  };
+  f.service.addSelection(cmd, "selection");
+  f.service.addSelection({ ...cmd, commandId: randomUUID() }, "duplicate");
+  const original = {
+    ...cmd,
+    commandId: randomUUID(),
+    source: { ...cmd.source, type: "input" as const, id: input.id },
+    text: "讨论清单",
+  };
+  f.service.addSelection(original, "input");
+  const notes = f.store.discussionNotes(scope);
+  assert.equal(notes.length, 2);
+  assert.equal(notes[0].source.text, cmd.text);
+  assert.deepEqual(notes[0].source.selection, cmd.source);
+  assert.equal(notes[1].source.text, original.text);
+  assert.deepEqual(notes[1].source.selection, original.source);
+  assert.throws(
+    () =>
+      f.service.addSelection(
+        { ...cmd, commandId: randomUUID(), scope: { ...scope, id: f.other } },
+        "foreign",
+      ),
+    /归属/,
+  );
+  f.service.change(
+    {
+      type: "discussion.set-discussed",
+      commandId: randomUUID(),
+      noteId: cmd.commandId,
+      scope,
+      discussed: true,
+    },
+    "settle",
+  );
+  f.reopen();
+  const result = f.store
+    .discussionNotes(scope)
+    .find((n) => n.id === cmd.commandId)!;
+  assert.ok(result.discussedAt);
+  assert.deepEqual(result.source, notes[0].source);
+  assert.equal(f.store.inputs(a.runId).length, 1);
+  assert.equal(f.store.items(a.runId).length, 1);
+});
+
+test("expert updates can only be saved from their published conversation", async (t) => {
+  const f = await setup(t);
+  const { runId, conversationId } = await f.start("还有哪些事？", [
+    { action: "list" },
+  ]);
+  const id = randomUUID();
+  const command = {
+    type: "discussion.add-selection" as const,
+    commandId: randomUUID(),
+    scope: { kind: "project" as const, id: f.projectId },
+    conversationId,
+    source: { type: "item" as const, id: "expert-update:" + id, runId },
+    text: "验收边界",
+  };
+  const message = { publicUpdate: "确认验收边界", text: "private" };
+  f.store.db
+    .prepare("INSERT INTO agent_messages VALUES(?,?,?)")
+    .run(id, runId, JSON.stringify(message));
+  assert.throws(() => f.service.addSelection(command, "private"), /无法引用/);
+  f.store.db
+    .prepare("UPDATE agent_messages SET data=? WHERE id=?")
+    .run(JSON.stringify({ ...message, publicAt: "2026-01-01" }), id);
+  f.service.addSelection(command, "public");
+  const [note] = f.store.discussionNotes();
+  assert.equal(note.source.text, command.text);
+  assert.deepEqual(note.source.selection, command.source);
+  assert.doesNotMatch(JSON.stringify(note), /private/);
+});
+
 test("one natural message saves several notes with the real source, stable numbering, and a durable scoped history", async (t) => {
   const f = await setup(t);
   const text = "下次咱们再聊筛选和分享入口哈，这两桩都帮我留一下。";

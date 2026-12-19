@@ -1,0 +1,67 @@
+.message-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+  line-height: 1;
+  user-select: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 110ms ease;
+}
+.message-actions > button.icon-button {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--color-subtle);
+  width: 24px;
+  height: 23px;
+}
+.message-actions > button.icon-button:is(:hover, :focus-visible, :active) {
+  color: var(--color-text);
+  background: transparent;
+}
+.message-actions > button .ui-icon {
+  width: 14px;
+  height: 14px;
+}
+:is(.supplement, .assistant-message):has(> .bubble-actions) {
+  position: relative;
+  margin-block-end: 36px;
+}
+.bubble-actions {
+  position: absolute;
+  top: 100%;
+  inset-inline: -3px 0;
+  z-index: 2;
+  padding-block-start: 4px;
+  /* Keep the path from the text to the buttons open during a diagonal move. */
+  transition:
+    opacity 100ms ease 140ms,
+    pointer-events 0s linear 140ms allow-discrete;
+}
+.supplement > .bubble-actions {
+  inset-inline: 0 3px;
+  justify-content: flex-end;
+}
+:where(
+    .supplement:has(> .user-message:hover),
+    .assistant-message:not(:has(.assistant-message:hover)):hover
+  )
+  > .bubble-actions,
+.message-actions:is(:hover, :focus-within) {
+  opacity: 1;
+  pointer-events: auto;
+  transition-delay: 0s;
+}
+body:has(.composer-quote-selection) .bubble-actions {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .message-actions {
+    transition: none;
+  }
+}

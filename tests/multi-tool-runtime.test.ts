@@ -4104,6 +4104,17 @@ for (const tool of AGENT_TOOL_IDS) {
       );
       await f.runtime.command(withdrawn.command);
       assert.equal(f.store.pendingRunningMessages(runId).length, 4);
+      await f.runtime.command({
+        type: "conversation.bookmark",
+        conversationId: task.conversationId!,
+        inputId: withdrawn.command.commandId,
+        bookmarked: true,
+        commandId: randomUUID(),
+      });
+      assert.deepEqual(
+        f.store.conversation(task.conversationId!).bookmarkedInputIds,
+        [withdrawn.command.commandId],
+      );
       const cancelled = await routeMessage(
         f.runtime,
         runId,
@@ -4111,6 +4122,10 @@ for (const tool of AGENT_TOOL_IDS) {
         "cancel",
       );
       assert.deepEqual(cancelled.cancelledDraft, draft);
+      assert.equal(
+        f.store.conversation(task.conversationId!).bookmarkedInputIds,
+        undefined,
+      );
       assert.ok(
         !cancelled.snapshot.runs
           .flatMap((run) => run.inputs)

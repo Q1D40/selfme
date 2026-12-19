@@ -4,9 +4,10 @@ import {
   isRunFinished,
   type RunStatus,
 } from "../../../packages/contracts/src/contracts.ts";
-import type {
-  RunningMessageAction,
-  RunningMessageState,
+import {
+  runningMessageLabel,
+  type RunningMessageAction,
+  type RunningMessageState,
 } from "./running-message-routing.ts";
 import "./running-message-receipt.css";
 
@@ -37,18 +38,11 @@ export function RunningMessageReceipt({
   if (status === "adjustment-delivered" && isRunFinished(taskStatus))
     return null;
 
-  const labels: Record<RunningMessageState, string> = {
-    queued: "已排队",
-    "queue-blocked": permissionChanged ? "权限已变化，等待确认" : "等待开始",
-    "adjustment-waiting": paused ? "继续后接入当前任务" : "等待接入当前任务",
-    "adjustment-sending": "正在接入当前任务",
-    "adjustment-unconfirmed": "未确认是否送达",
-    "adjustment-ended": "任务已结束，未送达",
-    "adjustment-delivered": "已送达当前任务",
-  };
   return (
     <div className="running-message-receipt">
-      <span role="status">{tr(labels[status])}</span>
+      <span role="status">
+        {tr(runningMessageLabel(status, paused, permissionChanged))}
+      </span>
       {status === "queued" && canJoin && onAction && (
         <button
           type="button"

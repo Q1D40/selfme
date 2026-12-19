@@ -1,3 +1,4 @@
+import { expertUpdateMessageId } from "../../../packages/contracts/src/collaboration.ts";
 import type {
   ContextSource,
   RunView,
@@ -38,7 +39,7 @@ export class SourceRequests {
 /** Read the referenced record, never another message near its original position. */
 export async function resolveSource(
   source: SourceReference,
-  run: Pick<RunView, "id" | "inputs">,
+  run: Pick<RunView, "id" | "inputs" | "collaboration">,
   visible: readonly WorkItem[],
   readItems: (runId: string) => Promise<WorkItem[]>,
   readItem: (item: WorkItem) => Promise<WorkItem>,
@@ -49,6 +50,14 @@ export async function resolveSource(
       throw new Error("原始输入当前无法读取，背景详情中仍保留原文引用。");
     return {};
   }
+  const updateId = expertUpdateMessageId(source.id);
+  if (
+    updateId &&
+    run.collaboration?.messages.some(
+      (m) => m.id === updateId && m.publicAt && m.publicUpdate,
+    )
+  )
+    return {};
   const matches = (item: WorkItem) =>
     item.runId === source.runId && item.id === source.id;
   let item = visible.find(matches);

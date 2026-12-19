@@ -8,6 +8,7 @@ import type {
   Project,
   OrganizationScope,
 } from "../../contracts/src/contracts.ts";
+import { setMessageBookmark } from "../../contracts/src/contracts.ts";
 import { Store } from "./store.ts";
 import { reviseMemorySourceAvailability } from "./project-memory.ts";
 
@@ -18,7 +19,7 @@ const directories = (project: Project) =>
 export const scopeOf = (conversation: Conversation) =>
   conversation.scopeId ?? conversation.projectId!;
 export const isOrganizationCommand = (command: CoreCommand) =>
-  /^(project\.(create|update|archive|pin|remove|restore)|conversation\.(rename|assign|archive|pin|delete|restore)|organization\.)/.test(
+  /^(project\.(create|update|archive|pin|remove|restore)|conversation\.(rename|assign|archive|bookmark|pin|delete|restore)|organization\.)/.test(
     command.type,
   );
 type OrganizationCommand = Extract<
@@ -34,6 +35,7 @@ type OrganizationCommand = Extract<
       | "conversation.rename"
       | "conversation.assign"
       | "conversation.archive"
+      | "conversation.bookmark"
       | "conversation.pin"
       | "conversation.delete"
       | "conversation.restore"
@@ -486,6 +488,25 @@ export class Organization {
             : this.conversation(value.conversationId);
         if (value.type === "conversation.restore")
           conversation.deletedAt = null;
+        if (value.type === "conversation.bookmark") {
+          // A queued request keeps its ID when promoted to a turn or adjustment.
+          const pending = this.store.pendingRunningMessage(value.inputId);
+          const input = pending
+            ? {
+                id: pending.id,
+                runId: pending.afterRunId,
+                kind: "supplement" as const,
+              }
+            : this.store.input(value.inputId);
+          setMessageBookmark(
+            conversation,
+            input ? this.store.run(input.runId) : undefined,
+            input,
+            value.bookmarked,
+          );
+          this.store.putConversation(conversation);
+          return;
+        }
         if (value.type === "conversation.rename")
           conversation.title = value.title;
         if (value.type === "conversation.archive") {

@@ -74,6 +74,68 @@ async function until(
   throw new Error("fixture did not reach expected state");
 }
 
+test("消息书签只存当前对话的输入 ID，归档保留，不更新活动时间或重放任务", async () => {
+  const env = await environment();
+  try {
+    const a = await env.send({ type: "conversation.start", text: "ordinary" });
+    await until(env.runtime, a.runId!);
+    const b = await env.send({ type: "conversation.start", text: "another" });
+    await until(env.runtime, b.runId!);
+    const store = env.runtime.store;
+    const conversationId = a.conversationId!;
+    const before = store.conversation(conversationId);
+    const input = store.inputs(a.runId!)[0];
+    const turns = env.starts.length;
+    const request = {
+      type: "conversation.bookmark",
+      conversationId,
+      inputId: input.id,
+      bookmarked: true,
+    };
+    const updated = await env.send(request);
+    assert.deepEqual(
+      updated.snapshot.conversations.find((c) => c.id === conversationId)
+        ?.bookmarkedInputIds,
+      [input.id],
+    );
+    await env.send(request);
+    assert.deepEqual(store.conversation(conversationId), {
+      ...before,
+      bookmarkedInputIds: [input.id],
+    });
+    await assert.rejects(
+      env.send({ ...request, conversationId: b.conversationId }),
+      /消息已不存在/,
+    );
+    await assert.rejects(
+      env.send({ ...request, inputId: randomUUID() }),
+      /消息已不存在/,
+    );
+    await env.send({
+      type: "conversation.archive",
+      conversationId,
+      archived: true,
+    });
+    await env.send({
+      type: "conversation.archive",
+      conversationId,
+      archived: false,
+    });
+    assert.deepEqual(store.conversation(conversationId).bookmarkedInputIds, [
+      input.id,
+    ]);
+    await env.send({ ...request, bookmarked: false });
+    assert.equal(
+      store.conversation(conversationId).bookmarkedInputIds,
+      undefined,
+    );
+    assert.deepEqual(store.inputs(a.runId!)[0], input);
+    assert.equal(env.starts.length, turns);
+  } finally {
+    await env.close();
+  }
+});
+
 test("无项目可真实开始，独立对话使用不同私有工作目录与上下文作用域，不伪造可见项目", async () => {
   const env = await environment();
   try {

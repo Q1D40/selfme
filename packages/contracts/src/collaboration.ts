@@ -178,6 +178,14 @@ export interface CollaborationView {
   };
 }
 
+/** Stable anchor for a published expert message, even without a reply item. */
+export const expertUpdateAnchor = (messageId: string) =>
+  "expert-update:" + messageId;
+export function expertUpdateMessageId(anchor: string) {
+  const prefix = expertUpdateAnchor("");
+  return anchor.startsWith(prefix) ? anchor.slice(prefix.length) : undefined;
+}
+
 export function publishedExpertReply(task: HarnessAgent) {
   if (
     task.resultKind === "reply" &&
