@@ -315,6 +315,8 @@ function portablePreference(key: string, value: any) {
       ],
     };
   }
+  if (key === "memory.personal.v1" && value && typeof value === "object")
+    return { ...value, mode: "off" };
   if (key === "memory.dream.state.v1" && value && typeof value === "object")
     return { ...value, enabled: false, job: null };
   return value;
@@ -593,7 +595,7 @@ export function inspectBackupData(
     );
     const hasWork = !!db
       .prepare(
-        "SELECT 1 FROM preferences WHERE key IN ('agent.roles.v1','workbenches.v1','capabilities', 'tool-settings.v1') LIMIT 1",
+        "SELECT 1 FROM preferences WHERE key IN ('agent.roles.v1','workbenches.v1','capabilities', 'tool-settings.v1','memory.personal.v1') LIMIT 1",
       )
       .get();
     return {

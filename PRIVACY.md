@@ -19,6 +19,8 @@ SelfMe 在你的电脑上保存项目和对话，通过你选择的本机 AI 工
 
 SelfMe 的语音输入在本机识别，文字先进入草稿。发送后，文字按普通消息处理。SelfMe 管理的浏览器操作使用独立浏览资料，应用内网页预览也有单独的会话。外部打开的网页使用所选浏览器的环境。
 
+个人记忆默认关闭。开启后，SelfMe 可将相关偏好带到其他项目和对话，当前 AI 工具及其服务可能收到这些内容。选择「自动学习」还允许从今后的对话中学习偏好。你可以在「设置 → 通用 → 个人记忆」查看、修改、删除或关闭。删除记忆不会删除原对话或撤回已发送的内容。条目会随备份迁移，恢复后默认关闭。
+
 ## 本机保存什么
 
 正式版默认在 macOS 的 `~/Library/Application Support/SelfMe` 或 Windows 的 `%APPDATA%\SelfMe` 下保存数据。源码启动的应用和标有 DEV 的开发包共用同级的 `SelfMe-dev` 目录。设置 `SELFME_DATA_DIR` 后，以指定目录为准。两个版本仍可访问同一台电脑上的外部项目文件和 AI 工具自身的配置。
@@ -64,6 +66,8 @@ SelfMe stores projects and conversations on your computer and runs tasks through
 Experts can use different tools. Each tool has its own execution model, privacy settings and permissions. Check which windows, files and accounts you are granting access to before enabling browser access, computer use or third-party extensions. A CLI's own settings also apply when it invokes its native capabilities.
 
 SelfMe transcribes speech on your computer and puts the text in a draft. Once sent, it is handled like any other message. SelfMe-managed browser actions use a separate browser profile. In-app web previews have their own session. Pages opened externally use the selected browser's environment.
+
+Personal memory is off by default. When enabled, relevant preferences can travel across projects and conversations to the current AI tool and its services. Automatic mode also allows SelfMe to learn preferences from future conversations. Review, edit, delete or disable memories in **Settings → General → Personal memory**. Deleting a memory leaves the original chat and previously shared content intact. Backups include saved entries and restore them with personal memory off.
 
 ### What stays on disk
 

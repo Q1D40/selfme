@@ -448,7 +448,16 @@ async function setup(
   };
 }
 
-async function callCreation(cli: NativeFixture, run: Run, args: unknown) {
+function callCreation(cli: NativeFixture, run: Run, args: unknown) {
+  return callNativeTool(cli, run, CREATION_TOOL_NAME, args);
+}
+
+async function callNativeTool(
+  cli: NativeFixture,
+  run: Run,
+  tool: string,
+  args: unknown,
+) {
   const id = randomUUID();
   cli.emit("request", {
     id,
@@ -456,7 +465,7 @@ async function callCreation(cli: NativeFixture, run: Run, args: unknown) {
     params: {
       threadId: run.threadId,
       turnId: run.turnId,
-      tool: CREATION_TOOL_NAME,
+      tool,
       callId: id,
       arguments: args,
     },
@@ -8400,5 +8409,144 @@ test("missing desktop and web operations cannot silently finish a task", async (
     } finally {
       await f.close();
     }
+  }
+});
+
+test("all CLIs share current personal preferences across projects, with no memory tools or preference data when off", async () => {
+  const f = await setup();
+  try {
+    const view = () => f.runtime.snapshot().personalMemory!;
+    assert.deepEqual(view(), { mode: "off", revision: 0, entries: [] });
+    const configure = async (mode: "explicit" | "off" | "auto") => {
+      const command = {
+        type: "memory.personal.change",
+        change: { action: "configure", mode },
+        commandId: randomUUID(),
+        expectedRevision: view().revision,
+      };
+      await f.runtime.command(command);
+      await f.runtime.command(command);
+      assert.equal(view().revision, command.expectedRevision + 1);
+    };
+    const tool = "selfme_personal_memory";
+    const start = async (
+      toolId: AgentToolId,
+      text: string,
+      inProject: boolean,
+    ) => {
+      const cli = f.fixtures[toolId];
+      const commandId = randomUUID();
+      const sent = await f.runtime.command({
+        type: "conversation.start",
+        toolId,
+        ...(inProject ? { projectId: f.projectId } : {}),
+        text,
+        commandId,
+      });
+      const current = () => f.store.run(sent.runId!);
+      await until(() => !!current().turnId);
+      const frame = cli.calls.findLast(({ method }) => method === "turn/start")!
+        .p.input[0].text;
+      const request = cli.calls.findLast(
+        ({ method }) => method === "thread/start",
+      )!.p;
+      const data = JSON.parse(frame.slice(frame.indexOf("\n") + 1));
+      const finish = async () => {
+        const run = current();
+        await cli.finish(run.threadId!, "收到。", run.revision);
+        await until(() => current().status === "completed");
+      };
+      return {
+        finish,
+        data,
+        frame,
+        request,
+        id: commandId,
+        provided: request.dynamicTools.some(
+          (t: { name: string }) => t.name === tool,
+        ),
+        call: (args: object) =>
+          callNativeTool(cli, current(), tool, {
+            inputId: commandId,
+            action: "remember",
+            area: "comparison",
+            ...args,
+          }),
+      };
+    };
+    await configure("explicit");
+    for (const [index, toolId] of AGENT_TOOL_IDS.entries()) {
+      const text =
+        "比较方案时请先说明" +
+        [
+          "维护成本",
+          "发布时间",
+          "已知风险",
+          "人员需求",
+          "可行性",
+          "迁移成本",
+          "对既有功能的影响",
+          "验证方式",
+        ][index];
+      const chat = await start(toolId, "请记住，以后" + text, index % 2 === 0);
+      assert.equal(chat.provided, true, toolId);
+      assert.deepEqual(chat.data.personalMemory.inputIds, [chat.id]);
+      assert.match(
+        chat.request.developerInstructions,
+        /selfme_personal_memory/,
+      );
+      if (index)
+        assert.ok(
+          chat.data.personalMemory.entries.some(
+            (e: { text: string }) => e.text === view().entries[0].text,
+          ),
+        );
+      assert.equal((await chat.call({ action: "learn", text })).success, false);
+      assert.equal(
+        (await chat.call({ text: "model invention" })).success,
+        false,
+      );
+      const reply = await chat.call({ text });
+      assert.equal(reply.success, true, JSON.stringify(reply));
+      assert.equal(view().entries[0].text, text);
+      await chat.finish();
+    }
+    const unrelated = await start("qwen", "解释这个错误。", true);
+    assert.deepEqual(unrelated.data.personalMemory.entries, []);
+    await configure("off");
+    assert.equal(
+      (await unrelated.call({ text: "解释这个错误。" })).success,
+      false,
+    );
+    await unrelated.finish();
+    assert.equal(view().entries.length, AGENT_TOOL_IDS.length);
+    const closed = await start("kimi", "比较方案", false);
+    assert.equal(closed.provided, false);
+    assert.equal(closed.data.personalMemory, undefined);
+    assert.doesNotMatch(closed.frame, /维护成本|发布时间/);
+    await closed.finish();
+    await configure("auto");
+    const auto = await start("dsh", "我习惯在翻译时保留产品原名。", false);
+    assert.equal(
+      (
+        await auto.call({
+          action: "learn",
+          text: "翻译时保留产品原名",
+          area: "translation",
+        })
+      ).success,
+      true,
+    );
+    assert.equal(view().entries[0].source, "learned");
+    await auto.finish();
+    await f.runtime.command({
+      type: "memory.personal.change",
+      change: { action: "clear" },
+      expectedRevision: view().revision,
+      commandId: randomUUID(),
+    });
+    assert.deepEqual(view().entries, []);
+  } finally {
+    await f.close();
   }
 });

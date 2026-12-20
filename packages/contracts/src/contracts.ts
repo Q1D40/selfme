@@ -16,6 +16,10 @@ import {
 } from "./resource-preview.ts";
 import { browserCommands, type BrowserView } from "./browser.ts";
 import { computerUseCommands, type ComputerUseView } from "./computer-use.ts";
+import {
+  personalMemoryCommand,
+  type PersonalMemoryView,
+} from "./personal-memory.ts";
 import { memoryDreamCommands, type MemoryDreamView } from "./memory-dream.ts";
 import { compassClaimCommand, type CompassDisplayQuote } from "./compass.ts";
 import {
@@ -774,6 +778,7 @@ export interface Snapshot {
   browser?: BrowserView;
   computerUse?: ComputerUseView;
   tasksSuspendedByLock?: boolean;
+  personalMemory?: PersonalMemoryView;
   memoryDream?: MemoryDreamView;
   agentRuns?: RunView[];
   selectedTool?: AgentToolId;
@@ -840,6 +845,7 @@ export const rendererCommandSchema = z.discriminatedUnion("type", [
     .strict(),
   ...browserCommands,
   ...computerUseCommands,
+  personalMemoryCommand,
   ...memoryDreamCommands,
   compassClaimCommand,
   ...discussionCommands,

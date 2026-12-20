@@ -1171,3 +1171,16 @@ test("a current progress message cannot invalidate the exact excerpts offered fo
     f.store.close();
   }
 });
+
+test("revoking personal memory before dispatch leaves all other context intact", (t) => {
+  const f = setup();
+  t.after(() => f.store.close());
+  const frame = f.pack(f.a, f.a.threadId!, {
+    personalMemory: { entries: [{ text: "PERSONAL_SENTINEL" }] },
+  });
+  assert.match(frame.text, /PERSONAL_SENTINEL/);
+  const stripped = frame.withoutPersonalMemory();
+  assert.doesNotMatch(stripped, /personalMemory|PERSONAL_SENTINEL/);
+  const { personalMemory, ...rest } = frame.data;
+  assert.deepEqual(JSON.parse(stripped.slice(stripped.indexOf("{"))), rest);
+});

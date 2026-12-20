@@ -165,6 +165,21 @@ test("a portable backup saves WAL records and managed files but leaves native cr
       ],
     };
     store.putPreference("capabilities", localCapabilities);
+    const personal = {
+      mode: "auto",
+      revision: 2,
+      floor: 0,
+      since: 0,
+      entries: [
+        {
+          id: randomUUID(),
+          text: "比较方案时先说明取舍",
+          source: "explicit",
+          area: "comparison",
+        },
+      ],
+    };
+    store.putPreference("memory.personal.v1", personal);
     store.db
       .prepare("INSERT INTO attachment_grants(path,target,kind) VALUES(?,?,?)")
       .run(sourceAttachment, sourceAttachment, "file");
@@ -188,6 +203,7 @@ test("a portable backup saves WAL records and managed files but leaves native cr
     assert.ok(!snapshot.includes(vaultLink));
     assert.ok(!snapshot.includes("local-only fixture"));
     assert.deepEqual(store.preference("capabilities"), localCapabilities);
+    assert.deepEqual(store.preference("memory.personal.v1"), personal);
     const loaded = await extractBackupArchive(archive, incoming);
     validateBackupDatabase(db(incoming));
     const destination = path.join(directory, "Target SelfMe");
@@ -234,6 +250,10 @@ test("a portable backup saves WAL records and managed files but leaves native cr
         ownExample: "preserved",
       });
       assert.equal(restored.preference("tool-installation.v1.codex"), null);
+      assert.deepEqual(restored.preference("memory.personal.v1"), {
+        ...personal,
+        mode: "off",
+      });
       assert.deepEqual(restored.preference("capabilities"), {
         connectorCredentials: {},
         observations: {},

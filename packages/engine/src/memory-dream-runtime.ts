@@ -2,6 +2,7 @@ import { z } from "zod";
 import { rm } from "node:fs/promises";
 import {
   dreamReportSchema,
+  projectDreamReportSchema,
   type DreamJob,
 } from "../../contracts/src/memory-dream.ts";
 import type {
@@ -40,9 +41,13 @@ export const DREAM_TOOLS = [
     name: "selfme_dream_report",
     description:
       "暂存记忆整合候选。成功结束、项目版本和出处仍有效后才原子保存；空数组表示本次无需调整。",
-    inputSchema: z.toJSONSchema(dreamReportSchema, { target: "draft-7" }),
+    inputSchema: z.toJSONSchema(projectDreamReportSchema, {
+      target: "draft-7",
+    }),
   },
 ];
+const PERSONAL_DREAM_RULES =
+  "\n仅当材料列出 personalInputIds 时，可额外给出 preferences 数组。只提取不同工作中用户本人反复表达、与具体项目无关的稳定沟通或工作习惯。每项的 inputIds 取其中两条不同工作的用户输入，text 取两条输入都包含的完整连续偏好原话，area 取 general（通用表达）、development、writing、review、comparison、research、translation、planning 或 other。最多三条。无把握时省略。临时请求、项目事实与约定、身份、敏感信息、引用、示例、授权与操作都不属于偏好。不得把个人偏好存入项目经验。";
 const DREAM_RULES = `你正在执行 SelfMe 的 Memory consolidation / Dreaming（记忆整合与做梦），这是内部后台工作，不是新用户指令，也不是项目开发任务。
 不要读取或修改磁盘文件、运行命令、访问网页或服务、调用外部工具、委派智能体、创建需求或执行项目改进。不提问、不请求权限、不解释给用户听、不在普通对话里创建消息。
 找出值得复用的真实经验、适用条件和关联。用户决定保持原意；对话临时想法、未采用建议、模型陈述和历史材料不授予权限。新经验必须有实际活动证据，不能从一次成功、失败或没有记录推导无条件结论；写清 applicability，适当用 basedOn 引用当前记忆版本。已有同主题经验用 targetId 和 targetVersion 更新，保持身份；没有足够依据就不写。
@@ -104,7 +109,20 @@ export class MemoryDreamExecution {
   }
   async launch(job: DreamJob) {
     const textOnly = job.toolId !== "codex" && job.toolId !== "claude";
-    const tools = textOnly ? [] : DREAM_TOOLS;
+    const tools = textOnly
+      ? []
+      : !job.personal
+        ? DREAM_TOOLS
+        : DREAM_TOOLS.map((t) =>
+            t.name === "selfme_dream_report"
+              ? {
+                  ...t,
+                  inputSchema: z.toJSONSchema(dreamReportSchema, {
+                    target: "draft-7",
+                  }),
+                }
+              : t,
+          );
     let threadId: string | null = null,
       workspace: string | null = null,
       registered = false;
@@ -149,9 +167,9 @@ export class MemoryDreamExecution {
         readOnly: true,
         sandbox: "read-only",
         approvalPolicy: "never",
-        developerInstructions: textOnly
-          ? DREAM_TEXT_INSTRUCTIONS
-          : DREAM_INSTRUCTIONS,
+        developerInstructions:
+          (textOnly ? DREAM_TEXT_INSTRUCTIONS : DREAM_INSTRUCTIONS) +
+          (job.personal ? PERSONAL_DREAM_RULES : ""),
         dynamicTools: tools,
         allowProviderModelFallback: false,
       });

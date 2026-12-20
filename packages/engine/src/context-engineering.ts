@@ -932,8 +932,8 @@ export class ContextEngineeringService {
       }
       sortHistory();
     }
-    const serialize = () =>
-      "继续处理用户当前交流与已授权工作。\n" + JSON.stringify(data);
+    const serialize = (content = data) =>
+      "继续处理用户当前交流与已授权工作。\n" + JSON.stringify(content);
     const protectedText = serialize();
     const expanded =
       estimateContextTokens(protectedText) + overheadTokens >
@@ -1212,7 +1212,14 @@ export class ContextEngineeringService {
         automaticMaxCharacters: this.policy.maxCharacters,
       });
     });
-    return { text: serialize(), frameId: frame.id };
+    return {
+      text: serialize(),
+      frameId: frame.id,
+      withoutPersonalMemory() {
+        const { personalMemory: omitted, ...remaining } = data;
+        return serialize(remaining);
+      },
+    };
   }
   deliver(frameId: string, turnId: string) {
     return this.store.transaction(() => this.commitDelivery(frameId, turnId));

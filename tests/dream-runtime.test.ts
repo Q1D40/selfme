@@ -87,15 +87,26 @@ class DreamClient extends CodexRPC {
   private report({
     basis,
     sources,
+    personalInputIds,
   }: {
     basis: string;
     sources: ContextSource[];
+    personalInputIds?: string[];
   }): DreamReport {
     const { runId, type, id, quote } = sources.find(
       (source) => source.type === "item",
     )!;
     return {
       basis,
+      ...(personalInputIds && {
+        preferences: [
+          {
+            text: "评审时先列出风险",
+            area: "review" as const,
+            inputIds: personalInputIds.slice(0, 2),
+          },
+        ],
+      }),
       lessons: [
         {
           targetId: null,
@@ -619,3 +630,68 @@ test("a text-only dream discards a report that cites an unshared excerpt or come
     }
   }
 });
+
+for (const tool of AGENT_TOOL_IDS) {
+  test(
+    tool + " consolidates a corroborated habit separately from project lessons",
+    async (t) => {
+      const f = await setup(tool);
+      t.after(() => f.close());
+      await f.runtime.command({
+        type: "memory.personal.change",
+        commandId: randomUUID(),
+        expectedRevision: 0,
+        change: { action: "configure", mode: "auto" },
+      });
+      for (const goal of [
+        "我习惯评审时先列出风险。",
+        "评审时先列出风险，然后再给建议。",
+      ]) {
+        const run = {
+          ...f.sourceRun,
+          goal,
+          id: randomUUID(),
+          conversationId: randomUUID(),
+        };
+        f.store.putRun(run);
+        f.store.putInput({
+          id: randomUUID(),
+          runId: run.id,
+          kind: "goal",
+          revision: 1,
+          createdAt: new Date().toISOString(),
+          text: goal,
+          delivery: "delivered",
+        });
+      }
+      await f.runtime.command({
+        type: "memory.dream.control",
+        action: "start",
+        projectId: f.projectId,
+        jobId: null,
+        commandId: randomUUID(),
+      });
+      await until(() => !f.runtime.memoryDream.current());
+      const start = f.client.starts.find((value) => value.backgroundMemory)!;
+      assert.match(start.developerInstructions, /personalInputIds/);
+      if (!start.backgroundText) {
+        const report = start.dynamicTools.find(
+          (item: { name: string }) => item.name === "selfme_dream_report",
+        );
+        assert.ok(report.inputSchema.properties.preferences);
+      }
+      const result = f.runtime.memoryDream.view().history[0];
+      assert.equal(result.status, "completed", result.reason);
+      assert.equal(result.personalCount, 1);
+      assert.equal(
+        f.runtime.personalMemory.view().entries[0]?.text,
+        "评审时先列出风险",
+      );
+      assert.doesNotMatch(
+        JSON.stringify(f.store.projectContext(f.projectId)),
+        /评审时先列出风险/,
+      );
+      assert.doesNotMatch(JSON.stringify(result), /评审时先列出风险/);
+    },
+  );
+}

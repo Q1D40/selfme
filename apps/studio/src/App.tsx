@@ -5962,6 +5962,8 @@ function Application() {
                   currentDefaultTool={defaultTool}
                   toolConfigurations={snapshot.toolSettings}
                   onRoleCommand={capabilityCommand}
+                  personalMemory={snapshot.personalMemory}
+                  onPersonalMemoryCommand={capabilityCommand}
                   memoryDream={snapshot.memoryDream}
                   browser={snapshot.browser}
                   onBrowserCommand={capabilityCommand}

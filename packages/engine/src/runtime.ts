@@ -113,6 +113,13 @@ import {
   missingReplacementReply,
 } from "./public-reply.ts";
 import { ProjectContextService } from "./project-context.ts";
+import {
+  PersonalMemory,
+  PERSONAL_MEMORY_TOOL,
+  PERSONAL_MEMORY_RULES,
+  personalConversation,
+  type PersonalTurn,
+} from "./personal-memory.ts";
 import { MemoryDreamService, type DreamPolicy } from "./memory-dream.ts";
 import { MemoryDreamExecution } from "./memory-dream-runtime.ts";
 import { projectDreamTool } from "../../contracts/src/memory-dream.ts";
@@ -387,6 +394,7 @@ interface LiveRun {
   interrupt: "pause" | "replan" | null;
   progressed: boolean;
   dispatchInputs: UserInput[];
+  personalTurn?: PersonalTurn;
   discussionInputId?: string;
   followUpInputId?: string;
   followUpIntake?: AbortController;
@@ -525,6 +533,7 @@ function isManagedToolEcho(item: NativeItem): boolean {
       tool === "selfme_computer" ||
       tool === WORKFLOW_TOOL.name ||
       tool === RELEASE_ANALYSIS_TOOL.name ||
+      tool === PERSONAL_MEMORY_TOOL.name ||
       tool === DISCUSSION_TOOL.name ||
       tool === EVOLUTION_INTENT_TOOL.name
     );
@@ -669,6 +678,7 @@ export class Runtime extends EventEmitter {
   private agentMessageDeliveries = new Set<string>();
   private skillObservations = new Set<string>();
   readonly projectContext: ProjectContextService;
+  readonly personalMemory: PersonalMemory;
   readonly memoryDream: MemoryDreamService;
   readonly compass: CompassService;
   private readonly compassExecution: CompassExecution;
@@ -1171,6 +1181,7 @@ export class Runtime extends EventEmitter {
         this.productOutline.hasProjectJob(projectId) ||
         !!this.projectOwner(projectId, ""),
     });
+    this.personalMemory = new PersonalMemory(store);
     this.memoryDream = new MemoryDreamService(
       store,
       this.projectContext,
@@ -1408,6 +1419,7 @@ export class Runtime extends EventEmitter {
       browser: this.browser.view(),
       computerUse: this.computerUse?.view(),
       ...(this.tasksSuspendedByLock ? { tasksSuspendedByLock: true } : {}),
+      personalMemory: this.personalMemory.view(),
       memoryDream: this.memoryDream.view(),
       selectedTool: this.preferredTool(),
       agentRoles: this.store.agentRoles(),
@@ -2073,6 +2085,9 @@ export class Runtime extends EventEmitter {
             ...(!run.evolution
               ? [
                   DISCUSSION_TOOL,
+                  ...(personalConversation(run) && this.personalMemory.enabled
+                    ? [PERSONAL_MEMORY_TOOL]
+                    : []),
                   CREATION_TOOL,
                   EVOLUTION_INTENT_TOOL,
                   workflowToolFor(run.workbench),
@@ -3850,6 +3865,20 @@ export class Runtime extends EventEmitter {
     if (command.type === "compass.claim") {
       const compassQuote = this.compass.claim(command);
       return { snapshot: this.snapshot(), compassQuote };
+    }
+    if (command.type === "memory.personal.change") {
+      this.store.transaction(() => {
+        const receipt = this.store.receipt(command.commandId);
+        if (receipt) {
+          if (receipt.hash !== this.commandHash(command))
+            throw Error("这条操作标识已用于其他请求。");
+          return;
+        }
+        this.personalMemory.change(command);
+        this.recordReceipt(command, command.commandId);
+      });
+      this.publish();
+      return { snapshot: this.snapshot() };
     }
     if (
       command.type === "memory.dream.configure" ||
@@ -8429,7 +8458,10 @@ export class Runtime extends EventEmitter {
               excludeTurns: false,
               developerInstructions:
                 SELFME_INSTRUCTIONS +
-                (this.runTools(run).includes(DISCUSSION_TOOL)
+                (dynamicTools.includes(PERSONAL_MEMORY_TOOL)
+                  ? PERSONAL_MEMORY_RULES
+                  : "") +
+                (dynamicTools.includes(DISCUSSION_TOOL)
                   ? DISCUSSION_INSTRUCTIONS
                   : "") +
                 (run.experience
@@ -8570,7 +8602,10 @@ export class Runtime extends EventEmitter {
             allowProviderModelFallback: false,
             developerInstructions:
               SELFME_INSTRUCTIONS +
-              (this.runTools(run).includes(DISCUSSION_TOOL)
+              (dynamicTools.includes(PERSONAL_MEMORY_TOOL)
+                ? PERSONAL_MEMORY_RULES
+                : "") +
+              (dynamicTools.includes(DISCUSSION_TOOL)
                 ? DISCUSSION_INSTRUCTIONS
                 : "") +
               (run.experience ? "" : ACTION_INSTRUCTIONS + AGENT_INSTRUCTIONS) +
@@ -8814,7 +8849,7 @@ export class Runtime extends EventEmitter {
             )
             .map((m) => m.id)
         : [];
-      const input = this.turnContext(
+      const frame = this.turnContext(
         run,
         recovery || !!run.nativeSessionRecovery,
         handoff?.nextTask ?? null,
@@ -8921,6 +8956,15 @@ export class Runtime extends EventEmitter {
               runningMessageState: "adjustment-sending",
             });
         });
+      let input = frame.text;
+      if (
+        context.personalTurn &&
+        context.personalTurn.revision !== this.personalMemory.view().revision
+      ) {
+        // Settings can change while observing files. Do not send the old selection.
+        context.personalTurn = undefined;
+        input = frame.withoutPersonalMemory();
+      }
       const result = await client
         .request<{ turn: Turn }>("turn/start", {
           threadId: context.threadId,
@@ -9320,7 +9364,7 @@ export class Runtime extends EventEmitter {
     bundle: ReturnType<ProjectContextService["bundle"]>,
     assignment: ActionAssignment | null = null,
     extraInstructions = "",
-  ): string {
+  ) {
     const inputs = this.store.inputs(run.id);
     const tools = this.runTools(run);
     const hasDiscussionTool = tools.includes(DISCUSSION_TOOL);
@@ -9490,7 +9534,20 @@ export class Runtime extends EventEmitter {
       run,
       sources,
     );
+    const memoryInputs = inputs.filter(
+      (input) =>
+        input.delivery === "queued" || input.id === live.discussionInputId,
+    );
+    const personal = tools.includes(PERSONAL_MEMORY_TOOL)
+      ? this.personalMemory.turn(
+          run,
+          memoryInputs,
+          inputs.find((input) => input.kind === "goal") ?? run.goal,
+        )
+      : undefined;
+    live.personalTurn = personal?.grant;
     const data = {
+      ...(personal && { personalMemory: personal.data }),
       replyLanguageFallback:
         run.executionLocale ?? this.options.appLocale?.() ?? "en",
       ...(tools.includes(CREATION_TOOL) && {
@@ -9697,6 +9754,7 @@ export class Runtime extends EventEmitter {
     };
     const overhead =
       SELFME_INSTRUCTIONS +
+      (tools.includes(PERSONAL_MEMORY_TOOL) ? PERSONAL_MEMORY_RULES : "") +
       (hasDiscussionTool ? DISCUSSION_INSTRUCTIONS : "") +
       (hasEvolutionTool ? EVOLUTION_INTENT_INSTRUCTIONS : "") +
       (run.experience ? "" : ACTION_INSTRUCTIONS + AGENT_INSTRUCTIONS) +
@@ -9715,7 +9773,7 @@ export class Runtime extends EventEmitter {
       recovery,
     );
     live.contextFrameId = frame.frameId;
-    return frame.text;
+    return frame;
   }
 
   private computerAdjustmentContext(
@@ -10448,6 +10506,9 @@ export class Runtime extends EventEmitter {
       ...message,
       state: "adjustment-sending",
     });
+    const personal = context.personalTurn
+      ? `，personalMemory.inputIds=[${message.id}]`
+      : "";
     const followUp = this.runTools(run).includes(EVOLUTION_INTENT_TOOL)
       ? `，projectFollowUp.inputId=${message.id}`
       : "";
@@ -10463,7 +10524,7 @@ export class Runtime extends EventEmitter {
           input: [
             {
               type: "text",
-              text: `用户调整当前任务（revision=${run.revision + 1}${followUp}）：\n${message.text}${this.steeringReferences(run, message.draft.references)}\n请据此重新判断尚未执行的工作。${this.productOutline.runInstructions(run)}`,
+              text: `用户调整当前任务（revision=${run.revision + 1}${followUp}${personal}）：\n${message.text}${this.steeringReferences(run, message.draft.references)}\n请据此重新判断尚未执行的工作。${this.productOutline.runInstructions(run)}`,
             },
           ],
         },
@@ -10491,6 +10552,7 @@ export class Runtime extends EventEmitter {
           },
         );
         if (followUp) context.followUpInputId = message.id;
+        context.personalTurn?.inputIds.push(message.id);
         this.announceRunningAdjustment(run.id, message);
       })
       .catch((error) => {
@@ -10608,6 +10670,10 @@ export class Runtime extends EventEmitter {
     const experienceSupplement = run.experience
       ? "\n这是当前体验阶段的普通补充，不更改selectedFindingIds或已授权修改范围；不要从文字自动推导修复确认。阶段版本已更新，请通过selfme_experience_state核对新token/revision后重新提交报告。"
       : "";
+    const personal =
+      context.personalTurn && input.kind !== "answer"
+        ? `，personalMemory.inputIds=[${input.id}]`
+        : "";
     const followUp =
       input.kind !== "answer" &&
       this.runTools(run).includes(EVOLUTION_INTENT_TOOL)
@@ -10623,7 +10689,7 @@ export class Runtime extends EventEmitter {
             type: "text",
             text: question
               ? `用户回答「${question.title}」（questionId=${question.id}，当前 revision=${input.revision}）：\n${input.text}${this.steeringReferences(run, input.references)}\n请结合这份回答调整后续尚未执行的工作。`
-              : `用户补充（当前 revision=${input.revision}${followUp}）：\n${input.text}${this.steeringReferences(run, input.references)}\n请按最新输入重新判断尚未执行的工作。${experienceSupplement}${this.productOutline.runInstructions(run)}`,
+              : `用户补充（当前 revision=${input.revision}${followUp}${personal}）：\n${input.text}${this.steeringReferences(run, input.references)}\n请按最新输入重新判断尚未执行的工作。${experienceSupplement}${this.productOutline.runInstructions(run)}`,
           },
         ],
       })
@@ -10635,6 +10701,7 @@ export class Runtime extends EventEmitter {
             inputId: input.id,
           });
         });
+        if (personal) context.personalTurn?.inputIds.push(input.id);
         if (
           !question &&
           followUp &&
@@ -13186,7 +13253,12 @@ export class Runtime extends EventEmitter {
             "当前体验阶段请使用selfme_experience_report记录实际结果；不要借接续或项目记忆扩大修改范围。",
           );
         }
-        if (request.params.tool === WORKFLOW_TOOL.name) {
+        if (request.params.tool === PERSONAL_MEMORY_TOOL.name) {
+          value = this.store.transaction(() =>
+            this.personalMemory.accept(run, context.personalTurn, args),
+          );
+          this.publish();
+        } else if (request.params.tool === WORKFLOW_TOOL.name) {
           const chat = this.organization.conversation(
             run.conversationId ?? run.id,
           );

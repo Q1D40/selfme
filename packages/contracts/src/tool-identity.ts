@@ -18,7 +18,7 @@ export function isSelfMeBridge(tool: unknown, code: unknown) {
   return (
     calls.length > 0 &&
     calls.every((call) =>
-      /^selfme_(?:creation|capability_read|context_\w+|discussions)$/.test(
+      /^selfme_(?:creation|capability_read|context_\w+|personal_memory|discussions)$/.test(
         ownedToolName(call[1]) ?? "",
       ),
     ) &&

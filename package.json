@@ -1,7 +1,7 @@
 {
   "name": "selfme",
   "productName": "SelfMe",
-  "version": "0.1.8",
+  "version": "0.1.9",
   "author": "Q1D40",
   "license": "MIT",
   "private": true,
@@ -82,6 +82,7 @@
     "smoke:context-native": "node --import tsx scripts/smoke-context-native.ts",
     "smoke:context-switch-native": "node --import tsx scripts/smoke-context-switch-native.ts",
     "smoke:memory-native": "node --import tsx scripts/smoke-memory-native.ts",
+    "smoke:personal-memory-native": "node --import tsx scripts/smoke-personal-memory-native.ts",
     "smoke:dream-native": "node --import tsx scripts/smoke-dream-native.ts",
     "smoke:builtin-packs": "node --import tsx scripts/smoke-builtin-packs.ts",
     "smoke:compass-native": "node --import tsx scripts/smoke-compass-native.ts",

@@ -43,11 +43,25 @@ function useDreamActions(view: MemoryDreamView) {
   return { busy, error, perform };
 }
 
-export function DreamPreference({ view }: { view?: MemoryDreamView }) {
+export function DreamPreference({
+  view,
+  includePersonal = false,
+}: {
+  view?: MemoryDreamView;
+  includePersonal?: boolean;
+}) {
   if (!view) return null;
-  return <DreamPreferenceControl view={view} />;
+  return (
+    <DreamPreferenceControl view={view} includePersonal={includePersonal} />
+  );
 }
-function DreamPreferenceControl({ view }: { view: MemoryDreamView }) {
+function DreamPreferenceControl({
+  view,
+  includePersonal,
+}: {
+  view: MemoryDreamView;
+  includePersonal: boolean;
+}) {
   const tr = useT(),
     { busy, error, perform } = useDreamActions(view);
   return (
@@ -55,7 +69,9 @@ function DreamPreferenceControl({ view }: { view: MemoryDreamView }) {
       <div>
         <span className="ui-setting-title">{tr("自动做梦")}</span>
         <p className="ui-hint">
-          {tr("空闲时整理项目记忆，使用本机 AI 工具额度。")}
+          {includePersonal
+            ? tr("空闲时整理项目和个人记忆，使用本机 AI 工具额度。")
+            : tr("空闲时整理项目记忆，使用本机 AI 工具额度。")}
         </p>
         {error && (
           <ErrorNotice error={error} className="dream-error" role="alert" />
@@ -246,9 +262,11 @@ function MemoryDreamControl({ view }: { view: MemoryDreamView }) {
               <>
                 <p className="dream-intro">
                   {tr(
-                    total
-                      ? "有用的经历已融入项目记忆。"
-                      : "近期记忆已经清楚，这次无需调整。",
+                    job.personalCount
+                      ? "已整理个人偏好，可在设置中管理记忆。"
+                      : total
+                        ? "有用的经历已融入项目记忆。"
+                        : "近期记忆已经清楚，这次无需调整。",
                   )}
                 </p>
                 {!!total && (

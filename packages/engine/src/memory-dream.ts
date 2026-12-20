@@ -1,3 +1,4 @@
+import { PersonalMemory } from "./personal-memory.ts";
 import { createHash, randomUUID } from "node:crypto";
 import {
   dreamReportSchema,
@@ -65,6 +66,9 @@ interface DreamEvidenceScope {
 export class MemoryDreamService {
   readonly policy: DreamPolicy;
   private state: Saved;
+  private readonly personal: PersonalMemory;
+  // Private candidates are never serialized to job history, events, or a paused job.
+  private stagedPreferences?: DreamReport["preferences"];
   private foregroundAt: number;
   private calls = new Map<string, number>();
   private candidateCache: {
@@ -82,6 +86,7 @@ export class MemoryDreamService {
     policy: Partial<DreamPolicy> = {},
     private clock = Date.now,
   ) {
+    this.personal = new PersonalMemory(store);
     this.policy = {
       idleMs: 180000,
       cooldownMs: 1800000,
@@ -151,6 +156,7 @@ export class MemoryDreamService {
       startedAt,
       finishedAt,
       effects: clone(effects),
+      ...(job.personalCount ? { personalCount: job.personalCount } : {}),
     };
   }
   private projects() {
@@ -344,6 +350,7 @@ export class MemoryDreamService {
     const interrupted = clone(job);
     job.status = status;
     job.reason = reason;
+    this.stagedPreferences = undefined;
     job.staged = null;
     this.save();
     void this.actions.interrupt(interrupted).catch(() => {});
@@ -393,7 +400,10 @@ export class MemoryDreamService {
       (!resume && prepared.material === this.state.processed[projectId])
     )
       throw Error("近期没有新增材料，无需重复整理。");
+    this.stagedPreferences = undefined;
+    const personal = this.personal.dreamScope(prepared.sources);
     const job: DreamJob = {
+      ...(personal && { personal }),
       id: previous?.id ?? randomUUID(),
       projectId,
       projectName: project.name,
@@ -541,6 +551,7 @@ export class MemoryDreamService {
     const pageSize = Math.min(40, limit);
     return {
       basis: job.basis,
+      ...(job.personal && { personalInputIds: job.personal.inputIds }),
       projectRevision: job.projectRevision,
       memories: memories.slice(offset, offset + pageSize),
       memoryPage: {
@@ -615,6 +626,7 @@ export class MemoryDreamService {
     this.save();
     return {
       basis: catalog.basis,
+      ...(job.personal && { personalInputIds: job.personal.inputIds }),
       memories,
       sources,
       stoppedMemories: catalog.stoppedMemories.map(({ topic, cause }) => ({
@@ -665,7 +677,7 @@ export class MemoryDreamService {
     this.count(job.id);
     if ((job.turnId && job.turnId !== turnId) || !turnId)
       throw Error("整理回合已经变化。");
-    const report = dreamReportSchema.parse(raw);
+    const { preferences, ...report } = dreamReportSchema.parse(raw);
     if (report.basis !== job.basis) throw Error("整理依据已变化。");
     for (const s of [...report.lessons, ...report.forgets].flatMap(
       (v) => v.sources,
@@ -704,6 +716,18 @@ export class MemoryDreamService {
         throw Error("整理结果引用了这次没有提供的记忆。");
     }
     this.plan(job, report);
+    this.stagedPreferences = job.personal
+      ? preferences?.filter(({ text, inputIds }) =>
+          inputIds.every(
+            (id) =>
+              job.personal!.inputIds.includes(id) &&
+              (scope?.sources ?? job.sources).some(
+                (s) =>
+                  s.type === "input" && s.id === id && s.quote.includes(text),
+              ),
+          ),
+        )
+      : undefined;
     job.staged = report;
     job.phase = "checking";
     this.save();
@@ -754,10 +778,29 @@ export class MemoryDreamService {
         topic: r.topic,
         action: r.version > 1 ? "refined" : "learned",
       });
+    const personalCount = this.personal.consolidate(
+      job,
+      this.stagedPreferences?.filter(({ text, inputIds }) =>
+        inputIds.every((id) => {
+          const source = job.sources.find(
+            (s) => s.type === "input" && s.id === id && s.quote.includes(text),
+          );
+          if (!source) return false;
+          try {
+            this.validateSource(job, source);
+            return true;
+          } catch {
+            return false;
+          }
+        }),
+      ),
+    );
+    if (personalCount) job.personalCount = personalCount;
     job.effects = effects;
     job.status = "completed";
     job.reason = "";
     job.finishedAt = new Date(this.clock()).toISOString();
+    this.stagedPreferences = undefined;
     job.staged = null;
     this.state.processed[job.projectId] = job.material;
     this.state.history.unshift(this.public(job));
@@ -942,6 +985,7 @@ export class MemoryDreamService {
     job.status = "failed";
     job.reason = reason;
     job.finishedAt = new Date(this.clock()).toISOString();
+    this.stagedPreferences = undefined;
     job.staged = null;
     this.state.history.unshift(this.public(job));
     this.state.history = this.state.history.slice(0, 8);

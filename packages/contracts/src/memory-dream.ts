@@ -1,3 +1,4 @@
+import { preferenceArea, preferenceLength } from "./personal-memory.ts";
 import { z } from "zod";
 import { contextSourceSchema } from "./project-context.ts";
 import type { ContextRef, ContextSource } from "./project-context.ts";
@@ -40,6 +41,7 @@ export interface DreamJobView {
   startedAt: string;
   finishedAt: string | null;
   effects: DreamEffect[];
+  personalCount?: number;
 }
 export interface MemoryDreamView {
   revision: number;
@@ -72,7 +74,7 @@ export const memoryDreamCommands = [
 const ref = z
   .object({ id: z.string().uuid(), version: z.number().int().positive() })
   .strict();
-export const dreamReportSchema = z
+export const projectDreamReportSchema = z
   .object({
     basis: z.string().regex(/^[a-f0-9]{64}$/),
     lessons: z
@@ -105,11 +107,26 @@ export const dreamReportSchema = z
       .max(8),
   })
   .strict();
+export const dreamReportSchema = projectDreamReportSchema.extend({
+  preferences: z
+    .array(
+      z
+        .object({
+          inputIds: z.array(z.string().uuid()).length(2),
+          text: z.string().trim().min(4).max(preferenceLength),
+          area: preferenceArea,
+        })
+        .strict(),
+    )
+    .max(3)
+    .optional(),
+});
 export type DreamReport = z.infer<typeof dreamReportSchema>;
 export interface DreamSource extends ContextSource {
   hash: string;
 }
 export interface DreamJob extends DreamJobView {
+  personal?: { revision: number; inputIds: string[] };
   basis: string;
   projectRevision: number;
   material: string;

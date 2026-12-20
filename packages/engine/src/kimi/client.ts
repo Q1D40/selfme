@@ -1,3 +1,4 @@
+import { PERSONAL_MEMORY_TOOL_NAME } from "../../../contracts/src/personal-memory.ts";
 import { executionCapabilities } from "../execution-capabilities.ts";
 import { mcpToolResult } from "../tool-content.ts";
 import { EventEmitter } from "node:events";
@@ -711,6 +712,7 @@ export class KimiClient extends EventEmitter implements AgentClient {
         text(call.title);
       const conversationTool = [
         DISCUSSION_TOOL_NAME,
+        PERSONAL_MEMORY_TOOL_NAME,
         EVOLUTION_INTENT_TOOL_NAME,
       ].find((tool) => name === `mcp__${this.bridgeName}__${tool}`);
       if (

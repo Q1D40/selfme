@@ -4,6 +4,10 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
+## [0.1.9](https://github.com/Q1D40/selfme/releases/tag/v0.1.9)
+
+- **个人记忆**　在「设置 → 通用」选择只记住你指定的偏好，或允许 SelfMe 从今后的对话中学习。换项目或换工具时可沿用相关偏好。默认关闭，随时可以查看、修改和删除。
+
 ## [0.1.8](https://github.com/Q1D40/selfme/releases/tag/v0.1.8)
 
 - **长对话导航**　每条提问都有独立的短线，颜色随当前可见的问答变化。悬停可预览问题、回复和发送时间。长对话中可以单独滚动导航，点击短线才跳到原文。
@@ -76,6 +80,10 @@
 ## English
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### [0.1.9](https://github.com/Q1D40/selfme/releases/tag/v0.1.9)
+
+- **Personal memory** · Let SelfMe remember preferences on request or learn them from future conversations. Relevant preferences can follow you across projects and tools. This is off by default. Review, edit or delete entries under **Settings → General**.
 
 ### [0.1.8](https://github.com/Q1D40/selfme/releases/tag/v0.1.8)
 

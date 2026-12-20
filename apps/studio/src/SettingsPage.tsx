@@ -15,6 +15,7 @@ import {
   toolPackageBusy,
 } from "./ToolPackageControls.tsx";
 import { DreamPreference } from "./MemoryDream.tsx";
+import { PersonalMemorySettings } from "./PersonalMemorySettings.tsx";
 import { RoleSettings } from "./RoleSettings.tsx";
 import type { AgentToolId } from "../../../packages/contracts/src/ui-services.ts";
 import { useAppClient } from "./runtime.tsx";
@@ -56,6 +57,8 @@ export interface SettingsPageProps {
   currentDefaultTool?: AgentToolId;
   toolConfigurations?: Snapshot["toolSettings"];
   onRoleCommand?: (command: RendererCommand) => Promise<unknown>;
+  personalMemory?: Snapshot["personalMemory"];
+  onPersonalMemoryCommand?: (command: RendererCommand) => Promise<unknown>;
   memoryDream?: Snapshot["memoryDream"];
   voice?: VoiceInputController;
   browser?: Snapshot["browser"];
@@ -196,6 +199,8 @@ export function SettingsPage({
   toolConfigurations,
   onRoleCommand,
   memoryDream,
+  personalMemory,
+  onPersonalMemoryCommand,
   voice,
   browser,
   computerUse,
@@ -535,7 +540,16 @@ export function SettingsPage({
               label="任务完成提示音"
               hint="切到其他对话或应用后，任务完成时响一声。"
             />
-            <DreamPreference view={memoryDream} />
+            {personalMemory && onPersonalMemoryCommand && (
+              <PersonalMemorySettings
+                view={personalMemory}
+                send={onPersonalMemoryCommand}
+              />
+            )}
+            <DreamPreference
+              view={memoryDream}
+              includePersonal={personalMemory?.mode === "auto"}
+            />
           </div>
           <BackupSettings />
         </section>

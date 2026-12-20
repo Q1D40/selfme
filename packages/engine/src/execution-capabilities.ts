@@ -1,3 +1,4 @@
+import { PERSONAL_MEMORY_TOOL_NAME } from "../../contracts/src/personal-memory.ts";
 import type { AgentToolId } from "../../contracts/src/ui-services.ts";
 import { EVOLUTION_INTENT_TOOL_NAME } from "../../contracts/src/project-evolution.ts";
 import { CREATION_TOOL_NAME } from "../../contracts/src/creation-drafts.ts";
@@ -28,6 +29,7 @@ export const READONLY_SELFME_TOOLS = new Set([
   "selfme_computer",
   "selfme_context_read",
   "selfme_discussions",
+  PERSONAL_MEMORY_TOOL_NAME,
   CREATION_TOOL_NAME,
   "selfme_workflow",
   "selfme_release_analysis",

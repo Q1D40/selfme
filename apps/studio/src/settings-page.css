@@ -62,6 +62,117 @@
   flex: 0 0 auto;
   margin-left: auto;
 }
+.personal-memory-row > div:first-child,
+.personal-memory-row + .dream-preference > div:first-child {
+  flex: 1 1 210px;
+}
+.personal-memory-row .ui-hint,
+.personal-memory-options .setting-option-description,
+.personal-memory-row + .dream-preference .ui-hint {
+  text-wrap: balance;
+}
+.personal-memory-row + .dream-preference {
+  scroll-margin-block-end: 16px;
+}
+.personal-memory-actions,
+.personal-memory-entry-actions,
+.personal-memory-editor-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.personal-memory-actions {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.personal-memory-actions .ui-select {
+  width: 152px;
+  gap: 4px;
+  padding-inline: 7px;
+}
+.personal-memory-actions .ui-button {
+  min-width: 82px;
+}
+.app-settings-popup.personal-memory-options {
+  width: min(326px, calc(100vw - 24px));
+}
+.personal-memory-options .ui-popup-item .setting-option-description {
+  font-size: 12px;
+}
+.personal-memory-dialog.project-dialog {
+  width: min(548px, calc(100vw - 32px));
+}
+.personal-memory-list {
+  margin: 0;
+  padding: 0 var(--space-dialog-inline);
+  list-style: none;
+  max-height: 52dvh;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.personal-memory-list li,
+.personal-memory-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.personal-memory-list li {
+  padding: 16px 0;
+  font-size: 13px;
+}
+.personal-memory-list li + li,
+.personal-memory-footer {
+  border-top: 1px solid var(--color-line);
+}
+.personal-memory-list .ui-item-copy {
+  gap: 5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.personal-memory-list form {
+  flex: 1;
+}
+.personal-memory-list .ui-textarea {
+  display: block;
+  min-height: 72px;
+  max-height: 32dvh;
+}
+.personal-memory-editor-actions {
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+.personal-memory-entry-actions {
+  flex: none;
+  gap: 2px;
+}
+.personal-memory-footer {
+  padding: 12px var(--space-dialog-inline);
+}
+.personal-memory-footer .ui-button {
+  flex: none;
+}
+.personal-memory-footer .ui-button:hover:not(:disabled),
+.personal-memory-entry-actions button:last-child:hover:not(:disabled) {
+  color: var(--color-danger);
+  background: var(--color-danger-soft);
+}
+.personal-memory-empty {
+  text-align: center;
+  padding: 42px var(--space-dialog-inline) 48px;
+  overflow-y: auto;
+}
+.personal-memory-empty > .ui-icon {
+  width: 25px;
+  height: 25px;
+  color: var(--color-muted);
+}
+.personal-memory-empty h3 {
+  margin: 12px 0 6px;
+  font-size: 14px;
+  font-weight: 500;
+}
 .role-settings {
   display: grid;
   gap: 26px;

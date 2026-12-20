@@ -1,3 +1,4 @@
+import { PersonalMemory } from "../packages/engine/src/personal-memory.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -700,4 +701,85 @@ test("background never merges or forgets confirmed user decisions, and all suppo
   } finally {
     e.store.close();
   }
+});
+
+test("dreaming can corroborate a repeated preference only from new completed user turns while auto is enabled", async (t) => {
+  const e = setup();
+  t.after(() => e.store.close());
+  const personal = new PersonalMemory(e.store);
+  const mode = (mode: "off" | "explicit" | "auto") =>
+    personal.change({
+      type: "memory.personal.change",
+      change: { action: "configure", mode },
+      commandId: randomUUID(),
+      expectedRevision: personal.view().revision,
+    });
+  const text = "比较方案先说明维护成本";
+  const add = (message: string) => {
+    const run = { ...e.run, id: randomUUID(), conversationId: randomUUID() };
+    e.store.putRun(run);
+    const id = randomUUID();
+    e.store.putInput({
+      id,
+      runId: run.id,
+      text: message,
+      kind: "goal",
+      revision: 1,
+      delivery: "delivered",
+      createdAt: new Date().toISOString(),
+    });
+    return id;
+  };
+  const old = add(text);
+  mode("auto");
+  const first = add(text + "，再说风险。");
+  const second = add("还是按惯例，" + text + "。");
+  const stage = async (ids: string[]) => {
+    await e.service.start(e.projectId);
+    const job = e.service.current()!;
+    const material = e.service.textMaterial(job.id);
+    assert.ok(!material.personalInputIds?.includes(old));
+    const report = e.empty();
+    report.preferences = [{ area: "comparison", text, inputIds: ids }];
+    e.service.stage(job.id, job.turnId!, report, material);
+    assert.equal(e.service.current()?.staged?.preferences, undefined);
+    assert.equal(personal.view().entries.length, 0);
+    return job;
+  };
+  const one = await stage([old, first]);
+  e.service.finish(one.id, one.turnId!);
+  assert.equal(personal.view().entries.length, 0);
+  e.addItem("另一次核对");
+  const two = await stage([first, second]);
+  mode("off");
+  e.service.finish(two.id, two.turnId!);
+  assert.equal(personal.view().entries.length, 0);
+  mode("auto");
+  const third = add(text + "，然后说时效。");
+  const fourth = add("照旧，" + text + "。");
+  const three = await stage([third, fourth]);
+  const result = e.service.finish(three.id, three.turnId!);
+  assert.equal(result.personalCount, 1);
+  assert.equal(personal.view().entries[0].text, text);
+  assert.equal(personal.view().entries[0].source, "learned");
+  assert.equal(e.store.projectContext(e.projectId).records.length, 0);
+  assert.doesNotMatch(
+    JSON.stringify(e.service.view().history),
+    /比较方案先说明维护成本/,
+  );
+  personal.change({
+    type: "memory.personal.change",
+    commandId: randomUUID(),
+    expectedRevision: personal.view().revision,
+    change: { action: "clear" },
+  });
+  e.addItem("复查");
+  const four = await stage([third, fourth]);
+  e.service.finish(four.id, four.turnId!);
+  assert.deepEqual(personal.view().entries, []);
+  mode("explicit");
+  const five = await stage([add(text), add(text)]);
+  assert.equal(five.personal, undefined);
+  e.service.finish(five.id, five.turnId!);
+  assert.deepEqual(personal.view().entries, []);
 });
