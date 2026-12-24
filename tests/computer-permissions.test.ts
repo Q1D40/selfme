@@ -1098,3 +1098,48 @@ for (const platform of ["darwin", "win32"] as const) {
     },
   );
 }
+
+for (const platform of ["darwin", "win32"] as const) {
+  test(
+    platform +
+      ": a display reservation is independent of client permission and blocks input until the owner releases it",
+    async (t) => {
+      const calls: string[] = [];
+      const service = new ComputerUseService(
+        {
+          platform,
+          async call<T>(req: NativeComputerRequest) {
+            calls.push(req.operation);
+            return { screen: true, input: true } as T;
+          },
+          close() {},
+        },
+        () => {},
+      );
+      t.after(() => service.close());
+      const id = randomUUID(),
+        other = randomUUID();
+      assert.equal(service.reserveDisplay(id).ok, true);
+      assert.equal(service.reserveDisplay(id).ok, false);
+      service.releaseDisplay(other);
+      assert.equal(service.reserveDisplay(other).ok, false);
+      assert.deepEqual(calls, []);
+      await service.refresh();
+      await assert.rejects(
+        service.call(
+          { runId: other, alive: () => true, allowControl: true },
+          { operation: "open", application: "Viewer", access: "control" },
+        ),
+        { code: "busy" },
+      );
+      assert.deepEqual(calls, ["permissions"]);
+      service.releaseDisplay(id);
+      assert.equal(service.reserveDisplay(other).ok, true);
+      service.releaseDisplay(id);
+      assert.equal(service.reserveDisplay(id).ok, false);
+      service.releaseDisplay(other);
+      service.close();
+      assert.equal(service.reserveDisplay(id).ok, false);
+    },
+  );
+}

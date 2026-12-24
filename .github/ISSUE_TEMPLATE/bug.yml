@@ -19,7 +19,9 @@ body:
     id: steps
     attributes:
       label: 如何复现 · Steps to reproduce
-      description: 请尽量使用示例数据。偶发问题可以描述最后一次操作。 Use sample data or describe the last action for intermittent issues.
+      description: |
+        请用示例数据描述最后一次操作。涉及觉醒时，可注明语音或文字、屏幕数量和停在哪一步。请勿上传原始录音、整屏截图或完整转写。
+        Use sample data to describe your last action. For Awaken, mention voice or text, the number of displays and where it stopped. Omit recordings, entire screen captures and full transcripts.
     validations:
       required: true
   - type: input

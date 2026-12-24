@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { NativeComputerDriver } from "../packages/engine/src/computer-driver.ts";
 import { ComputerUseService } from "../packages/engine/src/computer-use.ts";
+import { buildAwaken } from "./build-awaken.mjs";
 import { buildComputerUse } from "./build-computer-use.mjs";
 
 const execute = promisify(execFile);
@@ -34,7 +35,12 @@ assert.ok(["arm64", "x64"].includes(process.arch));
 const scratch = await realpath(
   await mkdtemp(path.join(os.tmpdir(), "selfme-computer-use-")),
 );
-const bundle = path.join(scratch, "SelfMe Computer Use Check.app");
+const bundle = path.join(
+  scratch,
+  process.argv.includes("--dock-only")
+    ? "Local Desk Check.app"
+    : "SelfMe Computer Use Check.app",
+);
 const executable = path.join(bundle, "Contents/MacOS/SelfMeComputerUseCheck");
 const identifier = "ai.selfme.desktop.computer-use-check";
 const observerBundle = path.join(scratch, "SelfMe Computer Use Observer.app");
@@ -270,6 +276,8 @@ async function verifyApplicationLifecycle() {
   }
 }
 
+// Local transport only. Exercise the real Live controller and the system window
+// driver against a fixture we create. No external API or microphone is used.
 async function verifyDesktopService() {
   const helper = path.join(
     appRoot,
@@ -711,7 +719,7 @@ try {
 <plist version="1.0"><dict>
   <key>CFBundleIdentifier</key><string>${identifier}</string>
   <key>CFBundleExecutable</key><string>SelfMeComputerUseCheck</string>
-  <key>CFBundleName</key><string>SelfMe Computer Use Check</string>
+  <key>CFBundleName</key><string>${process.argv.includes("--awaken-desktop") ? "Local Desk Check" : "SelfMe Computer Use Check"}</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
@@ -730,9 +738,57 @@ try {
     ],
     { timeout: 45000 },
   );
+  if (process.argv.includes("--dock-only")) {
+    const folder = path.join(bundle, "Contents/Resources/zh_CN.lproj");
+    await mkdir(folder, { recursive: true });
+    await writeFile(
+      path.join(folder, "InfoPlist.strings"),
+      '"CFBundleName" = "松包";\n',
+    );
+  }
   await execute("/usr/bin/codesign", ["--force", "--sign", "-", bundle]);
   await execute("/usr/bin/codesign", ["--verify", "--strict", bundle]);
-  if (applicationsOnly) {
+  if (process.argv.includes("--awaken-desktop")) {
+    const { build } = await import("esbuild");
+    const { createRequire } = await import("node:module");
+    const entry = path.join(scratch, "desktop.cjs");
+    const helper = path.join(
+      appRoot,
+      "dist/computer-use/darwin",
+      process.arch,
+      "SelfMeComputerUse",
+    );
+    // A post-package rerun must test the native build that was just verified.
+    if (!process.argv.includes("--reuse-helper"))
+      await Promise.all([buildComputerUse(), buildAwaken()]);
+    await build({
+      entryPoints: [path.join(appRoot, "scripts/smoke-awaken-desktop.mjs")],
+      outfile: entry,
+      bundle: true,
+      format: "cjs",
+      platform: "node",
+      external: ["electron"],
+    });
+    const result = await execute(
+      createRequire(import.meta.url)("electron"),
+      [
+        entry,
+        helper,
+        executable,
+        path.join(appRoot, "dist/awaken/darwin", process.arch, "SelfMeAwaken"),
+        ...process.argv.filter(
+          (a) =>
+            a === "--web-only" ||
+            a === "--quit-only" ||
+            a === "--dock-only" ||
+            a === "--follow-up-only" ||
+            a === "--gestures-only",
+        ),
+      ],
+      { timeout: 114000 },
+    );
+    console.log(result.stdout.trim());
+  } else if (applicationsOnly) {
     await verifyApplicationLifecycle();
   } else {
     await mkdir(path.dirname(observerProgram), { recursive: true });

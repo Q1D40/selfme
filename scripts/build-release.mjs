@@ -15,7 +15,7 @@ import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { extractFile } from "@electron/asar";
+import { extractFile, listPackage } from "@electron/asar";
 import { updateKey as validateKey } from "../apps/desktop/src/update-proof.ts";
 import { desktopIdentity } from "../apps/desktop/src/desktop-identity.ts";
 import {
@@ -28,6 +28,7 @@ import {
   versionParts,
 } from "../packages/contracts/src/desktop-release.ts";
 import { appRoot, sourceDigest } from "./ui-source.mjs";
+import { buildAwaken } from "./build-awaken.mjs";
 import { buildComputerUse } from "./build-computer-use.mjs";
 import { prepareVoiceInput } from "./prepare-voice-input.mjs";
 
@@ -132,6 +133,33 @@ async function peHeaders(filename) {
   }
 }
 
+// Inspect the built archive so an accidentally bundled journal or missing
+// overlay preload stops distribution before a release can be signed.
+export function checkAwakenArchive(archive, channel) {
+  const files = listPackage(archive).map((entry) =>
+    entry.replaceAll("\\", "/"),
+  );
+  const recorder = "/dist/desktop/development/awaken-diagnostics.cjs";
+  if (!files.includes("/dist/desktop/awaken-hud-preload.cjs"))
+    throw Error("Missing Awaken overlay preload");
+  if (channel === "development") {
+    if (!files.includes(recorder))
+      throw Error("Missing development Awaken diagnostic module");
+    return;
+  }
+  if (
+    files.some(
+      (entry) =>
+        entry.startsWith("/dist/desktop/development/") ||
+        entry.endsWith("/awaken-diagnostics.cjs"),
+    ) ||
+    /["']awaken-dev["']/.test(
+      extractFile(archive, "dist/desktop/main.cjs").toString(),
+    )
+  )
+    throw Error("Unexpected Awaken diagnostic module for " + channel);
+}
+
 export async function inspectPayload(
   folder,
   { platform, arch },
@@ -146,6 +174,7 @@ export async function inspectPayload(
   const pkg = JSON.parse(
     extractFile(path.join(resources, "app.asar"), "package.json").toString(),
   );
+  checkAwakenArchive(path.join(resources, "app.asar"), channel);
   if (
     pkg.name !== metadata.name ||
     pkg.productName !== identity.name ||
@@ -169,6 +198,7 @@ export async function inspectPayload(
       "computer-use",
       mac ? "SelfMeComputerUse" : "SelfMeComputerUse.exe",
     ),
+    path.join(resources, "awaken", mac ? "SelfMeAwaken" : "SelfMeAwaken.exe"),
     ...[
       "sherpa-onnx.node",
       ...(mac
@@ -292,7 +322,10 @@ async function buildPlatform(platform) {
   await mkdir(out, { recursive: true });
   await rm(path.join(out, "verified.json"), { force: true });
   for (const arch of desktopArchitectures) {
-    await buildComputerUse(platform, arch);
+    await Promise.all([
+      buildComputerUse(platform, arch),
+      buildAwaken(platform, arch),
+    ]);
     if (mac) {
       const dir = path.join(appRoot, "dist/update/darwin", arch);
       await mkdir(dir, { recursive: true });

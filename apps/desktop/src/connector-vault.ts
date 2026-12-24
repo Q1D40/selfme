@@ -1,6 +1,6 @@
 import { safeStorage } from "electron";
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export class ConnectorVault {
@@ -20,6 +20,18 @@ export class ConnectorVault {
         ))
     )
       throw Error(`系统安全存储不可用，无法保存 ${this.service} 授权。`);
+  }
+
+  // Launching the app must not unlock or decrypt an unused credential.
+  async hasEntry(): Promise<boolean> {
+    await this.pending.catch(() => {});
+    const entry = await stat(this.file).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      },
+    );
+    return !!entry?.isFile() && entry.size > 0;
   }
 
   private async write(value: string) {

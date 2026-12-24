@@ -55,6 +55,22 @@ ipcRenderer.on("selfme:snapshot", (_event, snapshot: Snapshot) =>
 );
 const api: DesktopAPI = {
   preferences: preferences.service,
+  awaken:
+    process.platform === "darwin" || process.platform === "win32"
+      ? {
+          command: (command) => ipcRenderer.invoke("selfme:awaken", command),
+          subscribe: (listener) => {
+            const adapter: Parameters<typeof ipcRenderer.on>[1] = (
+              _event,
+              value,
+            ) => listener(value);
+            ipcRenderer.on("selfme:awaken-event", adapter);
+            return () => {
+              ipcRenderer.removeListener("selfme:awaken-event", adapter);
+            };
+          },
+        }
+      : undefined,
   backups: createBackupClient((command) =>
     ipcRenderer.invoke("selfme:backups", command),
   ),

@@ -9,6 +9,10 @@ import type {
   Snapshot,
 } from "../../../packages/contracts/src/contracts.ts";
 import type { AppLocale } from "../../../packages/contracts/src/language.ts";
+import {
+  displayLease,
+  type LeaseResult,
+} from "../../../packages/contracts/src/display-lease.ts";
 import type { ConnectorCredentialStorage } from "../../../packages/engine/src/connector-credentials.ts";
 import type { PublicRender } from "../../../packages/engine/src/public-research.ts";
 
@@ -187,6 +191,25 @@ port.on("message", (event) => {
     return;
   }
   if (!envelope || typeof envelope.id !== "string") return;
+  if (envelope.type === "display-lease") {
+    const request = displayLease.safeParse(envelope.command);
+    const result: LeaseResult =
+      !request.success || shuttingDown
+        ? { ok: false, error: "closed" }
+        : request.data.type === "release"
+          ? (runtime.computerUse?.releaseDisplay(request.data.id) ?? {
+              ok: true,
+            })
+          : (runtime.computerUse?.reserveDisplay(request.data.id) ?? {
+              ok: true,
+            });
+    port.postMessage({
+      type: "display-lease.reply",
+      id: envelope.id,
+      value: result,
+    });
+    return;
+  }
   if (envelope.type === "backup-lock" && typeof envelope.locked === "boolean") {
     const ready = shuttingDown
       ? Promise.reject(Error("运行核心正在退出。"))

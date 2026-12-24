@@ -54,6 +54,7 @@ node --import tsx --test tests/bilingual-content.test.ts
 
 ## 根据改动选择验证范围
 
+- **觉醒**　无需密钥即可用 `node --import tsx --test tests/awaken.test.ts` 检查会话流程。涉及真实屏幕和语音时，使用临时资料并收起敏感窗口。说明系统、输入方式、显示器数量和实际验证范围，区分模拟检查与可能计费的真实 API 调用。
 - **界面与文案**　检查中英文、深浅色、窄窗口和键盘操作。截图先遮盖个人信息。纯文档修改时，复查相关链接、命令和排版即可。
 - **工具与协作**　涉及共用规则时，用本地协议样例覆盖所有适用的 CLI。说明哪些工具实际运行过，哪些使用模拟输入，哪些还没测。
 - **任务与数据**　补测拒绝、取消、失败和重试。检查暂停后恢复是否重复写入，审批是否仍然对应原来的任务、专家和目标。
@@ -121,6 +122,7 @@ Use a temporary project and synthetic data. Read individual `smoke` scripts befo
 
 ### Match the checks to your change
 
+- **Awaken.** Run `node --import tsx --test tests/awaken.test.ts` to exercise the session lifecycle without a key. For screen and voice checks, use sample data and hide private windows. Report the OS, input method, displays and what you verified. Distinguish simulated checks from live API calls that can incur charges.
 - **UI and copy.** Check both languages, light and dark themes, narrow windows, and keyboard navigation. Redact screenshots. For documentation alone, check the affected links, commands, and rendering.
 - **Tools and collaboration.** Cover shared behavior across applicable CLIs with local fixtures. Distinguish live runs from simulated input and list what remains untested.
 - **Tasks and data.** Cover refusal, cancellation, failure, and retry. Check that resuming doesn't repeat a write and that approval still applies to the original task, expert, and target.

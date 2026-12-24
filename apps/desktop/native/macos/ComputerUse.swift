@@ -446,10 +446,11 @@ private func list(_ request: Object) async throws -> [Object] {
     // Do not offer a transient strip as an independent browser window.
     if ["com.google.Chrome", "com.microsoft.edgemac"].contains(app.bundleIdentifier),
       window.frame.height < 120 || window.frame.width < 160 { return false }
+    let running = NSRunningApplication(processIdentifier: app.processID)
     let names = [
-      app.applicationName, app.bundleIdentifier,
-      NSRunningApplication(processIdentifier: app.processID)?.executableURL?.lastPathComponent
-        ?? "",
+      app.applicationName, app.bundleIdentifier, running?.localizedName ?? "",
+      running?.executableURL?.lastPathComponent ?? "",
+      running?.bundleURL?.deletingPathExtension().lastPathComponent ?? "",
     ]
     return (allowedPids.map { $0.contains(app.processID) }
       ?? names.contains { $0.caseInsensitiveCompare(application) == .orderedSame })
@@ -458,7 +459,7 @@ private func list(_ request: Object) async throws -> [Object] {
     guard let app = window.owningApplication else { return nil }
     var value: Object = [
       "id": String(window.windowID), "pid": app.processID, "title": window.title ?? "",
-      "application": app.applicationName, "bounds": payloadRect(window.frame),
+      "application": NSRunningApplication(processIdentifier: app.processID)?.localizedName ?? app.applicationName, "bounds": payloadRect(window.frame),
     ]
     value["instance"] = processInstance(app.processID)
     return value

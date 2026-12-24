@@ -54,18 +54,15 @@ export async function afterPack(context) {
     filename.replaceAll("\\", "/"),
   );
   // Native runtime notices live outside the ASAR and can be lost in extraResources.
-  if (
-    context.electronPlatformName === "win32" &&
-    (await readdir(resources)).includes("computer-use")
-  ) {
-    const filename = path.join(
-      resources,
-      "computer-use",
-      "THIRD_PARTY_NOTICES.txt",
-    );
-    if (!(await readFile(filename, "utf8")).trim())
-      throw new Error("Windows 电脑操作组件的运行库声明为空。");
-  }
+  for (const helper of ["computer-use", "awaken"])
+    if (
+      context.electronPlatformName === "win32" &&
+      (await readdir(resources)).includes(helper)
+    ) {
+      const filename = path.join(resources, helper, "THIRD_PARTY_NOTICES.txt");
+      if (!(await readFile(filename, "utf8")).trim())
+        throw new Error("Windows " + helper + " 组件的运行库声明为空。");
+    }
   if (files.includes("/dist/desktop/voice-worker.cjs")) {
     if (
       !(

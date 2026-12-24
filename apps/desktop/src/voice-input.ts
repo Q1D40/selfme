@@ -62,6 +62,14 @@ export class VoiceInput {
     } catch {
       return { ok: false, error: voiceErrors.unavailable };
     }
+    return this.authorizeMicrophone();
+  }
+
+  get recording() {
+    return this.active !== null;
+  }
+
+  async authorizeMicrophone(): Promise<Reply<null>> {
     try {
       const supported =
         process.platform === "darwin" || process.platform === "win32";

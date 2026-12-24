@@ -1516,6 +1516,7 @@ export interface DesktopAPI {
   preferences?: import("./app-preferences-client.ts").AppPreferencesClient;
   backups?: import("./data-backup.ts").BackupClient;
   voiceInput?: import("./voice-input.ts").VoiceInputHost;
+  awaken?: import("./awaken.ts").AwakenHost;
   platform: string;
   setCompletionView?(conversationId: string | null): void;
   setTheme(theme: WindowTheme): Promise<Reply<null>>;

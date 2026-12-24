@@ -12,6 +12,7 @@ import {
   desktopPlatforms,
 } from "../packages/contracts/src/desktop-release.ts";
 import { appRoot } from "./ui-source.mjs";
+import { buildAwaken } from "./build-awaken.mjs";
 import { buildComputerUse } from "./build-computer-use.mjs";
 import { prepareVoiceInput } from "./prepare-voice-input.mjs";
 import { inspectPayload } from "./build-release.mjs";
@@ -140,7 +141,10 @@ async function buildDevelopment(what) {
       const mac = platform === "darwin";
       const output = path.join(scratch, platform);
       for (const arch of desktopArchitectures)
-        await buildComputerUse(platform, arch);
+        await Promise.all([
+          buildComputerUse(platform, arch),
+          buildAwaken(platform, arch),
+        ]);
       await prepareVoiceInput(platform, ...desktopArchitectures);
       await builder.build({
         projectDir: appRoot,

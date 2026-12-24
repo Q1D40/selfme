@@ -135,6 +135,27 @@ interface PausedWindow {
 }
 
 export class ComputerUseService {
+  private displayOwner?: string;
+  // The desktop shell holds this lease while another surface owns input.
+  // This interface accepts no screenshots, window ids, actions or callbacks.
+  reserveDisplay(id: string) {
+    if (this.locked || this.closed)
+      return { ok: false, error: "locked" } as const;
+    if (
+      this.session ||
+      this.asking ||
+      this.nativeActions.size ||
+      this.displayOwner ||
+      this.driver.relinquishDisplay?.() === false
+    )
+      return { ok: false, error: "busy" } as const;
+    this.displayOwner = id;
+    return { ok: true } as const;
+  }
+  releaseDisplay(id: string) {
+    if (this.displayOwner === id) this.displayOwner = undefined;
+    return { ok: true } as const;
+  }
   private permissions: ComputerUseView["permissions"] = {
     screen: "checking",
     input: "checking",
@@ -513,6 +534,12 @@ export class ComputerUseService {
         computerInputError(parsed.error),
       );
     const call = parsed.data;
+    if (
+      this.displayOwner &&
+      call.operation !== "find" &&
+      call.operation !== "applicationStatus"
+    )
+      throw new ComputerDriverError("busy", "桌面正在使用中。请稍后再试。");
     if (isSelfMeApplication(call.application))
       throw new ComputerDriverError(
         "protected_target",
@@ -1176,6 +1203,7 @@ export class ComputerUseService {
 
   private activate(session: Session) {
     session.observation = undefined;
+    session.repeatInputStamp = undefined;
     this.transition(session, "active");
     session.accept({
       value: {

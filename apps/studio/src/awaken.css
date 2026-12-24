@@ -1,0 +1,263 @@
+.rail-awaken-slot {
+  margin-top: auto;
+  position: relative;
+}
+.rail-awaken-slot + .rail-dream-slot,
+.activity-rail:has(.rail-awaken-slot) > .rail-settings {
+  margin-top: 4px;
+}
+.awaken-eye {
+  display: block;
+  flex-shrink: 0;
+  stroke: none;
+  fill: currentColor;
+  width: 18px;
+  height: 18px;
+}
+.awaken-trigger[data-live="true"],
+.awaken-trigger[aria-expanded="true"] {
+  color: var(--accent);
+}
+.awaken-trigger[aria-expanded="true"] {
+  background: var(--hover);
+}
+
+.rail-awaken-slot .awaken-trigger > .awaken-nav,
+[data-settings-section="awaken"] > .awaken-nav {
+  display: block;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  stroke: currentColor;
+  fill: none;
+}
+[data-settings-section="awaken"] > .awaken-nav {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.9;
+}
+.awaken-panel {
+  position: fixed;
+  z-index: 175;
+  left: 62px;
+  bottom: 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  width: min(344px, calc(100vw - 76px));
+  max-height: calc(100dvh - 42px);
+  overflow: auto;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow:
+    0 14px 50px #0002,
+    0 3px 9px #0001;
+  padding: 16px 18px 18px;
+  font-size: 13px;
+  text-align: start;
+  -webkit-app-region: no-drag;
+  outline: none;
+}
+.awaken-panel header,
+.aw-check,
+.aw-status,
+.aw-key form,
+.aw-saved,
+.aw-key-input,
+.aw-links,
+.aw-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.awaken-panel header {
+  font-size: 15px;
+}
+.awaken-panel header .awaken-eye {
+  color: var(--accent);
+  width: 23px;
+  height: 23px;
+}
+.awaken-panel .awaken-beta {
+  padding: 0 5px;
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: color-mix(in srgb, var(--accent) 62%, var(--text));
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.awaken-panel header .icon-button {
+  margin-left: auto;
+}
+.awaken-panel p,
+.aw-error {
+  white-space: normal;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.6;
+  font-size: 12px;
+}
+.aw-checks {
+  display: grid;
+  gap: 1px;
+}
+.aw-check {
+  min-height: 35px;
+  justify-content: space-between;
+}
+.aw-status {
+  font-size: 12px;
+  gap: 4px;
+  color: var(--muted);
+}
+.aw-status svg {
+  width: 14px;
+  height: 14px;
+  color: var(--accent);
+}
+.awaken-panel .aw-error,
+.aw-error {
+  color: var(--danger, #c14b43);
+}
+.awaken-panel .ui-button {
+  justify-content: center;
+}
+.awaken-start {
+  min-height: 35px;
+}
+.app-settings-page .settings-group.aw-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.aw-settings > p.ui-hint {
+  margin: -7px 2px 0;
+}
+.aw-settings .aw-key,
+.aw-settings .aw-perms {
+  padding: 13px 18px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.aw-settings .aw-check {
+  font-size: 14px;
+  min-height: 33px;
+}
+.aw-perms .aw-check {
+  min-height: 48px;
+}
+.aw-perms .aw-check + .aw-check {
+  border-top: 1px solid var(--line);
+}
+.aw-settings .aw-key form,
+.aw-saved {
+  margin: 15px 0 12px;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.aw-saved > svg {
+  width: 16px;
+  height: 16px;
+}
+.aw-saved {
+  font-size: 13px;
+}
+.aw-saved > span {
+  margin-right: auto;
+}
+.aw-key-input {
+  min-width: 148px;
+  flex: 1;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  padding: 2px 5px 2px 10px;
+}
+.aw-key-input:focus-within {
+  border-color: var(--accent);
+}
+.aw-key-input input {
+  min-width: 0;
+  flex: 1;
+  outline: none;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+.aw-link {
+  gap: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  padding: 3px 0;
+}
+.aw-links {
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.aw-links .aw-link {
+  font-size: 12px;
+}
+.aw-link:hover {
+  color: var(--accent);
+}
+.aw-link svg {
+  width: 13px;
+  height: 13px;
+}
+.aw-simulation {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  background:
+    radial-gradient(ellipse at 24% 6%, #a5babc, transparent 52%),
+    linear-gradient(135deg, #4c6467, #132328);
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.aw-options .ui-setting-row:not(.aw-guidance) > div:first-child {
+  flex: 1 1 176px;
+}
+.app-settings-page .aw-options .ui-setting-row .ui-select {
+  width: 166px;
+  margin-left: auto;
+}
+.aw-options .aw-guidance > div {
+  width: 100%;
+}
+.aw-options .aw-guidance textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 10px;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  line-height: 1.5;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 9px 11px;
+  font-size: 13px;
+  resize: vertical;
+  min-height: 62px;
+  max-height: 180px;
+}
+.aw-options .aw-guidance textarea:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+.aw-options .aw-guidance textarea::placeholder {
+  color: var(--muted);
+}

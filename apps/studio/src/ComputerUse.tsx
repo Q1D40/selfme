@@ -1,5 +1,5 @@
 import { ErrorNotice } from "./ErrorNotice.tsx";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { RendererCommand } from "../../../packages/contracts/src/contracts.ts";
 import type {
   ComputerPermission,
@@ -9,85 +9,16 @@ import type {
 } from "../../../packages/contracts/src/computer-use.ts";
 import { DesignIcon } from "./DesignIcon.tsx";
 import { SettingSelect } from "./SettingSelect.tsx";
-import { useLocale, useT } from "./localization.tsx";
+import { useT } from "./localization.tsx";
 import "./computer-use.css";
 
+import {
+  DesktopPermissionButton,
+  permissionState,
+  useDesktopCommand,
+  labels,
+} from "./desktop-permissions.tsx";
 type Command = (value: RendererCommand) => Promise<unknown>;
-const labels = { screen: "屏幕录制", input: "辅助功能" } as const;
-const permissionState = {
-  checking: "正在检查…",
-  granted: "已开启",
-  required: "需要授权",
-  unavailable: "暂不可用",
-} as const;
-
-function useComputerCommand(command: Command, view?: ComputerUseView) {
-  const lock = useRef(false);
-  const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<{
-    message: string;
-    permission?: ComputerPermission;
-  }>();
-  async function send(value: RendererCommand) {
-    if (lock.current) return;
-    lock.current = true;
-    setPending(true);
-    setFailure(undefined);
-    try {
-      await command(value);
-    } catch (cause) {
-      setFailure({
-        message: cause instanceof Error ? cause.message : String(cause),
-        permission:
-          value.type === "computer.permissions.request"
-            ? value.permission
-            : undefined,
-      });
-    } finally {
-      lock.current = false;
-      setPending(false);
-    }
-  }
-  const error =
-    failure?.permission && view?.permissions[failure.permission] === "granted"
-      ? undefined
-      : failure?.message;
-  return { pending, error, send };
-}
-
-function ComputerPermissionButton({
-  view,
-  permission,
-  pending,
-  send,
-  className,
-}: {
-  view: ComputerUseView;
-  permission: ComputerPermission;
-  pending: boolean;
-  send: Command;
-  className: string;
-}) {
-  const tr = useT();
-  const locale = useLocale();
-  const asking = view.askingPermission === permission;
-  const label = asking ? tr("正在开启…") : locale === "en" ? "Enable" : "开启";
-  return (
-    <button
-      type="button"
-      className={className}
-      disabled={pending || view.screenLocked || !!view.askingPermission}
-      aria-busy={asking}
-      aria-label={label + " · " + tr(labels[permission])}
-      onClick={() =>
-        void send({ type: "computer.permissions.request", permission })
-      }
-    >
-      {label}
-    </button>
-  );
-}
-
 export function ComputerSettings({
   view,
   command,
@@ -96,7 +27,7 @@ export function ComputerSettings({
   command: Command;
 }) {
   const tr = useT();
-  const { pending, error, send } = useComputerCommand(command, view);
+  const { pending, error, send } = useDesktopCommand(command, view);
   return (
     <section
       className="settings-group computer-settings"
@@ -131,7 +62,7 @@ export function ComputerSettings({
                     aria-live="polite"
                   >
                     {state === "required" && view.platform === "darwin" ? (
-                      <ComputerPermissionButton
+                      <DesktopPermissionButton
                         view={view}
                         permission={permission}
                         pending={pending}
@@ -213,7 +144,7 @@ export function ComputerSession({
   command: Command;
 }) {
   const tr = useT();
-  const { pending, error, send } = useComputerCommand(command, view);
+  const { pending, error, send } = useDesktopCommand(command, view);
   const [selected, setSelected] = useState("");
   const { state, access } = session;
   const activity =
@@ -421,7 +352,7 @@ export function ComputerSession({
             state === "permission" &&
             required &&
             view.platform === "darwin" && (
-              <ComputerPermissionButton
+              <DesktopPermissionButton
                 view={view}
                 permission={required}
                 pending={pending}

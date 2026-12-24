@@ -376,6 +376,39 @@ test("Windows 仅保留随电脑操作程序分发的运行库声明，构建路
   }
 });
 
+test("Awaken overlay ships on both channels and session diagnostics only ship in Dev", async (t) => {
+  const { checkAwakenArchive } = await import("./build-release.mjs");
+  const dir = await mkdtemp(path.join(os.tmpdir(), "selfme-awaken-asar-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const root = path.join(dir, "app");
+  const desktop = path.join(root, "dist", "desktop");
+  await mkdir(desktop, { recursive: true });
+  async function archive(name) {
+    const file = path.join(dir, name + ".asar");
+    await createPackage(root, file);
+    return file;
+  }
+  const main = path.join(desktop, "main.cjs");
+  await writeFile(main, "void 0");
+  const missing = await archive("missing");
+  for (const channel of ["direct", "development"])
+    assert.throws(() => checkAwakenArchive(missing, channel), /preload/);
+  await writeFile(path.join(desktop, "awaken-hud-preload.cjs"), "void 0");
+  const direct = await archive("direct");
+  checkAwakenArchive(direct, "direct");
+  assert.throws(() => checkAwakenArchive(direct, "development"), /diagnostic/);
+  await writeFile(main, 'const folder = "awaken-dev"');
+  const inline = await archive("inline");
+  assert.throws(() => checkAwakenArchive(inline, "direct"), /diagnostic/);
+  await writeFile(main, "void 0");
+  const development = path.join(desktop, "development");
+  await mkdir(development);
+  await writeFile(path.join(development, "awaken-diagnostics.cjs"), "void 0");
+  const dev = await archive("development");
+  checkAwakenArchive(dev, "development");
+  assert.throws(() => checkAwakenArchive(dev, "direct"), /diagnostic/);
+});
+
 test("release builds exclude local credentials and native update feeds", async () => {
   const { directBuildEnvironment, releaseConfig } =
     await import("./build-release.mjs");

@@ -1,5 +1,5 @@
 import { ErrorNotice } from "./ErrorNotice.tsx";
-import { useT } from "./localization.tsx";
+import { useLocale, useT } from "./localization.tsx";
 import {
   isAgentToolId,
   agentToolName,
@@ -36,11 +36,12 @@ import type {
 import { DesignIcon, type DesignIconName } from "./DesignIcon.tsx";
 import { APP_AI_TOOLS, type AppAIToolId } from "./tool-catalog.ts";
 import { VoiceInputSettings } from "./VoiceInput.tsx";
+import { AwakenSettings } from "./Awaken.tsx";
 import type { VoiceInputController } from "./useVoiceInput.ts";
 import "./settings-page.css";
 
 export type SettingsSection =
-  "general" | "tools" | "browser" | "desktop" | "updates";
+  "general" | "tools" | "browser" | "desktop" | "awaken" | "updates";
 export type AppAppearance = "system" | "light" | "dark";
 export type AppLanguage = "system" | "zh-CN" | "en";
 export interface SettingsPageProps {
@@ -61,6 +62,8 @@ export interface SettingsPageProps {
   onPersonalMemoryCommand?: (command: RendererCommand) => Promise<unknown>;
   memoryDream?: Snapshot["memoryDream"];
   voice?: VoiceInputController;
+
+  awakenActive?: boolean;
   browser?: Snapshot["browser"];
   computerUse?: Snapshot["computerUse"];
   onBrowserCommand?: (
@@ -202,6 +205,8 @@ export function SettingsPage({
   personalMemory,
   onPersonalMemoryCommand,
   voice,
+
+  awakenActive,
   browser,
   computerUse,
   onBrowserCommand,
@@ -213,7 +218,8 @@ export function SettingsPage({
   onUnavailable,
 }: SettingsPageProps) {
   const tr = useT();
-  const toolSettings = useAppClient().toolSettings;
+  const { toolSettings, awaken } = useAppClient();
+  const languageId = useLocale();
   const [settingsRevision, refreshSettings] = useState(0);
   useEffect(
     () => toolSettings?.onChange(() => refreshSettings((v) => v + 1)),
@@ -451,7 +457,11 @@ export function SettingsPage({
           ? "浏览器"
           : section === "desktop"
             ? "电脑操作"
-            : "软件更新";
+            : section === "awaken"
+              ? languageId === "zh-CN"
+                ? "觉醒"
+                : "Awaken"
+              : "软件更新";
   return (
     <section
       className="settings-page app-settings-page"
@@ -525,6 +535,7 @@ export function SettingsPage({
               </div>
             </div>
             {voice?.service && <VoiceInputSettings voice={voice} />}
+
             <TaskPreference
               setting="keepDisplayAwake"
               label="任务运行时保持亮屏"
@@ -565,6 +576,14 @@ export function SettingsPage({
               return null;
             })
           }
+        />
+      )}
+      {section === "awaken" && awaken && onComputerCommand && (
+        <AwakenSettings
+          host={awaken}
+          command={onComputerCommand}
+          computer={computerUse}
+          recording={!!voice?.active || !!awakenActive}
         />
       )}
       {section === "desktop" && (

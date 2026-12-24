@@ -1,7 +1,7 @@
 {
   "name": "selfme",
   "productName": "SelfMe",
-  "version": "0.1.9",
+  "version": "0.1.10",
   "author": "Q1D40",
   "license": "MIT",
   "private": true,
@@ -17,6 +17,10 @@
     "visual:check": "node --import tsx scripts/visual-parity-check.ts",
     "verify:distribution": "node scripts/distribution-documents.mjs",
     "smoke:activity": "node --import tsx scripts/smoke-activity.ts",
+    "smoke:awaken-hud": "node scripts/smoke-awaken-hud.mjs",
+    "bench:awaken": "node --import tsx scripts/benchmark-awaken.ts",
+    "smoke:awaken-scenarios": "node --import tsx scripts/smoke-awaken-scenarios.ts",
+    "smoke:awaken": "node --import tsx scripts/smoke-awaken.ts",
     "smoke:questions": "node --import tsx scripts/smoke-questions.ts",
     "smoke:permissions": "node --import tsx scripts/smoke-permissions.ts",
     "package:mac": "npm run build && node scripts/build-development.mjs darwin",
@@ -180,6 +184,10 @@
           "to": "computer-use"
         },
         {
+          "from": "dist/awaken/darwin/${arch}",
+          "to": "awaken"
+        },
+        {
           "from": "dist/voice-input/native/darwin/${arch}",
           "to": "voice-input/native"
         },
@@ -209,6 +217,10 @@
         {
           "from": "dist/computer-use/win32/${arch}",
           "to": "computer-use"
+        },
+        {
+          "from": "dist/awaken/win32/${arch}",
+          "to": "awaken"
         },
         {
           "from": "dist/voice-input/native/win32/${arch}",

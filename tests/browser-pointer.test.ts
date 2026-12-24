@@ -2,6 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { Page } from "playwright-core";
 import {
+  browserPointerMarkup,
+  awakenPointerScale,
+  browserPointerMotion,
+  pointerHotspot,
+  selfmePointerSVG,
+} from "../apps/studio/src/browser-pointer-visual.ts";
+import {
   clearBrowserPointer,
   showBrowserPointer,
 } from "../packages/engine/src/browser-pointer.ts";
@@ -9,6 +16,23 @@ import {
 const settle = async () => {
   for (let n = 0; n < 8; n++) await Promise.resolve();
 };
+test("Awaken enlarges the same pointer around the exact hot spot and has no idle sway", () => {
+  const html = browserPointerMarkup(93, 45, true, false, undefined, {
+    awaken: true,
+  });
+  assert.equal(awakenPointerScale, 1.75);
+  assert.ok(html.includes(selfmePointerSVG));
+  assert.match(html, /class="selfme-browser-pointer awaken"/);
+  assert.match(html, /left:89px;top:41px/);
+  assert.match(
+    html,
+    /\.selfme-browser-pointer\.awaken svg [^}]*left:-3px; top:-3px; width:38.5px; height:42px; animation:none/,
+  );
+  assert.doesNotMatch(
+    browserPointerMarkup(93, 45, false),
+    /class="selfme-browser-pointer awaken"/,
+  );
+});
 function fixture() {
   const visible = new Set<number>(),
     frames: string[] = [],
@@ -248,6 +272,62 @@ test("an unresolved target clears the old indicator instead of indicating the wr
       () => true,
     );
     assert.equal(f.visible.size, 0);
+  } finally {
+    await clearBrowserPointer(f.page);
+  }
+});
+
+test("the shared pointer has one opaque face, a white rim and a stationary tip", () => {
+  assert.equal(selfmePointerSVG.match(/<path\b/g)?.length, 1);
+  assert.match(selfmePointerSVG, /fill="#151515" stroke="#FFFFFF"/);
+  assert.doesNotMatch(selfmePointerSVG, /opacity|Gradient|<circle/);
+  const { settle, idle, click } = browserPointerMotion;
+  assert.ok(settle > click);
+  const frame = browserPointerMarkup(35, 47, false, false, undefined, {
+    phaseMs: settle + 3 * idle + 50,
+  });
+  assert.ok(
+    frame.includes(
+      `left:${35 - pointerHotspot}px;top:${47 - pointerHotspot}px`,
+    ),
+  );
+  assert.ok(frame.includes(`--selfme-pointer-phase:-${settle + 50}ms`));
+});
+
+test("a drag starting at the current position holds steady until it finishes without showing a click", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const f = fixture();
+  const point = { x: 14, y: 30 };
+  try {
+    const hover = await showBrowserPointer(
+      f.page,
+      undefined,
+      false,
+      () => true,
+      { point },
+    );
+    hover(true);
+    const drag = await showBrowserPointer(
+      f.page,
+      undefined,
+      false,
+      () => true,
+      { point, aiming: true },
+    );
+    t.mock.timers.tick(4000);
+    await settle();
+    assert.match(
+      f.frames.at(-1)!,
+      /class="selfme-browser-pointer continuing aiming"/,
+    );
+    drag(true);
+    await settle();
+    assert.doesNotMatch(
+      f.frames.at(-1)!,
+      /class="[^"]*aiming|class="pointer-click"/,
+    );
+    assert.match(f.frames.at(-1)!, /--selfme-pointer-phase:0ms/);
+    assert.deepEqual([...f.visible], [f.frames.length]);
   } finally {
     await clearBrowserPointer(f.page);
   }

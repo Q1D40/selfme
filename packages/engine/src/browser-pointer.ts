@@ -22,6 +22,7 @@ export async function showBrowserPointer(
   options: {
     point?: Point;
     from?: Point;
+    aiming?: boolean;
     onPosition?: (point: Point) => void;
   } = {},
 ): Promise<(completed?: boolean) => void> {
@@ -53,6 +54,7 @@ export async function showBrowserPointer(
     Math.hypot(point.x - previousPoint.x, point.y - previousPoint.y) > 0.5
       ? previousPoint
       : undefined;
+  const aiming = !!from || click || !!options.aiming;
   let startedAt = previous?.startedAt ?? performance.now();
   const markup = (
     clicked: boolean,
@@ -73,7 +75,7 @@ export async function showBrowserPointer(
     // Install the continuing frame before removing the previous frame. Reusing
     // the idle clock avoids a flash and a rotation reset at every native action.
     overlay = await page.screencast.showOverlay(
-      markup(false, false, from, !!previous, !!from || click),
+      markup(false, false, from, !!previous, aiming),
     );
   } catch {
     await previous?.clear();
@@ -160,7 +162,7 @@ export async function showBrowserPointer(
     if (completed && active() && !page.isClosed()) {
       // Feedback follows visual arrival, without delaying the actual click.
       // A new action, pause or handoff cancels any queued feedback.
-      if (click || from) {
+      if (aiming) {
         const arrive = () => {
           if (closed || !active() || page.isClosed()) return;
           if (click) {

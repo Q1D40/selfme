@@ -44,6 +44,7 @@ export interface StudioRuntime {
   runningMessages?: RunningMessageRouting;
   desktopMessageRouting?: boolean;
   voiceInput?: StudioVoiceInput;
+  awakenTransport?: () => import("./awaken-rtc.ts").LiveTransport;
 }
 
 const Runtime = createContext<StudioRuntime | null>(null);

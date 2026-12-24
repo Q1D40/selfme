@@ -178,11 +178,41 @@ private struct Target {
 
 @MainActor
 private final class GesturePad: NSView {
+  var opaqueEditor: Bool { CommandLine.arguments.contains("pixel-fixture") }
+  var value=""
+  override var acceptsFirstResponder:Bool { opaqueEditor }
+  override func keyDown(with event:NSEvent) {
+    guard opaqueEditor else{return}
+    value+=event.characters ?? ""
+    needsDisplay=true
+  }
+  override func draw(_ dirtyRect:NSRect){
+    if opaqueEditor{
+      NSColor.textBackgroundColor.setFill()
+      bounds.fill()
+      ((value.isEmpty ? "Ask your AI assistant" : value) as NSString).draw(at:NSPoint(x:5,y:14),withAttributes:[.foregroundColor:NSColor.textColor,.font:NSFont.systemFont(ofSize:15)])
+    }
+  }
   var observed: ((String) -> Void)?
   override func scrollWheel(with event: NSEvent) {
     if event.scrollingDeltaY != 0 { observed?("Scroll received") }
   }
-  override func mouseDown(with event: NSEvent) {}
+  override func rightMouseDown(with event: NSEvent) {
+    if CommandLine.arguments.contains("quit-fixture") {
+      let menu = NSMenu()
+      let quit = NSMenuItem(title:"退出", action:#selector(quitFixture),keyEquivalent:"")
+      quit.target = self
+      menu.addItem(quit)
+      menu.minimumWidth = 180
+      menu.popUp(positioning:quit,at:NSPoint(x:30,y:22),in:self)
+    } else { observed?("Context menu requested") }
+  }
+  @objc private func quitFixture() {
+    guard CommandLine.arguments.contains("quit-fixture"), let marker = CommandLine.arguments.last else { return }
+    try? String(getpid()).write(toFile:marker+".quit",atomically:true,encoding:.utf8)
+    NSApplication.shared.terminate(nil)
+  }
+  override func mouseDown(with event: NSEvent) { if opaqueEditor{window?.makeFirstResponder(self)} }
   override func mouseDragged(with event: NSEvent) { observed?("Drag received") }
 }
 
@@ -197,6 +227,33 @@ private final class Fixture: NSObject {
   private let input = NSTextField(frame: NSRect(x: 24, y: 164, width: 452, height: 26))
   private let result = NSTextField(labelWithString: "Ready")
   private var activations = 0
+  @objc private func normalQuit() {
+    guard CommandLine.arguments.contains("command-fixture"), let marker = CommandLine.arguments.last else { return }
+    try? String(getpid()).write(toFile:marker+".quit",atomically:true,encoding:.utf8)
+    NSApplication.shared.terminate(nil)
+  }
+  private var tapped = ""
+  @objc private func pressPad(_ button: NSButton) {
+    guard CommandLine.arguments.contains("pad-fixture"), let marker = CommandLine.arguments.last else { return }
+    tapped += button.title
+    result.stringValue = tapped
+    result.backgroundColor = tapped.count.isMultiple(of: 2) ? .systemGray : .systemBlue
+    try? tapped.write(toFile: marker + ".keys", atomically: true, encoding: .utf8)
+  }
+  private var pixel:GesturePad?
+  @objc private func sendPixel(){
+    guard let field=pixel,let base=CommandLine.arguments.last else{return}
+    let path=base+".sent"
+    let previous=(try? String(contentsOfFile:path,encoding:.utf8)) ?? ""
+    try? (previous+field.value).write(toFile:path,atomically:true,encoding:.utf8)
+    field.value="";field.needsDisplay=true
+  }
+  @objc private func entered(_ button:NSButton) {
+    guard CommandLine.arguments.contains("entry-fixture"),let marker = CommandLine.arguments.last else{return}
+    button.isHidden=true
+    result.stringValue="Local profile entered"
+    try? String(getpid()).write(toFile:marker+".entered",atomically:true,encoding:.utf8)
+  }
 
   func run(observer: Bool = false, readCommands: Bool = true) {
     let app = NSApplication.shared
@@ -215,6 +272,9 @@ private final class Fixture: NSObject {
     result.setAccessibilityIdentifier("proof-result")
     primary.contentView?.addSubview(result)
     let gestures = GesturePad(frame: NSRect(x: 200, y: 104, width: 276, height: 46))
+    gestures.setAccessibilityElement(true)
+    gestures.setAccessibilityRole(.group)
+    gestures.setAccessibilityLabel("Gesture area")
     gestures.observed = { [weak self] text in self?.result.stringValue = text }
     primary.contentView?.addSubview(gestures)
     primary.initialFirstResponder = button
@@ -244,6 +304,98 @@ private final class Fixture: NSObject {
     } }
     (observer ? secondary : primary).makeKeyAndOrderFront(nil)
     if observer { app.activate() }
+    if CommandLine.arguments.contains("desktop-fixture"), let base = CommandLine.arguments.last {
+      // A second window verifies that the next step observes the new window
+      // rather than interpreting old coordinates in the new frame.
+      if CommandLine.arguments.contains("command-fixture") {
+        let bar = NSMenu()
+        let appItem = NSMenuItem()
+        bar.addItem(appItem)
+        let menu = NSMenu(title:"Local Desk Check")
+        let quit = NSMenuItem(title:"Quit Local Desk Check",action:#selector(normalQuit),keyEquivalent:"q")
+        quit.target=self
+        menu.addItem(quit)
+        appItem.submenu=menu
+        app.mainMenu=bar
+      }
+      if CommandLine.arguments.contains("pixel-fixture") {
+        pixel=gestures
+        gestures.setAccessibilityLabel("")
+        let send=NSButton(title:"发送",target:self,action:#selector(sendPixel))
+        send.frame=NSRect(x:150,y:10,width:250,height:30)
+        primary.contentView?.addSubview(send)
+        primary.makeFirstResponder(gestures)
+      }
+      if CommandLine.arguments.contains("entry-fixture") {
+        let enter=NSButton(title:"进入 Local Desk Check",target:self,action:#selector(entered(_:)))
+        enter.frame=NSRect(x:150,y:10,width:250,height:30)
+        if CommandLine.arguments.contains("slow-entry") {
+          // The owned application gets focused before its main panel exists.
+          // The entry button arrives later still. Model a cold start on Dock click.
+          var left = false
+          var entered = false
+          _ = NotificationCenter.default.addObserver(forName:NSApplication.didResignActiveNotification,object:app,queue:.main) { _ in
+            left = true
+          }
+          _ = NotificationCenter.default.addObserver(forName:NSApplication.didBecomeActiveNotification,object:app,queue:.main) { _ in
+            guard left && !entered else {return}
+            entered = true
+            self.primary.orderOut(nil)
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.27) {
+              self.primary.makeKeyAndOrderFront(nil)
+              DispatchQueue.main.asyncAfter(deadline:.now()+0.32) {
+                self.primary.contentView?.addSubview(enter)
+              }
+            }
+          }
+        } else {primary.contentView?.addSubview(enter)}
+      }
+      let review = NSButton(title: "Review", target: self, action: #selector(openReview))
+      review.frame = NSRect(x: 24, y: 12, width: 110, height: 30)
+      primary.contentView?.addSubview(review)
+      let complete = NSButton(title: "Finish review", target: self, action: #selector(finishReview))
+      complete.frame = NSRect(x: 24, y: 42, width: 160, height: 30)
+      secondary.contentView?.addSubview(complete)
+      secondary.setFrameOrigin(NSPoint(x: 223, y: 250))
+      if CommandLine.arguments.contains("pad-fixture") {
+        primary.makeFirstResponder(nil)
+        primary.contentView?.subviews.forEach { $0.removeFromSuperview() }
+        result.frame = NSRect(x: 30, y: 158, width: 430, height: 60)
+        result.font = .systemFont(ofSize: 40)
+        result.drawsBackground = true
+        primary.contentView?.addSubview(result)
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+          guard let self, event.window == self.primary, let s=event.characters, s.count==1,
+            "0123456789+-*/.=".contains(s) else {return event}
+          self.tapped += s
+          self.result.stringValue=self.tapped
+          self.result.backgroundColor = .systemBlue
+          try? self.tapped.write(toFile:base+".keys",atomically:true,encoding:.utf8)
+          return nil
+        }
+        for (index, digit) in "01456789-*/.".enumerated() {
+          let key=NSButton(title:String(digit),target:self,action:#selector(pressPad(_:)))
+          key.frame=NSRect(x:8+40*index,y:18,width:38,height:35)
+          key.bezelStyle = .regularSquare
+          primary.contentView?.addSubview(key)
+        }
+        for (index, digit) in "2+3=".enumerated() {
+          let key = NSButton(title: String(digit), target: self, action: #selector(pressPad(_:)))
+          key.frame = NSRect(x: 30 + 100 * index, y: 76, width: 70, height: 48)
+          key.bezelStyle = .regularSquare
+          primary.contentView?.addSubview(key)
+        }
+      }
+      let path = URL(fileURLWithPath:base)
+      try? String(getpid()).write(to: path.appendingPathExtension("pid"),atomically:true,encoding:.utf8)
+      let limit = Date().addingTimeInterval(35)
+      Timer.scheduledTimer(withTimeInterval:0.1,repeats:true) { timer in
+        if Date()>limit || FileManager.default.fileExists(atPath:path.appendingPathExtension("end").path) {
+          timer.invalidate()
+          DispatchQueue.main.async { NSApplication.shared.terminate(nil) }
+        }
+      }
+    }
     if !readCommands {
       let marker = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("hide-fixture")
       Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { timer in
@@ -254,6 +406,16 @@ private final class Fixture: NSObject {
       }
     }
     app.run()
+  }
+
+  @objc private func openReview() {
+    secondary.makeKeyAndOrderFront(nil)
+  }
+
+  @objc private func finishReview() {
+    result.stringValue = "Reviewed | " + result.stringValue
+    secondary.orderOut(nil)
+    primary.makeKeyAndOrderFront(nil)
   }
 
   @objc private func apply() {
@@ -430,6 +592,7 @@ private struct ComputerUseCheck {
       switch args.first {
       case nil: Fixture().run(readCommands: false)
       case "fixture": Fixture().run()
+      case "desktop-fixture": Fixture().run(readCommands: false)
       case "fixture-observer": Fixture().run(observer: true)
       case "desktop-state":
         let point = CGEvent(source: nil)?.location ?? .zero

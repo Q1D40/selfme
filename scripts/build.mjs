@@ -5,17 +5,21 @@ import path from "node:path";
 import { cp, rm } from "node:fs/promises";
 import { appRoot, uiSourceVersion } from "./ui-source.mjs";
 import { writeSharedManifest } from "./shared-ui-check.mjs";
+import { buildAwaken } from "./build-awaken.mjs";
 import { buildComputerUse } from "./build-computer-use.mjs";
 import { prepareVoiceInput } from "./prepare-voice-input.mjs";
 
 export async function buildDesktop() {
-  await Promise.all([buildComputerUse(), prepareVoiceInput()]);
+  await Promise.all([buildComputerUse(), buildAwaken(), prepareVoiceInput()]);
   await rm("dist/capabilities", { recursive: true, force: true });
   await cp("resources/capabilities", "dist/capabilities", { recursive: true });
   await bundle({
     entryPoints: {
       main: "apps/desktop/src/main.ts",
       preload: "apps/desktop/src/preload.ts",
+      "awaken-hud-preload": "apps/desktop/src/awaken-hud-preload.ts",
+      "development/awaken-diagnostics":
+        "apps/desktop/src/awaken-development.ts",
       core: "apps/desktop/src/core-process.ts",
       "voice-worker": "apps/desktop/src/voice-worker.ts",
     },

@@ -117,6 +117,7 @@ export type NativeComputerRequest =
     };
 
 export interface ComputerDriver {
+  relinquishDisplay?(): boolean;
   platform: "darwin" | "win32";
   call<T>(request: NativeComputerRequest): Promise<T>;
   close(): void;
@@ -173,6 +174,11 @@ export class ComputerDriverError extends Error {
 // Application resolution tickets, on the other hand, live in the helper that
 // issued them. Keep those tickets valid while recycling a stale capture helper.
 export class NativeComputerDriver implements ComputerDriver {
+  relinquishDisplay() {
+    // ScreenCaptureKit cannot reliably share one app identity across two
+    // capture helpers. Never recycle the app lookup channel or active input.
+    return this.platform !== "darwin" || this.desktop.recycleIfIdle();
+  }
   private readonly desktop: NativeComputerChannel;
   private readonly applications: NativeComputerChannel;
   private refreshPermissions = false;

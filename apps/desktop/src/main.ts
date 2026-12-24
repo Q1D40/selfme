@@ -1,12 +1,16 @@
+import { awakenPermissions } from "./awaken-native.ts";
 import {
   app,
   BrowserWindow,
   clipboard,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeImage,
   nativeTheme,
+  net,
+  systemPreferences,
   powerMonitor,
   powerSaveBlocker,
   protocol,
@@ -21,6 +25,9 @@ import { DirectUpdateDriver } from "./direct-update-driver.ts";
 import { desktopIdentity, developmentIdentity } from "./desktop-identity.ts";
 import { fileURLToPath } from "node:url";
 import { CoreHost } from "./core-host.ts";
+import { probeVision } from "./awaken-decision.ts";
+import { visualDesktop } from "./awaken-desktop.ts";
+import { foregroundWeb } from "./foreground-web.ts";
 import {
   rendererCommandSchema,
   webPreviewCommandSchema,
@@ -57,6 +64,12 @@ import {
   saveClipboardAttachment,
 } from "./clipboard-attachment.ts";
 import { VoiceInput } from "./voice-input.ts";
+import { createAwakenLog } from "./awaken-log.ts";
+import { AwakenService } from "./awaken-service.ts";
+import { AwakenShortcut } from "./awaken-shortcut.ts";
+import { AwakenHud } from "./awaken-hud.ts";
+import { exchangeLiveOffer } from "./awaken-api.ts";
+import { ConnectorVault } from "./connector-vault.ts";
 import { DesktopBackups, initializeBackupRecovery } from "./desktop-backups.ts";
 import { openToolTerminal } from "./tool-terminal.ts";
 import { isAgentToolId } from "../../../packages/contracts/src/ui-services.ts";
@@ -108,7 +121,10 @@ let quitting = false;
 let quitConfirmed = false;
 let closingCore = false;
 let restarting = false;
+let restoreAfterUnlock = false;
 let screenLocked = false;
+let awaken: AwakenService | undefined;
+let activeHud: AwakenHud | undefined;
 let pendingCommands = 0;
 let updates: SoftwareUpdateService | null = null;
 let preferences: AppPreferences | null = null;
@@ -216,10 +232,15 @@ function setScreenLocked(locked: boolean) {
   if (screenLocked === locked) return;
   screenLocked = locked;
   if (locked) {
+    awaken?.stop("locked");
     computerPointer.close();
     completionAlerts.silence();
   }
   if (!core || quitting) return;
+  if (!locked && restoreAfterUnlock) {
+    restoreAfterUnlock = false;
+    windows.show();
+  }
   core.setScreenWorkState(screenWorkState());
   syncWorkAwake();
 }
@@ -244,6 +265,7 @@ function bindCore(host: CoreHost) {
   });
   host.on("crashed", (message) => {
     if (host !== core) return;
+    awaken?.stop("lost");
     workAwake.update(null);
     completionAlerts.reset();
     if (window && !window.isDestroyed() && !restarting) {
@@ -254,7 +276,7 @@ function bindCore(host: CoreHost) {
 }
 const windows = new WindowActions({
   getWindow: () => window,
-  canShow: () => !quitting,
+  canShow: () => !quitting && !restarting && !screenLocked,
   showApplication: () => {
     if (process.platform === "darwin") app.show();
   },
@@ -320,7 +342,7 @@ else {
   app.on("second-instance", windows.show);
   app.on("activate", () => {
     preferences?.refreshSystem();
-    windows.show();
+    if (!activeHud?.enteringText) windows.show();
   });
   app.on("browser-window-focus", () => {
     preferences?.refreshSystem();
@@ -338,6 +360,7 @@ else {
   });
   app.on("before-quit", (event) => {
     quitting = true;
+    awaken?.stop();
     workAwake.update(null);
     computerPointer.close();
     completionAlerts.reset();
@@ -366,6 +389,7 @@ else {
         screenLocked = powerMonitor.getSystemIdleState(1) === "locked";
         powerMonitor.on("lock-screen", () => setScreenLocked(true));
         powerMonitor.on("unlock-screen", () => setScreenLocked(false));
+        powerMonitor.on("suspend", () => awaken?.stop("lost"));
       }
       const backupRecovery = await initializeBackupRecovery(dataDirectory);
       await startPreferences();
@@ -422,6 +446,199 @@ else {
       );
       const voiceId = (value: unknown): value is string =>
         typeof value === "string" && /^[0-9a-f-]{36}$/i.test(value);
+      const hud = new AwakenHud(
+        createdWindow,
+        (signal) => {
+          if (signal === "stop" || signal === "lost") awaken?.stop(signal);
+          else awaken?.signal(signal);
+        },
+        {
+          file: path.join(dataDirectory, "awaken-position"),
+          icon: appIcon,
+          restore() {
+            if (quitting || restarting) return;
+            if (screenLocked) restoreAfterUnlock = true;
+            else windows.show();
+          },
+        },
+      );
+      const hasMic = () => {
+        const s = systemPreferences.getMediaAccessStatus("microphone");
+        return (
+          s === "granted" ||
+          (process.platform === "win32" && s !== "denied" && s !== "restricted")
+        );
+      };
+      activeHud = hud;
+      createdWindow.once("closed", () => {
+        if (activeHud === hud) activeHud = undefined;
+      });
+      const trace = createAwakenLog(dataDirectory);
+      // This separate entry is not bundled in the public app. Never use a
+      // profile path, environment variable or renderer flag to enable it.
+      const diagnostics =
+        identity === developmentIdentity
+          ? (
+              require(
+                path.join(__dirname, "development", "awaken-diagnostics.cjs"),
+              ) as typeof import("./awaken-development.ts")
+            ).developmentJournal(dataDirectory)
+          : undefined;
+      createdWindow.once("closed", () => diagnostics?.close());
+      const shortcut = new AwakenShortcut(globalShortcut, () => {
+        if (quitting || screenLocked || restarting || studio.isDestroyed())
+          return;
+        if (awaken?.presenting) {
+          awaken.stop();
+          return;
+        }
+        if (awaken?.running) return;
+        windows.show();
+        studio.send("selfme:awaken-event", { id: "", signal: "shortcut" });
+      });
+      createdWindow.once("closed", () => shortcut.close());
+      app.once("will-quit", () => shortcut.close());
+      const awakenExecutable = path.join(
+        app.isPackaged
+          ? path.join(process.resourcesPath, "awaken")
+          : path.resolve(
+              __dirname,
+              "../awaken",
+              process.platform,
+              process.arch,
+            ),
+        process.platform === "win32" ? "SelfMeAwaken.exe" : "SelfMeAwaken",
+      );
+      awaken = new AwakenService({
+        diagnostics,
+        shortcut: (choice) => shortcut.configure(choice),
+        trace,
+        reserveDisplay: (id) =>
+          core.displayLease({ type: "reserveDisplay", id }),
+        probeVision: (key, locale, signal) =>
+          probeVision(key, locale, signal, net.fetch.bind(net) as typeof fetch),
+        createVisual: (
+          runId,
+          locale,
+          signal,
+          credential,
+          preferences,
+          journal,
+        ) =>
+          visualDesktop({
+            journal,
+            hud,
+            web: foregroundWeb(
+              () =>
+                core.cachedSnapshot()?.browser?.configuration.preference ??
+                "auto",
+              () => app.getApplicationNameForProtocol("https:"),
+              (href) => shell.openExternal(href),
+            ),
+            studio: createdWindow,
+            trustedStudio: () =>
+              !createdWindow.isDestroyed() &&
+              isTrustedURL(createdWindow.webContents.getURL()),
+            session(action) {
+              if (
+                !awaken?.owns(runId) ||
+                quitting ||
+                restarting ||
+                screenLocked
+              )
+                return false;
+              switch (action) {
+                case "showStudio":
+                  windows.show();
+                  return true;
+                case "hideStudio":
+                  createdWindow.hide();
+                  return true;
+                case "endAwaken":
+                  awaken.stop();
+                  return true;
+                case "quitStudio":
+                  if (updateInstallBlocked(core.cachedSnapshot())) return false;
+                  app.quit();
+                  return true;
+              }
+            },
+            runId,
+            locale,
+            signal,
+            credential,
+            persistent: true,
+            trace(event) {
+              void trace(event);
+              journal?.trace(event);
+            },
+            preferences,
+            stop: () => {
+              if (awaken?.owns(runId) && !hud.enteringText)
+                awaken.signal("interrupt");
+            },
+            executable: awakenExecutable,
+            available: () =>
+              !!awaken?.owns(runId) &&
+              !screenLocked &&
+              !quitting &&
+              !restarting &&
+              !core.isClosed() &&
+              core.screenStateCurrent,
+          }),
+        vault: new ConnectorVault(
+          path.join(dataDirectory, "awaken-authorization.bin"),
+          "OpenAI",
+        ),
+        exchange: (key, sdp, locale, signal) =>
+          exchangeLiveOffer(key, sdp, locale, signal, net.fetch.bind(net)),
+        available: () =>
+          !quitting &&
+          !restarting &&
+          !screenLocked &&
+          !core.isClosed() &&
+          core.screenStateCurrent,
+        microphone: async (request) => {
+          if (!request || hasMic()) return hasMic();
+          const result = await voice.authorizeMicrophone();
+          if (!result.ok) await voice.openSettings();
+          return hasMic();
+        },
+        waitForControls: () => hud.waitForControls(),
+        desktopReady: async () =>
+          !screenLocked &&
+          !voice.recording &&
+          hasMic() &&
+          (await awakenPermissions(awakenExecutable)),
+        permission: async () => !voice.recording && hasMic(),
+        releaseDisplay: (id) => core.displayLease({ type: "release", id }),
+        signal: (id, signal) => {
+          if (!studio.isDestroyed())
+            studio.send("selfme:awaken-event", { id, signal });
+        },
+        present: (phase, muted, level, sharing, detail) => {
+          if (
+            !studio.isDestroyed() &&
+            studio.getBackgroundThrottling() === !!phase
+          )
+            studio.setBackgroundThrottling(!phase);
+          hud.set(
+            phase,
+            muted,
+            preferences?.read().locale === "zh-CN",
+            level,
+            sharing,
+            detail,
+          );
+        },
+      });
+      ipcMain.handle("selfme:awaken", (event, command: unknown) => {
+        trusted(event);
+        return awaken!.command(command);
+      });
+      createdWindow.once("closed", () => awaken?.stop());
+      studio.on("render-process-gone", () => awaken?.stop("lost"));
+      studio.on("unresponsive", () => awaken?.stop("lost"));
       const canUseMicrophone = (
         contents: Electron.WebContents | null,
         frame: {
@@ -459,6 +676,7 @@ else {
       });
       ipcMain.handle("selfme:voice-start", (event, id: unknown) => {
         trusted(event);
+        if (awaken?.running) return { ok: false, error: voiceErrors.capture };
         return voiceId(id)
           ? voice.start(id)
           : { ok: false, error: voiceErrors.transcription };
@@ -502,6 +720,7 @@ else {
             throw Error("请先暂停或结束当前工作，再备份或恢复数据。");
           restarting = true;
           const oldCore = core;
+          awaken?.stop();
           let locked = false;
           const restart = async () => {
             await startPreferences();
@@ -549,6 +768,7 @@ else {
         return preferences!.command(value);
       });
       window.webContents.on("did-start-loading", () => {
+        awaken?.stop();
         voice.cancel();
         viewedConversation = null;
         windows.rendererLoading(createdWindow);
@@ -662,6 +882,7 @@ else {
               ? "正在保存当前操作，请稍后重试。"
               : updateInstallBlocked(core.cachedSnapshot()),
           prepareInstall: async () => {
+            awaken?.stop();
             restarting = true;
             completionAlerts.silence();
             syncWorkAwake();

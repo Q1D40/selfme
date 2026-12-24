@@ -223,6 +223,8 @@ import { professionalWorkbenches } from "./professional-workbenches.ts";
 import { processMessages } from "../../../packages/contracts/src/reply-presentation.ts";
 import { ActivityDisclosure } from "./ActivityDisclosure.tsx";
 import { ComputerSession } from "./ComputerUse.tsx";
+import { Awaken, AwakenNavIcon } from "./Awaken.tsx";
+import type { AwakenLive } from "./awaken-live.ts";
 import {
   activityTurnStatus,
   quietProgressDeadline,
@@ -412,6 +414,7 @@ function AppSession({
   WebSurface,
   runningMessages,
   desktopMessageRouting,
+  awakenTransport,
   voiceInput,
 }: StudioRuntime) {
   const workspaceConsent = useWorkspaceConsent(client);
@@ -421,6 +424,7 @@ function AppSession({
       storage,
       onRequest,
       WebSurface,
+      awakenTransport,
       voiceInput,
       runningMessages: desktopMessageRouting
         ? createDesktopMessageRouting(workspaceConsent.client)
@@ -433,6 +437,7 @@ function AppSession({
       WebSurface,
       runningMessages,
       desktopMessageRouting,
+      awakenTransport,
       voiceInput,
     ],
   );
@@ -448,6 +453,8 @@ function Application() {
   const tr = useT();
   const locale = useLocale();
   const api = useAppClient();
+
+  const [live, setLive] = useState<AwakenLive | null>(null);
   const updateView = useSoftwareUpdateView(api.updates);
   const { onRequest, runningMessages, voiceInput } = useStudioRuntime();
   const { read: saved, write: remember } = useUIPreferences();
@@ -715,6 +722,8 @@ function Application() {
   const draftKey = currentConversation
     ? `conversation:${currentConversation.id}`
     : currentDraftKey;
+  // An opaque destination rotates on conversation changes, even on return.
+  const draftSurfaceId = useMemo(() => crypto.randomUUID(), [draftKey]);
   const [savingWorkbench, setSavingWorkbench] = useState(false);
   const draftWorkbenchId = currentConversation
     ? undefined
@@ -1406,7 +1415,7 @@ function Application() {
   const composerInputDisabled =
     !api || bridgeBroken || busy || readOnly || !!pendingMessage;
   const voice = useVoiceInput(
-    voiceInput,
+    live ? undefined : voiceInput,
     view === "projects" && !outlineProjectId && !readOnly
       ? draftKey
       : view === "settings" && settingsSection === "general"
@@ -5652,6 +5661,38 @@ function Application() {
                 />
               </button>
             </div>
+            {api.awaken && (
+              <Awaken
+                onSettings={() => {
+                  setSettingsDestination("awaken");
+                  setView("settings");
+                }}
+                host={api.awaken}
+                onChange={setLive}
+                device={voice.device}
+                recording={!!voice.active}
+                computer={computerUse}
+                draftKey={draftKey}
+                command={capabilityCommand}
+                insert={(value) => {
+                  if (composerInputDisabled || submitting.current) return false;
+                  const record = latestDrafts.current[draftKey] ?? {
+                    text: storedDraft,
+                  };
+                  const joined = record.text
+                    ? record.text + "\n\n" + value
+                    : value;
+                  if (joined.length > composerTextLimit) return false;
+                  setDrafts((previous) => ({
+                    ...previous,
+                    [draftKey]: { ...record, text: joined },
+                  }));
+                  setOutlineProjectId(null);
+                  setView("projects");
+                  return true;
+                }}
+              />
+            )}
             <MemoryDream view={snapshot.memoryDream} />
             <button
               className="icon-button rail-item rail-settings"
@@ -5902,6 +5943,15 @@ function Application() {
                         label: tr("电脑操作"),
                         icon: "ai-pointer" as const,
                       },
+                      ...(api.awaken
+                        ? [
+                            {
+                              id: "awaken" as const,
+                              label: locale === "zh-CN" ? "觉醒" : "Awaken",
+                              icon: null,
+                            },
+                          ]
+                        : []),
                       {
                         id: "updates" as const,
                         label: tr("软件更新"),
@@ -5919,7 +5969,11 @@ function Application() {
                           setView("settings");
                         }}
                       >
-                        <DesignIcon name={item.icon} />
+                        {item.icon ? (
+                          <DesignIcon name={item.icon} />
+                        ) : (
+                          <AwakenNavIcon />
+                        )}
                         <span>{tr(item.label)}</span>
                       </button>
                     ))}
@@ -5969,6 +6023,8 @@ function Application() {
                   onBrowserCommand={capabilityCommand}
                   computerUse={computerUse}
                   onComputerCommand={capabilityCommand}
+
+                  awakenActive={!!live}
                   voice={voice}
                   tool={
                     bridgeBroken
@@ -7321,6 +7377,11 @@ function Application() {
                             )}
                             <textarea
                               aria-label={tr("表达想法或补充方向")}
+                              data-awaken-draft={
+                                !composerInputDisabled
+                                  ? draftSurfaceId
+                                  : undefined
+                              }
                               ref={composer}
                               disabled={readOnly}
                               value={draft}

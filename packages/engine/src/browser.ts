@@ -1292,6 +1292,7 @@ export class BrowserService {
           {
             point,
             from: e.pointer,
+            aiming: args.operation === "drag" || args.operation === "move",
             onPosition: (value) => {
               pointer = value;
             },

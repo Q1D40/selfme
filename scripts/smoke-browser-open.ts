@@ -6,11 +6,17 @@ import os from "node:os";
 import path from "node:path";
 import { chromium, type Browser } from "playwright-core";
 import { installedBrowser } from "../packages/engine/src/browser-policy.ts";
+import { foregroundWeb } from "../apps/desktop/src/foreground-web.ts";
 import { openBrowserPage } from "../packages/engine/src/browser-launch.ts";
 
 // A test-owned browser observes only the ordinary URL handoff; no user profile is inspected.
-const executable = installedBrowser("chrome");
-assert.ok(executable, "Install Chrome before checking ordinary link opening.");
+const provider = process.argv.includes("--edge") ? "edge" : "chrome";
+const useAwaken = process.argv.includes("--awaken");
+const executable = installedBrowser(provider);
+assert.ok(
+  executable,
+  "Install the selected browser before checking link opening.",
+);
 const scratch = await realpath(
   await mkdtemp(path.join(os.tmpdir(), "selfme-browser-open-")),
 );
@@ -24,6 +30,8 @@ try {
       `--user-data-dir=${scratch}`,
       "--remote-debugging-port=0",
       "--no-first-run",
+      "--mute-audio",
+      "--disable-sync",
       "--no-default-browser-check",
       "about:blank",
     ],
@@ -40,9 +48,9 @@ try {
       // Wait for only this owned browser's endpoint.
     }
     await delay(100);
-    assert.equal(browserProcess.exitCode, null, "Owned Chrome exited early.");
+    assert.equal(browserProcess.exitCode, null, "Owned browser exited early.");
   }
-  assert.ok(port, "Owned Chrome did not expose its verification endpoint.");
+  assert.ok(port, "Owned browser did not expose its verification endpoint.");
   browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, {
     noDefaults: true,
     timeout: 15000,
@@ -50,21 +58,55 @@ try {
   const context = browser.contexts()[0]!;
   const original = context.pages()[0]!;
   await original.waitForLoadState();
-  // Let Chrome finish startup before exercising its existing-instance handoff.
+  // Let the browser finish startup before exercising its existing-instance handoff.
   await delay(2500);
   const target = "https://example.com/";
-  await openBrowserPage(executable, target, { userDataDirectory: scratch });
+  if (useAwaken) {
+    // Exercise the actual app preference -> provider -> OS association.
+    // Only the test-owned profile is selectable. Never fall back to the
+    // user's default profile, even on a machine with no installed browser.
+    const web = foregroundWeb(
+      () => provider,
+      () => assert.fail("a named preference cannot open the default browser"),
+      async () => assert.fail("the default handler must stay untouched"),
+      installedBrowser,
+      async (program, href) => {
+        assert.equal(program, executable);
+        assert.equal(href, target);
+        await openBrowserPage(program, href, { userDataDirectory: scratch });
+      },
+    );
+    const before = context.pages().length;
+    const visit = web({ browser: "preferred", href: target });
+    assert.ok(visit);
+    await visit.open();
+    for (let i = 0; i < 100 && context.pages().length === before; i++)
+      await delay(100);
+    assert.equal(context.pages().length, before + 1);
+  } else {
+    await openBrowserPage(executable, target, { userDataDirectory: scratch });
+  }
   let page = context.pages().find((candidate) => candidate.url() === target);
   for (let i = 0; i < 150 && !page; i++) {
     await delay(100);
     page = context.pages().find((candidate) => candidate.url() === target);
   }
   assert.ok(page, "Link launch opened the wrong page or browser profile.");
+  if (useAwaken) {
+    await page.waitForLoadState("domcontentloaded", { timeout: 12000 });
+    assert.equal(await page.title(), "Example Domain");
+    assert.equal(
+      context.pages().filter((other) => other.url() === target).length,
+      1,
+    );
+  }
   assert.equal(original.isClosed(), false);
   assert.equal(original.url(), "about:blank");
   console.log(
     JSON.stringify({
       browser: browser.version(),
+      provider,
+      useAwaken,
       openedURL: page.url(),
       existingOwnedPagePreserved: true,
       realUserProfileTouched: false,

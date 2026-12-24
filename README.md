@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="./README.zh-CN.md" lang="zh-CN">中文</a> · <a href="#get-started">Setup</a> · <a href="#how-it-works">How it works</a> · <a href="https://selfme.ai/en/docs/">Docs</a> · <a href="https://github.com/Q1D40/selfme/releases">Releases</a>
+  <a href="./README.zh-CN.md" lang="zh-CN">中文</a> · <a href="https://selfme.ai/en/#get"><strong>Download</strong></a> · <a href="#get-started">Get started</a> · <a href="https://selfme.ai/en/docs/">Docs</a> · <a href="https://github.com/Q1D40/selfme/releases">Releases</a>
 </p>
 
 <p align="center">
@@ -64,6 +64,22 @@ Bring an entry into a conversation to ask for an explanation, run a check, or di
 
 With **Continuous improvement** enabled, a new delivery, a changed file, or new evidence can trigger a review. Choose **Ask first** to see how the agent reproduced each issue and decide which to fix. **Improve automatically** lets SelfMe fix and retest within the agreed scope, stopping at the round limit. You decide which new feature suggestions to pursue.
 
+## Work from the screen in front of you
+
+Turn on **Awaken (Beta)** to ask about something in your editor without switching back to chat. Awaken can point out a control, explain what you see, or follow your instructions across apps and check the result.
+
+Looking at this workflow, ask “Does this check Windows?” Then say “Draft a task for the missing checks.” Choose **Insert in chat** to add the task to your original draft. Review it before sending it to your agent.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./.github/images/awaken-en-dark.webp">
+  <img src="./.github/images/awaken-en-light.webp" width="100%" alt="The workflow runs on macOS. Awaken shows a draft for adding Windows checks, with an Insert in chat button.">
+</picture><br>
+<em>The workflow comes from this repository. The task in the overlay is an example.</em>
+</p>
+
+Awaken is optional and uses your own OpenAI API key, billed separately. While active, it sends your voice, submitted text, and the entire display with the Awaken icon to OpenAI. [Set up and use Awaken](https://selfme.ai/en/docs/awaken.html)
+
 ## Reuse the way you work
 
 Start with a conversation. Use `+` to bring in files, folders, and tools, or `@` to search and mention experts. For a second opinion, have several experts review the same work independently. SelfMe can bring their findings together, and you can follow up with any expert directly.
@@ -84,7 +100,7 @@ Ask SelfMe to turn a method that worked into a draft skill, plugin, expert, or w
 
 ## Get started
 
-You only need **one** of the tools below. No SelfMe account is required. Your tool and provider handle sign-in, model access, subscriptions, and API charges.
+To work in chat, connect **one** of the tools below. No SelfMe account is required. Your tool and provider handle sign-in, model access, subscriptions, and API charges.
 
 <p align="center">
 <picture>
@@ -123,7 +139,7 @@ Successful detection means SelfMe found the tool. Running a request checks wheth
 
 ## Data, permissions, and cost
 
-- **On your computer.** SelfMe stores projects and conversations locally. Speech is transcribed on the device and goes into a draft. Backups exported from SelfMe are **unencrypted**. Store them securely.
+- **On your computer.** SelfMe stores projects and conversations locally. Dictation in the chat composer transcribes speech on the device into a draft. Backups exported from SelfMe are **unencrypted**. Store them securely.
 - **External services.** AI tools, browsers, and connectors may send content to other services. Expert collaboration, memory consolidation, and continuous improvement can consume account quota.
 - **Availability.** Tasks run on your computer. Sleep or shutdown can interrupt them. Computer use also requires the appropriate system permissions.
 
@@ -131,7 +147,7 @@ Successful detection means SelfMe found the tool. Running a request checks wheth
 
 ## How it works
 
-**SelfMe Harness** selects relevant project context, prepares the skills and tools for a task, and coordinates experts as needed. The selected local AI tool uses its configured model service. Actions, approvals, and results return to the conversation for review and can inform later tasks.
+In chat, **SelfMe Harness** selects relevant project context, prepares the skills and tools for a task, and coordinates experts as needed. The selected local AI tool uses its configured model service. Actions, approvals, and results return to the conversation for review and can inform later tasks.
 
 <p align="center">
 <picture>

@@ -4,6 +4,12 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
+## [0.1.10](https://github.com/Q1D40/selfme/releases/tag/v0.1.10)
+
+- **觉醒（Beta）**　在桌面上用语音或文字提问、查找控件、跨应用继续操作。可以中途补充要求，或把后续任务拟成草稿，放回原对话。
+- **使用前**　在「设置 → 觉醒」配置 OpenAI API 密钥并检查权限。测试连接和使用都可能产生 API 费用。开启后，语音、提交的文字和觉醒图标所在的整块屏幕会发送给 OpenAI。关麦后画面仍在共享。[使用指南](https://selfme.ai/docs/awaken.html)
+- **指针**　更新了电脑操作与浏览器指针的轮廓，便于在不同底色上辨认。
+
 ## [0.1.9](https://github.com/Q1D40/selfme/releases/tag/v0.1.9)
 
 - **个人记忆**　在「设置 → 通用」选择只记住你指定的偏好，或允许 SelfMe 从今后的对话中学习。换项目或换工具时可沿用相关偏好。默认关闭，随时可以查看、修改和删除。
@@ -80,6 +86,12 @@
 ## English
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### [0.1.10](https://github.com/Q1D40/selfme/releases/tag/v0.1.10)
+
+- **Awaken (Beta)** · Use voice or text to ask about your screen, locate controls and work across apps. Change direction as you go or send a draft of the next task back to your original chat.
+- **Before you start** · Set up your OpenAI API key and check permissions in **Settings → Awaken**. Connection tests and sessions can incur API charges. While active, Awaken sends your voice, submitted text and the entire display with its icon to OpenAI. Muting leaves screen sharing on. [User guide](https://selfme.ai/en/docs/awaken.html)
+- **Pointer** · A new outline makes the browser and Computer Use pointer easier to see against different backgrounds.
 
 ### [0.1.9](https://github.com/Q1D40/selfme/releases/tag/v0.1.9)
 

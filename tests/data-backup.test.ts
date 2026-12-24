@@ -104,6 +104,7 @@ test("a portable backup saves WAL records and managed files but leaves native cr
   );
   await writeFile(path.join(source, "cli-tools", "codex"), "installed binary");
   const localOnly = [
+    "awaken-authorization.bin",
     "tencent-docs-authorization.bin",
     "connector-authorization/" + randomUUID() + ".bin",
     "browser-profiles/Cookies",
@@ -292,6 +293,7 @@ test("a portable backup saves WAL records and managed files but leaves native cr
     assert.equal(loaded.skippedLinks, process.platform === "win32" ? 0 : 1);
     for (const excluded of [
       "github-authorization.bin",
+      "awaken-authorization.bin",
       "tencent-docs-authorization.bin",
       "connector-authorization",
       "browser-profiles",
@@ -384,6 +386,10 @@ test("an interrupted switch restores both database and files, and a completed sw
     path.join(root, "github-authorization.bin"),
     "device sign-in stays in place",
   );
+  await writeFile(
+    path.join(root, "awaken-authorization.bin"),
+    "this device's live credential",
+  );
   const makeTarget = async () => {
     const folder = await mkdtemp(path.join(directory, "candidate-"));
     await mkdir(path.join(folder, "conversation-workspaces"));
@@ -422,6 +428,10 @@ test("an interrupted switch restores both database and files, and a completed sw
   const undo = await afterRestart.begin(previous);
   await undo.commit([]);
   assert.equal(await readFile(db(root), "utf8"), "old database fixture");
+  assert.equal(
+    await readFile(path.join(root, "awaken-authorization.bin"), "utf8"),
+    "this device's live credential",
+  );
   assert.equal(
     await readFile(path.join(root, "github-authorization.bin"), "utf8"),
     "device sign-in stays in place",

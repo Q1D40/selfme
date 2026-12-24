@@ -1,3 +1,4 @@
+import { captureError, microphone } from "./voice-microphone.ts";
 import type { Reply } from "../../../packages/contracts/src/contracts.ts";
 import {
   voiceErrors,
@@ -24,38 +25,6 @@ export interface StudioVoiceInput {
   onDevicesChanged(listener: () => void): () => void;
   record(options: VoiceRecordingOptions): Promise<VoiceRecording>;
   openSettings(): Promise<Reply<null>>;
-}
-
-function captureError(error: unknown) {
-  const name = error instanceof DOMException ? error.name : null;
-  if (name === "NotAllowedError" || name === "SecurityError")
-    return voiceErrors.permission;
-  if (name === "NotFoundError" || name === "OverconstrainedError")
-    return voiceErrors.missingDevice;
-  return voiceErrors.capture;
-}
-
-async function microphone(device: string, signal: AbortSignal) {
-  const media = navigator.mediaDevices;
-  if (!media) throw new Error(voiceErrors.missingDevice);
-  const audio = {
-    channelCount: { ideal: 1 },
-    echoCancellation: true,
-    noiseSuppression: true,
-  };
-  try {
-    return await media.getUserMedia({
-      audio: device ? { ...audio, deviceId: { exact: device } } : audio,
-    });
-  } catch (error) {
-    if (
-      device &&
-      captureError(error) === voiceErrors.missingDevice &&
-      !signal.aborted
-    )
-      return await media.getUserMedia({ audio });
-    throw error;
-  }
 }
 
 async function record(

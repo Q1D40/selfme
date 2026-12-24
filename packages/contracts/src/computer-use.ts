@@ -5,20 +5,7 @@ export const COMPUTER_REQUIRES_UNLOCK = "请先解锁电脑，再继续电脑操
 
 export const SELFME_PROTECTED_TARGET =
   "SelfMe 无法操作自己的窗口。已停止本次操作，请手动完成或指定其他应用。";
-export function isSelfMeApplication(value: unknown): boolean {
-  if (typeof value !== "string") return false;
-  const name =
-    value
-      .normalize("NFKC")
-      .trim()
-      .replace(/[\\/]+$/, "")
-      .split(/[\\/]/)
-      .at(-1) ?? "";
-  return /^(?:ai\.selfme\.desktop(?:\.dev)?|selfme(?:[- ]?dev)?(?:\.app|\.exe)?)$/i.test(
-    name,
-  );
-}
-
+export { isSelfMeApplication } from "./desktop-identity.ts";
 export const computerPermission = z.enum(["screen", "input"]);
 export type ComputerPermission = z.infer<typeof computerPermission>;
 export type ComputerPermissionState =

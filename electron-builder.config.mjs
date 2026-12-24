@@ -59,6 +59,10 @@ export default {
   ...metadata.build,
   appId: dev.id,
   productName: dev.name,
+  files: [
+    ...metadata.build.files,
+    "dist/desktop/development/awaken-diagnostics.cjs",
+  ],
   extraResources: [
     ...metadata.build.extraResources,
     { from: "packaging/dev.png", to: "dev.png" },

@@ -14,8 +14,32 @@ import type { ScreenWorkState } from "../../../packages/contracts/src/screen-wor
 import { ConnectorVault } from "./connector-vault.ts";
 import { handleCoreStderr } from "./core-diagnostics.ts";
 import { createPublicRenderer } from "./public-page-renderer.ts";
+import type {
+  DisplayLease,
+  LeaseResult,
+} from "../../../packages/contracts/src/display-lease.ts";
+
+export function computerHelperPath(entrypoint: string) {
+  return path.join(
+    app.isPackaged
+      ? path.join(process.resourcesPath, "computer-use")
+      : path.resolve(
+          path.dirname(entrypoint),
+          "../computer-use",
+          process.platform,
+          process.arch,
+        ),
+    process.platform === "win32"
+      ? "SelfMeComputerUse.exe"
+      : "SelfMeComputerUse",
+  );
+}
 
 export class CoreHost extends EventEmitter {
+  private readonly displayRequests = new Map<
+    string,
+    (reply: LeaseResult) => void
+  >();
   private child: UtilityProcess;
   private pending = new Map<
     string,
@@ -47,19 +71,7 @@ export class CoreHost extends EventEmitter {
       ),
     };
     const customVaults = new Map<string, ConnectorVault>();
-    const helper = path.join(
-      app.isPackaged
-        ? path.join(process.resourcesPath, "computer-use")
-        : path.resolve(
-            path.dirname(entrypoint),
-            "../computer-use",
-            process.platform,
-            process.arch,
-          ),
-      process.platform === "win32"
-        ? "SelfMeComputerUse.exe"
-        : "SelfMeComputerUse",
-    );
+    const helper = computerHelperPath(entrypoint);
     this.child = utilityProcess.fork(entrypoint, [], {
       serviceName: "SelfMe Core",
       stdio: "pipe",
@@ -104,6 +116,13 @@ export class CoreHost extends EventEmitter {
           typeof message.id === "string"
         ) {
           this.renders.get(message.id)?.abort();
+          return;
+        }
+        if (
+          message.type === "display-lease.reply" &&
+          typeof message.id === "string"
+        ) {
+          this.displayRequests.get(message.id)?.(message.value as LeaseResult);
           return;
         }
         if (
@@ -214,6 +233,8 @@ export class CoreHost extends EventEmitter {
       );
     }
     this.child.on("exit", (code) => {
+      for (const done of this.displayRequests.values())
+        done({ ok: false, error: "closed" });
       for (const render of this.renders.values()) render.abort();
       clearTimeout(startupTimer);
       if (!this.closed) {
@@ -233,6 +254,29 @@ export class CoreHost extends EventEmitter {
         });
       }
       this.pending.clear();
+    });
+  }
+
+  displayLease(command: DisplayLease): Promise<LeaseResult> {
+    if (this.closed || (!this.screenStateCurrent && command.type !== "release"))
+      return Promise.resolve({ ok: false, error: "closed" });
+    const id = randomUUID();
+    return new Promise((resolve) => {
+      const done = (value: LeaseResult) => {
+        clearTimeout(timer);
+        this.displayRequests.delete(id);
+        resolve(value);
+      };
+      const timer = setTimeout(
+        () => done({ ok: false, error: "timeout" }),
+        10000,
+      );
+      this.displayRequests.set(id, done);
+      try {
+        this.child.postMessage({ type: "display-lease", id, command });
+      } catch {
+        done({ ok: false, error: "closed" });
+      }
     });
   }
 
