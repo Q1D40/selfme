@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="./README.md" lang="en">English</a> · <a href="https://selfme.ai/#get"><strong>下载</strong></a> · <a href="#快速开始">快速开始</a> · <a href="https://selfme.ai/docs/">文档</a> · <a href="https://github.com/Q1D40/selfme/releases">发行记录</a>
+  <a href="./README.md" lang="en">English</a> · <a href="https://selfme.ai/#get"><strong>下载</strong></a> · <a href="#快速开始">快速开始</a> · <a href="https://selfme.ai/docs/">文档</a> · <a href="https://github.com/Q1D40/selfme/releases">历史版本</a>
 </p>
 
 <p align="center">
@@ -64,21 +64,23 @@ AI 一次改了几十个文件。**几段对话前定下的规则，这次都落
 
 开启**持续改进**后，新交付、文件变化或新线索都可以触发复查。选「先确认」，你可以看过问题的复现过程再决定修哪几项。选「自动改进」，SelfMe 会在既定范围内修复并复验，达到轮数上限后停下。新发现的需求会单独列为建议，由你决定是否采纳。
 
-## 不用切回对话，也能接着做
+## 开口，让 AI 操作你的电脑
 
-在编辑器里发现一处疑问，可以开启 **觉醒（Beta）**，直接说出你的问题。它能解释你正在看的界面、标出操作位置，也能按你的要求在应用之间切换、输入和核对结果。
+开启 **觉醒（Beta）**，直接说出你想做的事。SelfMe 会根据屏幕上的内容判断怎么做，在应用之间切换，用鼠标和键盘完成操作并核对结果。你可以随时提问、改口或叫停。
 
-比如，看到下面这份检查配置时，你可以问「这里验证了 Windows 吗？」接着说「把缺的检查整理成任务，放到对话里。」点 **放入对话**，回到原来的草稿，确认后再发给智能体。
+> 收起文件栏，把测试拖到代码右边，我要对照着看。
 
 <p align="center">
 <picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="./.github/images/awaken-zh-dark-still.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="./.github/images/awaken-zh-light-still.webp">
   <source media="(prefers-color-scheme: dark)" srcset="./.github/images/awaken-zh-dark.webp">
-  <img src="./.github/images/awaken-zh-light.webp" width="100%" alt="仓库的 checks.yml 使用 macOS。觉醒浮窗拟好了增加 Windows 检查的任务，可点放入对话。">
+  <img src="./.github/images/awaken-zh-light.webp" width="100%" alt="觉醒收起 VS Code 的文件资源管理器，把测试标签拖到右侧。左边是 parking.ts，右边是 parking.test.ts。">
 </picture><br>
-<em>配置取自本仓库，浮窗中的任务草稿为演示内容。</em>
+<em>在 VS Code 中分栏对照 · 觉醒操作示意</em>
 </p>
 
-觉醒是可选功能，使用自己的 OpenAI API 密钥，单独计费。开启后，语音、提交的文字和觉醒图标所在的整块屏幕会发送给 OpenAI。[设置与使用觉醒](https://selfme.ai/docs/awaken.html)
+觉醒是可选功能，使用自己的 OpenAI API 密钥，单独计费。开启后，语音、提交的文字和觉醒图标所在的整块屏幕会发送给 OpenAI。[觉醒指南](https://selfme.ai/docs/awaken.html)
 
 ## 把成熟的做法留给下一次
 

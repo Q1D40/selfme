@@ -64,18 +64,20 @@ Bring an entry into a conversation to ask for an explanation, run a check, or di
 
 With **Continuous improvement** enabled, a new delivery, a changed file, or new evidence can trigger a review. Choose **Ask first** to see how the agent reproduced each issue and decide which to fix. **Improve automatically** lets SelfMe fix and retest within the agreed scope, stopping at the round limit. You decide which new feature suggestions to pursue.
 
-## Work from the screen in front of you
+## Control your computer by voice
 
-Turn on **Awaken (Beta)** to ask about something in your editor without switching back to chat. Awaken can point out a control, explain what you see, or follow your instructions across apps and check the result.
+Turn on **Awaken (Beta)** and say what you want to accomplish. SelfMe uses what it sees on screen to work out how to do it. It can switch apps, use the mouse and keyboard, and check the result. You can ask questions, change your mind, or stop it at any time.
 
-Looking at this workflow, ask “Does this check Windows?” Then say “Draft a task for the missing checks.” Choose **Insert in chat** to add the task to your original draft. Review it before sending it to your agent.
+> Hide the Explorer and drag the tests to the right so I can compare them with the code.
 
 <p align="center">
 <picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="./.github/images/awaken-en-dark-still.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="./.github/images/awaken-en-light-still.webp">
   <source media="(prefers-color-scheme: dark)" srcset="./.github/images/awaken-en-dark.webp">
-  <img src="./.github/images/awaken-en-light.webp" width="100%" alt="The workflow runs on macOS. Awaken shows a draft for adding Windows checks, with an Insert in chat button.">
+  <img src="./.github/images/awaken-en-light.webp" width="100%" alt="Awaken hides the Explorer in VS Code and drags the test tab to the right, leaving parking.ts and parking.test.ts visible side by side.">
 </picture><br>
-<em>The workflow comes from this repository. The task in the overlay is an example.</em>
+<em>Awaken demonstration · Arranging tabs side by side in VS Code</em>
 </p>
 
 Awaken is optional and uses your own OpenAI API key, billed separately. While active, it sends your voice, submitted text, and the entire display with the Awaken icon to OpenAI. [Set up and use Awaken](https://selfme.ai/en/docs/awaken.html)
