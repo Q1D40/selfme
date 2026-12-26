@@ -4,6 +4,11 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
+## [0.1.11](https://github.com/Q1D40/selfme/releases/tag/v0.1.11)
+
+- **觉醒（Beta）**　普通操作遇阻时会重新查看画面。需要补充信息时，直接说或打字回答。本人验证后点一次「继续」，觉醒会先核对结果，避免重复操作。
+- **对话草稿**　可以先看草稿，再口述确认或点「放入对话」。也可以明确要求直接追加到当前 SelfMe 对话的输入框。已有文字和附件会保留，消息不会自动发送。
+
 ## [0.1.10](https://github.com/Q1D40/selfme/releases/tag/v0.1.10)
 
 - **觉醒（Beta）**　用语音或文字告诉 SelfMe 你想做什么。它可以指出屏幕上的控件、点击、拖动、输入和切换应用。你可以随时补充要求、改口或叫停。
@@ -86,6 +91,11 @@
 ## English
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### [0.1.11](https://github.com/Q1D40/selfme/releases/tag/v0.1.11)
+
+- **Awaken (Beta)** checks the screen again when an action stalls. Answer follow-up questions by voice or text. After personal verification, click **Continue** once. Awaken checks the result before resuming.
+- **Chat drafts** can be previewed and accepted by voice or with **Insert in chat**. You can also ask Awaken to append text directly to the current SelfMe chat box. Existing text and attachments stay in place. Nothing is sent automatically.
 
 ### [0.1.10](https://github.com/Q1D40/selfme/releases/tag/v0.1.10)
 

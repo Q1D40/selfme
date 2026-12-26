@@ -491,6 +491,7 @@ test("Every desktop action has one strict wire shape shared by the API and the l
     answer: text,
     read: text,
     draft: text,
+    insertDraft: text,
     search: text,
     ask: { ...target, ...text },
     handoff: { target: "access" },

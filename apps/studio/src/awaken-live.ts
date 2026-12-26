@@ -40,17 +40,11 @@ export interface LiveView {
     | "draft"
     | "draftBlocked"
     | "chatChanged"
-    | "denied"
     | "uncertain"
     | "interruptedAfterInput"
     | "stalled"
-    | "stoppedSharing"
     | "handoff"
-    | "manualClose"
-    | "manualAccess"
-    | "manualQuit"
-    | "manualSend"
-    | "resumed";
+    | "manualAccess";
   actions: number;
   idleSeconds?: number;
 }
@@ -64,11 +58,9 @@ interface Hooks {
 
 const denied = {
   status: "denied",
-  instruction: "Do not retry. Wait for the user.",
 };
 const blocked = {
   status: "blocked",
-  instruction: "Cannot perform this action. Let the user do it.",
 };
 const record = (value: unknown): LivePacket =>
   value && typeof value === "object" && !Array.isArray(value)
@@ -179,6 +171,8 @@ export class AwakenLive {
   private delegatedThrough = -1;
   private spokenAt = 0;
   private lastRequest = "";
+  private checkOnResume = false;
+  private previewTurn?: string;
   private awaitingAnswer = false;
   private cancelVisual(replacing = false) {
     clearTimeout(this.voiceTimer);
@@ -268,8 +262,6 @@ export class AwakenLive {
         return this.stay();
       case "pause":
         return this.pause();
-      case "recheck":
-        return this.resume(true);
       case "resume":
         return this.resume();
       case "insert":
@@ -292,58 +284,44 @@ export class AwakenLive {
         );
     }
   }
-  private pause(
-    handoff:
-      | false
-      | "manualClose"
-      | "manualQuit"
-      | "manualSend"
-      | "manualAccess"
-      | "handoff" = false,
-  ) {
+  private pause(handoff: "manualAccess" | "handoff" | false = false) {
     if (this.paused || !this.state.started) return;
     this.paused = true;
+    this.checkOnResume = !!(handoff && this.visual && this.lastRequest);
     this.invalidate();
     this.releaseMicrophone();
     this.link.silence();
     if (!this.state.muted) this.send({ type: "session.input_audio.mute" });
     this.clearVideo();
     this.instructions(
-      "Paused. No input or video. Drop all pending work. Wait for a new user instruction after resuming.",
+      "Paused. No input or video. Drop pending tool calls and speech.",
     );
     this.state.notice = handoff || undefined;
     if (handoff) this.trace("handoff", "protected");
     this.stay();
   }
-  private resume(check = false) {
+  private resume() {
     if (!this.paused || !this.state.started) return;
-    const recheck =
-      check &&
-      this.desktop &&
-      !!this.state.notice &&
-      this.state.notice !== "manualQuit";
+    // Consume the check once, before reopening either input source. A manual
+    // pause, stop or disconnection must never resubmit the preceding request.
+    const check = this.checkOnResume && !this.voiceOffline;
+    this.checkOnResume = false;
     this.paused = false;
-    this.state.notice = undefined;
+    this.state.notice = this.voiceOffline ? "voiceLost" : undefined;
     this.lastOutput = 0;
+    this.turn++;
+    this.stay();
     if (!this.state.muted) void this.openMicrophone();
     this.instructions(
-      "Use only new frames. All earlier tool calls remain cancelled.",
+      "Use only new frames. All earlier tool calls remain cancelled. Wait for a new user instruction.",
     );
-    if (this.visual && recheck && this.lastRequest) {
-      this.turn++;
+    if (check) {
       this.hasRequest = true;
       this.taskStarted = this.pendingSince = Date.now();
-      this.render();
       void this.submitVisual(this.lastRequest, true);
     }
-    if (recheck) this.pendingSince = Date.now();
-    if (!recheck)
-      this.instructions(
-        "User resumed listening only. Do not act until a new instruction.",
-      );
     this.trace("resume", "started");
     this.watchFront();
-    this.stay();
   }
   detail(): AwakenDetail {
     const v = this.state,
@@ -384,7 +362,6 @@ export class AwakenLive {
         ...base,
         text: notices[v.notice][this.lang],
         action: this.paused ? "resume" : undefined,
-        recheck: this.paused && this.desktop && v.notice !== "manualQuit",
       };
     return { ...base, text: this.text || undefined };
   }
@@ -807,6 +784,14 @@ export class AwakenLive {
   }
   private invalidate(next?: "speech" | "text") {
     const replacing = next !== undefined;
+    // Only an immediate follow-up in the same chat can refer to a visible
+    // preview. The model decides between accepting, revising and changing topic.
+    this.previewTurn =
+      replacing &&
+      this.state.pending &&
+      this.draftDestination === this.hooks.destination()
+        ? this.visualTurn
+        : undefined;
     // An explicit stop or text correction can precede the first transcript
     // packet. The first packet of a *new* voice turn keeps its own interval.
     if (
@@ -837,6 +822,7 @@ export class AwakenLive {
   }
   interrupt() {
     if (!this.state.started || this.done) return;
+    this.checkOnResume = false;
     this.trace("stop", "cancelled");
     // Speech may already have superseded the last turn. End its retained
     // question and retract the pointer even if there is no active turn id.
@@ -1220,6 +1206,8 @@ export class AwakenLive {
     recheck = false,
     speech?: AwakenSpeech,
   ) {
+    const previewTurn = this.previewTurn;
+    this.previewTurn = undefined;
     const turn = (this.visualTurn = speech?.turn ?? crypto.randomUUID());
     this.inputDispatched = false;
     this.lastRequest = text;
@@ -1234,6 +1222,7 @@ export class AwakenLive {
         turn,
         text,
         recheck,
+        ...(previewTurn && !recheck ? { previewTurn } : {}),
         ...(speech
           ? {
               spoken: true,
@@ -1283,7 +1272,9 @@ export class AwakenLive {
     const out = result.outcome;
     if (out.kind === "handoff") return this.pause(out.reason);
     this.awaitingAnswer = out.kind === "ask";
-    if (out.kind !== "done") {
+    if (out.kind === "insertDraft") {
+      this.insertDraft(out.text);
+    } else if (out.kind !== "done") {
       await this.execute(
         out.kind === "draft" ? "prepare_task" : "show_text",
         { text: out.text, read_aloud: out.kind === "read" },
@@ -1292,7 +1283,7 @@ export class AwakenLive {
       if (!current()) return;
     }
     this.visualTurn = undefined;
-    this.finishTurn(out.kind);
+    this.finishTurn(out.kind === "insertDraft" ? "draft" : out.kind);
     this.render();
   }
   private event(e: LivePacket) {
@@ -1397,31 +1388,36 @@ export class AwakenLive {
     if (name === "prepare_task") {
       const text = typeof args.text === "string" ? args.text.trim() : "";
       if (this.paused || !text || text.length > 6000) return blocked;
-      if (!(await this.review({ type: "task", text })) || !current())
-        return denied;
       if (this.draftDestination !== this.hooks.destination()) {
         this.state.notice = "chatChanged";
         return blocked;
       }
-      if (!this.hooks.insert(text)) {
-        this.state.notice = "draftBlocked";
-        return blocked;
-      }
-      this.state.notice = "draft";
-      return { status: "inserted", sent: false };
+      if (!(await this.review({ type: "task", text })) || !current())
+        return denied;
+      return this.insertDraft(text);
     }
     return blocked;
   }
+  private insertDraft(text: string) {
+    if (this.draftDestination !== this.hooks.destination()) {
+      this.state.notice = "chatChanged";
+      return blocked;
+    }
+    if (!text.trim() || text.length > 6000 || !this.hooks.insert(text)) {
+      this.state.notice = "draftBlocked";
+      return blocked;
+    }
+    this.state.notice = "draft";
+    return { status: "inserted", sent: false };
+  }
   private review(value: Approval) {
     this.state.pending = value;
-    this.hooks.reveal();
     return new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => this.approve?.(false), 45000);
       this.approve = (allow) => {
         clearTimeout(timer);
         this.approve = undefined;
         this.state.pending = undefined;
-        if (!allow) this.state.notice = "denied";
         this.render();
         resolve(allow);
       };
@@ -1433,11 +1429,10 @@ export class AwakenLive {
     this.approve?.(allow);
   }
   conversationChanged() {
-    if (
-      this.state.pending?.type !== "task" ||
-      this.draftDestination === this.hooks.destination()
-    )
-      return;
+    if (this.draftDestination === this.hooks.destination()) return;
+    this.draftDestination = undefined;
+    this.previewTurn = undefined;
+    if (!this.state.pending) return;
     this.invalidate();
     this.state.notice = "chatChanged";
     this.render();

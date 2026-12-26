@@ -36,7 +36,7 @@ const instructions: Record<RouteProblem, string> = {
   surface:
     "The prior location is not an actionable control. Use a different interior point, a visible menu or a supported shortcut.",
   field:
-    "No text was entered. Inspect the actual editor. Use composeChat for a message or focusAndType at a visible text insertion point, even in a custom view.",
+    "No text was entered. Use composeChat only for an external conversation. For an explicitly requested append to the current SelfMe conversation use insertDraft. For visible editing, inspect the actual insertion point and use focusAndType.",
   multiline:
     "No text was inserted. The focused field did not accept multiline text. Bind the actual document with focusAndType. Do not substitute a submit key, another click on the same field, or another copy of the same command.",
   changed:
@@ -176,7 +176,9 @@ function userSources(
 ) {
   if (relation !== "continue" && relation !== "correct") return [c.text];
   const words = [
-    ...(c.pending ? [c.pending.request, ...c.pending.replies] : []),
+    ...(c.pending
+      ? [c.pending.request, ...c.pending.replies]
+      : (c.taskInputs ?? [])),
     ...(c.interrupted?.utterances ?? []),
     c.text,
   ];
@@ -355,6 +357,30 @@ export function navigationProblem(
 
 export function grounded(c: Context, d: Decision) {
   const i = d.intent;
+  if (d.kind === "draft" || d.kind === "insertDraft") {
+    // No implicit transfer from the screen, a model suggestion, or an old turn.
+    if (
+      !i ||
+      i.effect !== "studio" ||
+      !i.quote.trim() ||
+      c.recheck ||
+      c.deliveryCheck ||
+      d.message ||
+      i.body
+    )
+      return false;
+    const sources = userSources(c, i.relation);
+    if (
+      !sources.some((s) =>
+        s.normalize("NFC").includes(i.quote.normalize("NFC")),
+      )
+    )
+      return false;
+    return (
+      !!d.text.trim() ||
+      (d.kind === "insertDraft" && i.relation === "continue" && !!c.preview)
+    );
+  }
   if ((d.kind === "key" && d.key === "ClearEditor") !== (i?.effect === "clear"))
     return false;
   if (
@@ -559,6 +585,9 @@ export function insertionRoute(
 }
 export function proposalKind(name: Decision["kind"]) {
   switch (name) {
+    case "draft":
+    case "insertDraft":
+      return "draft" as const;
     case "visitSite":
     case "selectTab":
     case "closeTabs":

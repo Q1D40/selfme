@@ -77,10 +77,15 @@ export class AwakenTask {
   constructor(
     private context: Context,
     revision: string = crypto.randomUUID(),
+    resume?: Progress,
   ) {
     this.revision = revision;
     this.source = context.text;
-    this.goals = [];
+    this.goals = resume?.goals.slice() ?? [];
+    if (resume) {
+      this.verified = new Set(resume.verified);
+      this.planned = this.structured = true;
+    }
     this.publish();
   }
   private publish() {
@@ -186,9 +191,15 @@ export class AwakenTask {
       if (step.goals?.length) this.goals = step.goals.slice();
       else if (
         this.dispatched ||
-        !["ask", "draft", "answer", "read", "handoff", "wait"].includes(
-          step.kind,
-        )
+        ![
+          "ask",
+          "draft",
+          "insertDraft",
+          "answer",
+          "read",
+          "handoff",
+          "wait",
+        ].includes(step.kind)
       )
         this.goals = [this.source];
     }
@@ -204,7 +215,9 @@ export class AwakenTask {
       step.intent?.relation === "new" &&
       this.structured &&
       !this.context.recheck &&
-      !["ask", "read", "draft", "answer", "handoff"].includes(step.kind) &&
+      !["ask", "read", "draft", "insertDraft", "answer", "handoff"].includes(
+        step.kind,
+      ) &&
       prior.lastDispatch !== "attempted" &&
       prior.lastDispatch !== "uncertain"
     ) {

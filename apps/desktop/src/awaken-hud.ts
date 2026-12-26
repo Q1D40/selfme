@@ -208,13 +208,7 @@ export class AwakenHud {
         this.hidden = this.turn;
         this.hideReply();
         if (!this.state.detail?.action) this.signal("dismiss");
-      } else if (
-        value === "stay" ||
-        value === "insert" ||
-        value === "dismiss" ||
-        value === "resume" ||
-        value === "recheck"
-      )
+      } else if (value === "stay" || value === "insert" || value === "dismiss")
         this.signal(value);
       else if (value === "replyHidden") {
         if (this.hiding) {

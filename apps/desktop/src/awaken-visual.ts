@@ -247,15 +247,26 @@ export interface VisualIO {
 }
 const cancelled = { ok: false, error: "cancelled" } as const;
 type HandOff = Extract<AwakenOutcome, { kind: "handoff" }>["reason"];
-const manual = (reason: HandOff = "handoff"): AwakenReply => ({
-  ok: true,
-  outcome: { kind: "handoff", reason },
-});
+type GuardReason = HandOff | "manualClose" | "manualSend" | "manualQuit";
+// Only a private step can take the microphone and screen away. A technical
+// failure, unfinished edit or unverified submission is not a request to pause.
+function blockedStep(reason: GuardReason): AwakenReply {
+  switch (reason) {
+    case "manualClose":
+      return { ok: false, error: "windowClosePending" };
+    case "manualQuit":
+      return { ok: false, error: "closePending" };
+    case "manualSend":
+      return { ok: false, error: "unverifiedDraft" };
+    default:
+      return { ok: true, outcome: { kind: "handoff", reason } };
+  }
+}
 const sleep = (ms: number, signal: AbortSignal) =>
   delay(ms, undefined, { signal });
 // Only real control labels are classified for the UI. Planner handoffs
 // use protocol codes. Free-form prose cannot grant or deny an operation.
-function controlNotice(s: string): HandOff {
+function controlNotice(s: string): GuardReason {
   return /发送|提交|发布|\b(send|submit|publish)\b/i.test(s)
     ? "manualSend"
     : /验证|授权|登录|密码|允许|摄像头|麦克风|sign in|password|login|permission|authorize|camera|microphone|\ballow\b/i.test(
@@ -756,7 +767,14 @@ export class AwakenVisual {
     readings?: Context["readings"];
     expires: number;
   };
-  private lastTask = "";
+  private verification?: {
+    request: string;
+    taskInputs?: string[];
+    pending?: Context["pending"];
+    progress?: Context["progressState"];
+    uncertain: boolean;
+  };
+  private preview?: { turn: string; text: string; expires: number };
   private seen = new Set<string>();
   private inFlight?: Promise<DesktopFrame>;
   private flightStarted = 0;
@@ -796,7 +814,6 @@ export class AwakenVisual {
     frame: Promise<DesktopFrame | undefined>;
   };
   private expirePrepared?: ReturnType<typeof setTimeout>;
-  private lastPending?: Context["pending"];
   private readonly search = new SystemSearch();
 
   private guideFocus?: string;
@@ -894,7 +911,7 @@ export class AwakenVisual {
       return;
     this.discardSpeech();
     // A draft or SelfMe view needs the full, committed observation path.
-    if (this.allowStudio || this.typed) return;
+    if (this.allowStudio || this.typed || this.preview) return;
     const abort = new AbortController();
     const plan: SpeechPlan = {
       turn: speech.turn,
@@ -980,7 +997,7 @@ export class AwakenVisual {
     recheck: boolean,
     breaks?: number[],
   ): Context {
-    const pending = recheck ? this.lastPending : this.pending;
+    const pending = recheck ? this.verification?.pending : this.pending;
     const interrupted =
       !recheck && Date.now() < this.interruptedUntil
         ? this.interrupted
@@ -1003,6 +1020,7 @@ export class AwakenVisual {
       locale: this.locale,
       platform: this.io.platform,
       recheck,
+      taskInputs: recheck ? this.verification?.taskInputs : undefined,
       recent: this.previous,
       lastAnswer: recall?.value,
       clarificationReadings: pending ? recall?.readings : interrupted?.readings,
@@ -1079,7 +1097,10 @@ export class AwakenVisual {
           !old.task.lastReceipt &&
           old.carried?.progress;
         const utterances = interruptedWords(
-          old.carried?.utterances,
+          [
+            ...(old.context.taskInputs ?? []),
+            ...(old.carried?.utterances ?? []),
+          ],
           old.request,
         );
         this.interrupted = {
@@ -1116,6 +1137,8 @@ export class AwakenVisual {
     this.clearGuide();
     this.drafts.replaceTurn(replacing);
     if (!replacing) {
+      this.verification = undefined;
+      this.preview = undefined;
       this.surfaces.clear();
       this.lastInsertion = undefined;
       this.readout = undefined;
@@ -1130,7 +1153,11 @@ export class AwakenVisual {
     if (this.closed || this.suspended === value) return;
     this.suspended = value;
     if (value) {
+      // Preserve only the one suspended request. No frame, coordinate,
+      // unsent external message or previous dispatch permission survives.
+      const verification = this.verification;
       this.cancel();
+      this.verification = verification;
       this.io.suspend?.();
     } else this.prepareTurn();
   }
@@ -1139,8 +1166,6 @@ export class AwakenVisual {
     this.cancel();
     this.io.close();
     this.previous = [];
-    this.lastTask = "";
-    this.lastPending = undefined;
     this.seen.clear();
     return this.io.whenClosed?.();
   }
@@ -1150,10 +1175,12 @@ export class AwakenVisual {
     recheck = false,
     spoken = false,
     breaks?: number[],
+    previewTurn?: string,
   ): Promise<AwakenReply> {
     if (this.closed || this.suspended || this.seen.has(turn)) return cancelled;
     if (this.seen.size > 900) return { ok: false, error: "limit" };
-    if (recheck && !this.lastTask) return { ok: false, error: "expired" };
+    const verification = recheck ? this.verification : undefined;
+    if (recheck && !verification) return cancelled;
     this.seen.add(turn);
     const speech = this.takeSpeech(turn, spoken && !recheck);
     const prepared =
@@ -1164,9 +1191,24 @@ export class AwakenVisual {
     this.supersede();
     this.io.warm?.();
     this.clearGuide();
-    if (recheck) text = this.lastTask;
+    if (verification) text = verification.request;
     const context = this.initialContext(text, spoken, recheck, breaks);
-    const task = new AwakenTask(context, turn);
+    this.verification = undefined;
+    if (
+      !recheck &&
+      this.preview &&
+      previewTurn === this.preview.turn &&
+      this.preview.expires > Date.now()
+    )
+      context.preview = this.preview.text;
+    this.preview = undefined;
+    const task = new AwakenTask(context, turn, verification?.progress);
+    if (verification) {
+      if (!verification.uncertain)
+        context.checkpoint = verification.progress?.goals.findIndex(
+          (_, i) => !verification.progress!.verified.includes(i + 1),
+        );
+    }
     let pending = context.pending;
     const { interrupted, steps } = context;
     this.interrupted = undefined;
@@ -1191,8 +1233,16 @@ export class AwakenVisual {
     const check = () => {
       if (!valid()) throw new VisualError("cancelled");
     };
-    this.lastTask = text;
-    this.lastPending = pending;
+    const keepVerification = () => {
+      this.verification = {
+        request: text,
+        taskInputs: context.taskInputs,
+        pending: context.pending,
+        progress: context.progressState,
+        uncertain:
+          task.uncertain || !!context.deliveryCheck || !!context.draftReady,
+      };
+    };
     const abortSpeech = () => speech?.abort.abort();
     if (speech) signal.addEventListener("abort", abortSpeech, { once: true });
     if (recheck) this.drafts.clear();
@@ -1221,11 +1271,20 @@ export class AwakenVisual {
           ? { ok: false, error: "uncertain" }
           : result;
       check();
+      if (r.ok && r.outcome?.kind === "handoff") keepVerification();
+      if (r.ok && r.outcome?.kind === "draft")
+        this.preview = {
+          turn,
+          text: r.outcome.text,
+          expires: Date.now() + 45000,
+        };
       if (r.ok && r.outcome?.kind === "ask") {
         pending = context.pending;
         awaiting = true;
         const words = [
-          ...(pending ? [pending.request, ...pending.replies] : []),
+          ...(pending
+            ? [pending.request, ...pending.replies]
+            : (context.taskInputs ?? [])),
           ...(context.interrupted?.utterances ?? []),
           text,
         ];
@@ -1285,7 +1344,10 @@ export class AwakenVisual {
       return r;
     } catch (e) {
       if (!valid()) return cancelled;
-      if (e instanceof AccessPrompt) return manual("manualAccess");
+      if (e instanceof AccessPrompt) {
+        keepVerification();
+        return blockedStep("manualAccess");
+      }
       const error = e instanceof VisualError ? e.code : "video";
       this.previous = [
         ...this.previous.slice(-3),
@@ -1656,7 +1718,7 @@ export class AwakenVisual {
           ms: Date.now() - captureStart,
         });
       } catch (e) {
-        if (e instanceof AccessPrompt) return manual("manualAccess");
+        if (e instanceof AccessPrompt) return blockedStep("manualAccess");
         if (e instanceof VisualError && ["locked", "expired"].includes(e.code))
           throw e;
         if (
@@ -2080,13 +2142,33 @@ export class AwakenVisual {
       check();
       if (!local && !c.deliveryCheck) {
         io.trace({ action: "proposal", result: proposalKind(d.kind) });
+        if (
+          c.recheck &&
+          !["done", "answer", "read", "ask", "wait", "handoff"].includes(d.kind)
+        ) {
+          if (!task.mayReview()) return { ok: false, error: "uncertain" };
+          await observe(
+            "No input was sent. Check the previous result only. Use done with specific, visible evidence for the outcome resolved by the user. Do not act.",
+          );
+          continue;
+        }
+        if (
+          (d.kind === "draft" || d.kind === "insertDraft") &&
+          !grounded(c, d)
+        ) {
+          if (!rejected(d, "unknownTarget"))
+            return { ok: false, error: "ambiguous" };
+          c.steps.push(
+            "No SelfMe action was taken. Only preview or append an explicitly requested SelfMe conversation draft, with studio intent and an exact quote. Otherwise continue the original desktop task. Never convert a failed operation into a task draft.",
+          );
+          continue;
+        }
         if (d.intent) {
           if (d.intent.relation === "stop") {
             this.drafts.clear();
             this.search.clear();
             this.pending = undefined;
-            this.lastTask = "";
-            this.lastPending = undefined;
+            this.verification = undefined;
             return { ok: true, outcome: { kind: "done" } };
           }
           if (
@@ -2125,7 +2207,7 @@ export class AwakenVisual {
             );
             continue;
           }
-          if (!c.intent && d.intent.relation === "new") {
+          if (!c.recheck && !c.intent && d.intent.relation === "new") {
             c.pending = undefined;
             c.lastAnswer = undefined;
             c.clarificationReadings = undefined;
@@ -2151,6 +2233,30 @@ export class AwakenVisual {
             : d,
           f,
         );
+        if (
+          c.recheck &&
+          d.kind === "done" &&
+          c.checkpoint !== undefined &&
+          c.checkpoint >= 0 &&
+          c.progressState?.verified.includes(c.checkpoint + 1) &&
+          task.pending &&
+          f &&
+          !f.held &&
+          !f.search &&
+          !f.studio &&
+          !privateWindow(f.application)
+        ) {
+          // The blocked goal is now visibly satisfied. Re-plan only unverified
+          // later goals on a second fresh frame. Never reuse the check as input.
+          c.recheck = false;
+          c.checkpoint = undefined;
+          c.intent = undefined;
+          this.inFlight = undefined;
+          c.steps.push(
+            "The previously blocked outcome is now verified. Resume only remaining ordered outcomes on this new view. Never repeat verified work.",
+          );
+          continue;
+        }
         if (task.justRetained) {
           io.trace({ action: "goalSequence", result: "retained" });
           c.steps.push(
@@ -2515,7 +2621,7 @@ export class AwakenVisual {
           if (f?.studio) return { ok: true, outcome: { kind: "done" } };
           return { ok: false, error: "window" };
         }
-        if (!io.session(d.kind)) return manual("manualQuit");
+        if (!io.session(d.kind)) return blockedStep("manualQuit");
         io.trace({ action: "studio", result: "done" });
         if (d.kind !== "showStudio")
           return { ok: true, outcome: { kind: "done" } };
@@ -2585,7 +2691,8 @@ export class AwakenVisual {
           (d.kind === "ask" && !d.target.trim()) ||
           d.kind === "answer" ||
           d.kind === "read" ||
-          d.kind === "draft")
+          d.kind === "draft" ||
+          d.kind === "insertDraft")
       ) {
         if (!task.mayReview()) {
           io.trace({ action: "goalSequence", result: "uncertain" });
@@ -2604,18 +2711,20 @@ export class AwakenVisual {
         d.kind === "ask" ||
         d.kind === "answer" ||
         d.kind === "read" ||
-        d.kind === "draft"
+        d.kind === "draft" ||
+        d.kind === "insertDraft"
       ) {
-        if (!d.text.trim()) throw new VisualError("protocol");
+        const text = d.text.trim() || (d.kind === "insertDraft" && c.preview);
+        if (!text) throw new VisualError("protocol");
         if (d.kind === "ask") c.askedAbout = questionSubject(d);
-        return { ok: true, outcome: { kind: d.kind, text: d.text.trim() } };
+        return { ok: true, outcome: { kind: d.kind, text } };
       }
       if (d.kind === "clearGuide") {
         this.clearGuide();
         return { ok: true, outcome: { kind: "done" } };
       }
       if (d.kind === "handoff") {
-        const reason: HandOff =
+        const reason: GuardReason =
           d.target === "access"
             ? "manualAccess"
             : d.target === "submit"
@@ -2725,7 +2834,7 @@ export class AwakenVisual {
         }
         if (reason === "handoff" && d.target !== "protected")
           return { ok: false, error: "noTarget" };
-        return manual(reason);
+        return blockedStep(reason);
       }
       if (!f) return { ok: false, error: "video" };
       if (d.kind === "fillFields") {
@@ -2989,7 +3098,7 @@ export class AwakenVisual {
         ) {
           if (!rejected(d, "field")) return { ok: false, error: "noTarget" };
           c.steps.push(
-            "SelfMe accepts plain draft insertion only. For a draft use focusAndType, never send or submit.",
+            "Never send or submit in SelfMe. Use draft for a requested preview, insertDraft for a requested append to the current conversation. Only edit visually at a requested caret or in a different, explicitly selected SelfMe conversation.",
           );
           continue;
         }
@@ -3556,7 +3665,7 @@ export class AwakenVisual {
             !action.point ||
             !matchesButton(d, hit, f)
           ) {
-            if (hit.protected) return manual("manualAccess");
+            if (hit.protected) return blockedStep("manualAccess");
             if (!rejected(d, "unknownTarget"))
               return { ok: false, error: "noTarget" };
             c.steps.push(
@@ -3591,7 +3700,7 @@ export class AwakenVisual {
             };
           }
           if (review.kind === "handoff" && review.target === "access")
-            return manual("manualAccess");
+            return blockedStep("manualAccess");
           const point = screenPoint(f, review);
           if (!point || !verifiedChoice(c, d, hit, f, review))
             return { ok: false, error: "uncertain" };
@@ -3691,7 +3800,7 @@ export class AwakenVisual {
               return { ok: false, error: "noTarget" };
             continue;
           }
-          const notice = controlNotice(hit.label || d.target);
+          const notice = controlNotice(hit.label);
           io.trace({ action: "inputGuard", result: notice });
           io.trace({ action: act, result: "protected" });
           // A guessed coordinate is not evidence of an authentication
@@ -3716,7 +3825,31 @@ export class AwakenVisual {
             );
             continue;
           }
-          return manual(notice);
+          if (hit.protected) return blockedStep("manualAccess");
+          if (
+            !hit.studio &&
+            !hit.search &&
+            !hit.launcher &&
+            !privateWindow(hit.application) &&
+            d.intent?.effect === "ordinary" &&
+            !c.recheck &&
+            !c.draftReady &&
+            !awaitingSubmission &&
+            !task.uncertain &&
+            notice !== "manualAccess"
+          ) {
+            if (!rejected(d, "permission"))
+              return { ok: false, error: "noTarget" };
+            await observe(
+              "This control cannot be used as proposed. Nothing was dispatched. Check for a different safe route to the same outcome, ask for a missing choice, or report a technical obstacle. Never bypass a guard or retry a protected action.",
+            );
+            continue;
+          }
+          // A guarded menu item or a wrong target does not establish
+          // a private step. Keep listening without authorizing the input.
+          return notice === "manualAccess" || notice === "handoff"
+            ? { ok: false, error: "noTarget" }
+            : blockedStep(notice);
         }
         if (d.kind === "sendChat" && action.point) {
           if (
@@ -3967,9 +4100,12 @@ export class AwakenVisual {
         ]);
         check();
         menus.committed(menu);
-        // One answer is bound to one surface. Don't apply its text or
-        // screen constraint to a subsequent, independent prompt.
+        // Retire the answered question and its one-use surface binding.
+        // An independent choice review receives neither these words nor
+        // the old dialog. The remaining task still needs its verbatim input.
         if (action.choiceSurface !== undefined) {
+          if (c.pending)
+            c.taskInputs = [c.pending.request, ...c.pending.replies];
           c.pending = undefined;
           choiceReplanned = false;
         }
@@ -4582,7 +4718,7 @@ export class AwakenVisual {
         }
         check();
         nextSeries = undefined;
-        if (e instanceof AccessPrompt) return manual("manualAccess");
+        if (e instanceof AccessPrompt) return blockedStep("manualAccess");
         const code = e instanceof VisualError ? e.code : "window";
         if (action.kind === "window") {
           if (
@@ -4964,7 +5100,15 @@ export class AwakenVisual {
             continue;
           }
           if (f.studio || f.search) return { ok: false, error: "noTarget" };
-          return manual(controlNotice(d.target));
+          // A generic native access error cannot establish that a person
+          // must authenticate. AccessPrompt and protected hits are explicit.
+          if (dispatched) return { ok: false, error: "uncertain" };
+          if (!rejected(d, "permission"))
+            return { ok: false, error: "noTarget" };
+          await observe(
+            "The OS did not allow this route. Do not retry it. Inspect the new view for an ordinary alternative or an actual private verification step.",
+          );
+          continue;
         }
         throw new VisualError(code);
       }

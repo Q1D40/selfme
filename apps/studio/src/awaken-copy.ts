@@ -108,10 +108,7 @@ export const notices: Record<
     "已打断。可以直接说下一步。",
     "Interrupted. Tell SelfMe what to do next.",
   ],
-  draft: [
-    "已放入对话输入框，确认后即可发送。",
-    "Draft inserted. Review it before sending.",
-  ],
+  draft: ["已放入对话，尚未发送。", "Added to the chat box. Nothing was sent."],
   draftBlocked: [
     "当前输入框暂时无法接收这段文字。可缩短内容后重试。",
     "The current composer can’t accept this draft. Try a shorter draft or retry later.",
@@ -124,25 +121,13 @@ export const notices: Record<
     "页面还没有响应，已停下，避免重复操作。",
     "The screen hasn’t responded. I stopped to avoid repeating the action.",
   ],
-  manualClose: [
-    "窗口还开着。请先处理应用里的提示，再检查结果。",
-    "The window is still open. Handle the app prompt, then check the result.",
-  ],
-  manualQuit: [
-    "没有退出应用，未能确认退出操作。",
-    "I couldn’t confirm the quit action. The app is still open.",
-  ],
-  manualSend: [
-    "请亲自核对并发送。已停止收音和共享画面。",
-    "Review and send it yourself. Microphone and screen sharing are paused.",
-  ],
   manualAccess: [
-    "请处理当前的权限或验证提示。麦克风和屏幕共享已暂停。",
-    "Respond to the permission or verification prompt. Microphone and screen sharing are paused.",
+    "请先完成身份验证。收音和屏幕共享已暂停。点「继续」后，觉醒会重新查看屏幕并核对结果。",
+    "Complete verification first. Audio and screen sharing are paused. Select Continue to let Awaken see the screen again and check the result.",
   ],
   handoff: [
-    "这一步需要你亲自处理。已停止收音和共享画面。",
-    "Please handle this step yourself. Microphone and screen sharing are paused.",
+    "当前界面需要你本人操作。收音和屏幕共享已暂停。处理后点「继续」，觉醒会重新查看屏幕并核对结果。",
+    "This step needs you. Audio and screen sharing are paused. When ready, select Continue to let Awaken see the screen again and check the result.",
   ],
   focus: [
     "窗口已切换，已停下这一步。",
@@ -201,7 +186,6 @@ export const notices: Record<
     "还没确认窗口是否已关闭。",
     "I couldn’t confirm that the window closed.",
   ],
-  denied: ["未执行这项操作。", "Action declined."],
   uncertain: [
     "还没确认操作结果，已停止后续动作。",
     "I couldn’t confirm the result, so I stopped before the next step.",
@@ -217,13 +201,5 @@ export const notices: Record<
   stalled: [
     "这次等待时间过长，已停止操作。",
     "The request timed out. Further actions stopped.",
-  ],
-  stoppedSharing: [
-    "已停止共享，语音仍可用。",
-    "Sharing stopped. You can keep talking.",
-  ],
-  resumed: [
-    "已恢复共享。请告诉 SelfMe 从哪里继续。",
-    "Sharing resumed. Tell SelfMe where to continue.",
   ],
 };

@@ -534,7 +534,7 @@ for (const confirm of [true, false]) {
       f.live.answer(true);
       await wait(0);
       assert.deepEqual(f.drafts, confirm ? [text] : []);
-      assert.equal(f.view.notice, confirm ? "draft" : "denied");
+      assert.equal(f.view.notice, confirm ? "draft" : undefined);
       assert.equal(f.view.pending, undefined);
     },
   );
@@ -841,8 +841,9 @@ test("Desktop handoff really pauses the mic and video, recheck reuses only the a
   f.live.type("Open my dashboard");
   await wait(14);
   assert.equal(f.view.phase, "paused");
-  assert.equal(f.live.detail().recheck, true);
-  f.signal("recheck");
+  assert.equal(f.live.detail().action, "resume");
+  f.signal("resume");
+  f.signal("resume");
   await wait(36);
   assert.deepEqual(
     f.calls.flatMap((c) =>
@@ -2039,3 +2040,60 @@ for (const mode of ["arrived", "missing", "stretched", "cancelled"] as const) {
     },
   );
 }
+
+test("Direct insertion and an accepted preview append once without a second approval", async (t) => {
+  const f = fixture(true, async (c) => ({
+    ok: true,
+    outcome: {
+      kind: c.text === "preview" ? "draft" : "insertDraft",
+      text: c.previewTurn ? "preview content" : "direct content",
+    },
+  }));
+  t.after(() => f.live.end());
+  await f.live.start("en", "");
+  f.live.type("direct");
+  await wait(8);
+  assert.equal(f.view.pending, undefined);
+  assert.deepEqual(f.drafts, ["direct content"]);
+  f.live.type("preview");
+  await wait(8);
+  assert.ok(f.view.pending);
+  f.live.type("accept");
+  await wait(8);
+  f.live.answer(true);
+  assert.deepEqual(f.drafts, ["direct content", "preview content"]);
+  assert.equal(f.view.notice, "draft");
+  const calls = f.calls.filter((c) => c.type === "visual");
+  assert.equal(calls[2]?.previewTurn, calls[1]?.turn);
+  assert.equal(f.view.pending, undefined);
+});
+test("A delayed insertion cannot follow the user to another chat", async (t) => {
+  const done = Promise.withResolvers<boolean>();
+  const f = fixture(true, async () => {
+    await done.promise;
+    return { ok: true, outcome: { kind: "insertDraft", text: "private note" } };
+  });
+  t.after(() => f.live.end());
+  await f.live.start("en", "");
+  f.live.type("insert");
+  f.changeChat();
+  done.resolve(true);
+  await wait(8);
+  assert.deepEqual(f.drafts, []);
+  assert.equal(f.view.notice, "chatChanged");
+});
+test("After a stop, a manual pause never replays the previous action", async (t) => {
+  const f = fixture(true, async () => ({
+    ok: true,
+    outcome: { kind: "done" },
+  }));
+  t.after(() => f.live.end());
+  await f.live.start("zh-CN", "");
+  f.live.type("看一下排期");
+  await wait(8);
+  f.signal("interrupt");
+  f.signal("pause");
+  f.signal("resume");
+  await wait(20);
+  assert.equal(f.calls.filter((c) => c.type === "visual").length, 1);
+});

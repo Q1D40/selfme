@@ -267,13 +267,7 @@ export function mountControls(root: HTMLElement, emit: Emit) {
         paused || !s.detail?.working || phase === "confirm";
       label(find("exit"), zh ? "结束觉醒" : "End Awaken");
       label(find("interrupt"), zh ? "停止当前任务" : "Stop task");
-      const resume = s.muted
-        ? zh
-          ? "恢复文字输入"
-          : "Resume typing"
-        : zh
-          ? "恢复聆听"
-          : "Resume listening";
+      const resume = zh ? "继续" : "Continue";
       find("resume").textContent = resume;
       label(find("resume"), resume);
       label(find("collapse"), zh ? "收起" : "Collapse");
@@ -382,10 +376,10 @@ export function mountReply(root: HTMLElement, emit: Emit) {
   root.onmouseenter = () => clearTimeout(timer);
   root.onmouseleave = expire;
   close.onclick = () => emit(action === "draft" ? "dismiss" : "hideReply");
-  choice.onclick = () =>
-    emit(
-      action === "draft" ? "insert" : action === "resume" ? "recheck" : "stay",
-    );
+  choice.onclick = () => {
+    if (action === "draft") emit("insert");
+    else if (action === "stay") emit("stay");
+  };
   return {
     destroy() {
       clearTimeout(timer);
@@ -409,19 +403,17 @@ export function mountReply(root: HTMLElement, emit: Emit) {
         content.scrollHeight - content.clientHeight - content.scrollTop < 12;
       action = d.action;
       turn = d.turn ?? 0;
-      choice.hidden = !action || (action === "resume" && !d.recheck);
+      choice.hidden = action !== "draft" && action !== "stay";
       choice.textContent =
         action === "draft"
           ? zh
             ? "放入对话"
             : "Insert in chat"
-          : action === "resume"
+          : action === "stay"
             ? zh
-              ? "我已处理，检查结果"
-              : "Done, check the result"
-            : zh
               ? "保持连接"
-              : "Stay connected";
+              : "Stay connected"
+            : "";
       content.textContent = d.text;
       if (bottom) content.scrollTop = content.scrollHeight;
       else if (fresh) content.scrollTop = 0;

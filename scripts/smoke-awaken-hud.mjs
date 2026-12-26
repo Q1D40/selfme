@@ -527,13 +527,14 @@ try {
   await app.evaluate(() =>
     globalThis.fixture.hud.set("paused", false, true, 0, false, {
       turn: 3,
-      text: "请先处理应用中的提示。",
+      text: "请先完成身份验证。",
       action: "resume",
-      recheck: true,
     }),
   );
-  await bubble.locator(".ao-choice").waitFor();
-  await bubble.locator(".ao-choice").evaluate((el) => el.click());
+  await bubble.getByText("请先完成身份验证。").waitFor();
+  assert.equal(await bubble.locator(".ao-choice").isVisible(), false);
+  assert.equal(await top.locator(".ao-resume").textContent(), "继续");
+  await click(".ao-resume");
   assert.equal(await top.locator(".ao-write").isVisible(), false);
   assert.equal(await top.locator(".ao-resume").isVisible(), true);
   await delay(120);
@@ -541,7 +542,7 @@ try {
     "toggleMute",
     "toggleMute",
     "interrupt",
-    "recheck",
+    "resume",
   ]);
   await click(".ao-exit");
   await delay(220);

@@ -70,7 +70,6 @@ const detail = z
     microphone: z
       .enum(["opening", "unavailable", "offline", "reconnecting"])
       .optional(),
-    recheck: z.boolean().optional(),
   })
   .strict();
 export type AwakenDetail = z.infer<typeof detail>;
@@ -298,6 +297,7 @@ export const awakenCommand = z.discriminatedUnion("type", [
       turn: id,
       text: z.string().trim().min(1).max(4000),
       recheck: z.boolean().optional(),
+      previewTurn: id.optional(),
       spoken: z.boolean().optional(),
       breaks: speechBreaks.optional(),
     })
@@ -384,15 +384,10 @@ export type AwakenAim = {
   click: boolean;
 };
 export type AwakenOutcome =
-  | { kind: "answer" | "ask" | "read" | "draft"; text: string }
+  | { kind: "answer" | "ask" | "read" | "draft" | "insertDraft"; text: string }
   | {
       kind: "handoff";
-      reason:
-        | "manualClose"
-        | "manualQuit"
-        | "manualSend"
-        | "manualAccess"
-        | "handoff";
+      reason: "manualAccess" | "handoff";
     }
   | { kind: "done" };
 export type AwakenSignal =
@@ -407,7 +402,6 @@ export type AwakenSignal =
   | { type: "type"; text: string }
   | "pause"
   | "resume"
-  | "recheck"
   | "stay"
   | "insert"
   | "dismiss"

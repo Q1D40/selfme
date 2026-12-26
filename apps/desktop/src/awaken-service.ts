@@ -400,7 +400,14 @@ export class AwakenService {
       if (!a.visual) return cancelled;
       const visual = a.visual;
       const run = () =>
-        visual.run(c.turn, c.text, c.recheck, !!c.spoken, c.breaks);
+        visual.run(
+          c.turn,
+          c.text,
+          c.recheck,
+          !!c.spoken,
+          c.breaks,
+          c.previewTurn,
+        );
       const result = await (a.journal ? a.journal.run(c, run) : run());
       return this.active === a ? result : cancelled;
     }

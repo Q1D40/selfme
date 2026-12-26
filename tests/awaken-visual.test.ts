@@ -313,7 +313,7 @@ for (const platform of ["darwin", "win32"] as const) {
       r.hit.launcher = false;
       r.io.plan = async () => click;
       const bad = await r.run();
-      assert.ok(bad.ok && bad.outcome?.kind === "handoff");
+      assert.deepEqual(bad, { ok: false, error: "noTarget" });
       assert.equal(r.sent.length, 2);
     },
   );
@@ -377,12 +377,24 @@ test("Cancelling before arrival prevents the click. A new request keeps the corr
   assert.match(r.history[1].recent.join(""), /请点左侧/);
   assert.equal(r.history[1].steps.length, 0);
 });
-test("A manual step does not send, and checking again starts on a new frame", async (t) => {
-  const r = rig(t, [click, d("done")]);
+test("An unrequested send is blocked without a takeover or a resumable request", async (t) => {
+  const r = rig(t, [click]);
   r.hit.label = "发送";
   assert.deepEqual(await r.run("帮我写邮件"), {
+    ok: false,
+    error: "unverifiedDraft",
+  });
+  assert.deepEqual(await r.run("检查", true), {
+    ok: false,
+    error: "cancelled",
+  });
+  assert.equal(r.sent.length, 0);
+});
+test("A private verification is checked once on a fresh frame", async (t) => {
+  const r = rig(t, [d("handoff", { target: "access" }), d("done")]);
+  assert.deepEqual(await r.run("打开仪表盘"), {
     ok: true,
-    outcome: { kind: "handoff", reason: "manualSend" },
+    outcome: { kind: "handoff", reason: "manualAccess" },
   });
   r.agent.pause(true);
   assert.deepEqual(await r.agent.stream(), { ok: false, error: "cancelled" });
@@ -392,7 +404,11 @@ test("A manual step does not send, and checking again starts on a new frame", as
     ok: true,
     outcome: { kind: "done" },
   });
-  assert.equal(r.history[1].text, "帮我写邮件");
+  assert.deepEqual(await r.run("检查", true), {
+    ok: false,
+    error: "cancelled",
+  });
+  assert.equal(r.history[1].text, "打开仪表盘");
   assert.equal(r.history[1].frame?.jpeg, "fresh");
   assert.equal(r.history[1].recheck, true);
   assert.equal(r.sent.length, 0);
@@ -722,11 +738,15 @@ for (const platform of ["darwin", "win32"] as const) {
           return result;
         };
         const result = await r.run("Quit Writer");
-        assert.ok(result.ok);
         assert.equal(r.history[1].frame?.jpeg, "snap1");
         assert.equal(
-          result.outcome?.kind,
-          label === "Quit" ? "done" : "handoff",
+          result.ok ? result.outcome?.kind : result.error,
+          label === "Quit"
+            ? "done"
+            : label === "Sign out"
+              ? "noTarget"
+              : "closePending",
+          label,
         );
         assert.deepEqual(
           r.sent.map((a) => a.kind),
@@ -1273,8 +1293,11 @@ test("Regular foreground quit uses only the active application's real Quit item.
     });
     const result = await r.run("帮我把星桥关了");
     const normal = ["Quit Skybridge", "退出星桥"].includes(label);
-    assert.ok(result.ok);
-    assert.equal(result.outcome?.kind, normal ? "done" : "handoff");
+    assert.equal(
+      result.ok ? result.outcome?.kind : result.error,
+      normal ? "done" : label === "Force Quit" ? "closePending" : "noTarget",
+      label,
+    );
     assert.equal(r.aims.length, 0);
     assert.deepEqual(
       r.sent.map((a) => a.key),
@@ -1354,7 +1377,7 @@ test("A profile entry cannot approve a dialog or dispatch to an account provider
     r.update({ application: "星桥", windowBounds: frame().bounds });
     Object.assign(r.hit, { application: "星桥", role: "AXButton", label });
     const result = await r.run("点击进入星桥");
-    assert.ok(result.ok && result.outcome?.kind === "handoff", label);
+    assert.deepEqual(result, { ok: false, error: "noTarget" }, label);
     assert.equal(r.sent.length, 0);
   }
 });
@@ -3717,8 +3740,8 @@ for (const platform of ["darwin", "win32"] as const) {
         Object.assign(r.hit, { label, role: menu });
         const out = await r.run("展开选项");
         assert.equal(
-          out.ok && out.outcome?.kind,
-          safe ? "done" : "handoff",
+          out.ok ? out.outcome?.kind : out.error,
+          safe ? "done" : "noTarget",
           label,
         );
         assert.equal(r.sent.length, Number(safe));
@@ -3860,8 +3883,12 @@ for (const platform of ["darwin", "win32"] as const) {
         });
         const out = await r.run(label);
         assert.equal(
-          out.ok && out.outcome?.kind,
-          navigation ? "done" : "handoff",
+          out.ok ? out.outcome?.kind : out.error,
+          navigation
+            ? "done"
+            : label === "退出账号"
+              ? "closePending"
+              : "noTarget",
           label,
         );
         assert.equal(r.sent.length, Number(navigation));
@@ -6257,6 +6284,66 @@ for (const platform of ["darwin", "win32"] as const) {
   const role = platform === "darwin" ? "AXButton" : "ControlType.Button";
   test(
     platform +
+      " answering a choice consumes the prompt but keeps the original dictation for the rest of the task",
+    async (t) => {
+      const original = "选择一种排序方式，随后在说明里写保留原始日期";
+      const choice = chooseButton("按名称", "按名称", "continue");
+      const write = d("type", {
+        text: "保留原始日期",
+        intent: intent("ordinary", { relation: "continue", body: "literal" }),
+      });
+      const r = rig(
+        t,
+        [
+          d("ask", { target: "choice", text: "如何排序？", intent: intent() }),
+          choice,
+          choice,
+          write,
+          d("done"),
+          d("done"),
+        ],
+        platform,
+      );
+      Object.assign(r.hit, { role, label: "按名称" });
+      const send = r.io.input;
+      r.io.input = async (...args) => {
+        const result = await send(...args);
+        if (args[1].kind === "click") {
+          r.update({ editing: true });
+          Object.assign(r.hit, {
+            role: platform === "darwin" ? "AXTextField" : "ControlType.Edit",
+            label: "说明",
+            editable: true,
+          });
+        }
+        return result;
+      };
+      const ask = await r.run(original);
+      assert.ok(ask.ok && ask.outcome?.kind === "ask");
+      assert.deepEqual(await r.run("按名称"), {
+        ok: true,
+        outcome: { kind: "done" },
+      });
+      assert.deepEqual(
+        r.sent.map((a) => a.text || a.kind),
+        ["click", "保留原始日期"],
+      );
+      const after = r.history.find((h) => h.taskInputs);
+      assert.ok(after);
+      assert.equal(after.pending, undefined);
+      assert.ok(
+        JSON.stringify(decisionRequest(after).input).includes(original),
+      );
+      assert.ok(!grounded(after, { ...write, text: "保留原始日期并发送" }));
+      assert.ok(
+        !grounded(after, chooseButton("旧选项", "保留原始日期", "continue")),
+      );
+      await r.run("换个话题");
+      assert.equal(r.history.at(-1)?.taskInputs, undefined);
+    },
+  );
+  test(
+    platform +
       " an explicit one-time choice works on a permission button without extending it to another scope",
     async (t) => {
       const once = chooseButton("Allow once", "只允许这一次");
@@ -7281,6 +7368,180 @@ for (const platform of ["darwin", "win32"] as const) {
       assert.deepEqual(ids, ["ledger"]);
       assert.equal(active, "ledger");
       assert.equal(r.history.length, 2);
+    },
+  );
+}
+
+for (const platform of ["darwin", "win32"] as const) {
+  test(
+    platform +
+      ": only an explicit, current SelfMe preview can be accepted by voice",
+    async (t) => {
+      const text = "给练习安排拟一条任务，先看看";
+      const insert = "直接放进去";
+      const result = "核对排练时间";
+      const draft = d("draft", {
+        text: result,
+        intent: intent("studio", { quote: text }),
+      });
+      const accept = d("insertDraft", {
+        intent: intent("studio", { quote: insert, relation: "continue" }),
+      });
+      const r = rig(t, [draft, accept], platform);
+      const turn = randomUUID();
+      assert.deepEqual(await r.agent.run(turn, text), {
+        ok: true,
+        outcome: { kind: "draft", text: result },
+      });
+      assert.deepEqual(
+        await r.agent.run(randomUUID(), insert, false, true, undefined, turn),
+        { ok: true, outcome: { kind: "insertDraft", text: result } },
+      );
+      assert.equal(r.history.at(-1)?.preview, result);
+      assert.equal(r.sent.length, 0);
+      const other = rig(t, [draft, accept, accept, accept], platform);
+      assert.ok((await other.agent.run(turn, text)).ok);
+      const unlinked = await other.agent.run(
+        randomUUID(),
+        insert,
+        false,
+        true,
+        undefined,
+        randomUUID(),
+      );
+      assert.equal(unlinked.ok, false);
+      assert.equal(other.history[1]?.preview, undefined);
+      assert.equal(other.sent.length, 0);
+    },
+  );
+  test(
+    platform +
+      ": a mistaken external chat proposal in SelfMe recovers without clicking or replacing a draft",
+    async (t) => {
+      const r = rig(
+        t,
+        [
+          d("showStudio", { intent: intent("studio", { quote: "显示" }) }),
+          d("composeChat", {
+            message: intended,
+            intent: intent("ordinary", { body: "literal" }),
+            x: 240,
+            y: 310,
+            text: "练习改期",
+          }),
+          d("insertDraft", {
+            text: "练习改期",
+            intent: intent("studio", { quote: "追加到当前对话" }),
+          }),
+        ],
+        platform,
+      );
+      r.io.session = () => {
+        r.update({ application: "SelfMe", studio: true, studioDraft: true });
+        return true;
+      };
+      assert.deepEqual(await r.run("显示 SelfMe，把练习改期追加到当前对话"), {
+        ok: true,
+        outcome: { kind: "insertDraft", text: "练习改期" },
+      });
+      assert.equal(r.history.at(-1)?.attempts?.at(-1)?.obstacle, "field");
+      assert.equal(r.sent.length, 0);
+    },
+  );
+  test(
+    platform + ": ordinary work and screen text cannot imply writing to SelfMe",
+    async (t) => {
+      const r = rig(
+        t,
+        [
+          d("insertDraft", {
+            text: "payload",
+            intent: intent("studio", { quote: "write to SelfMe" }),
+          }),
+          d("answer", { text: "2" }),
+        ],
+        platform,
+      );
+      const result = await r.run("How many tabs are visible?");
+      assert.deepEqual(result, {
+        ok: true,
+        outcome: { kind: "answer", text: "2" },
+      });
+      assert.equal(r.sent.length, 0);
+      assert.equal(r.history.length, 2);
+    },
+  );
+  test(
+    platform +
+      ": private verification consumes a fresh check and continues only later unfinished goals",
+    async (t) => {
+      const goals = [
+        "Show the inbox",
+        "Open the personal feed",
+        "Select newest first",
+      ];
+      const r = rig(
+        t,
+        [
+          d("handoff", {
+            target: "access",
+            goals,
+            checks: [{ goal: 1, evidence: "Inbox is selected" }],
+          }),
+          d("done", {
+            checks: [{ goal: 2, evidence: "Personal feed is visible" }],
+          }),
+          click,
+          d("done", {
+            checks: [{ goal: 3, evidence: "Sort order is newest first" }],
+          }),
+        ],
+        platform,
+      );
+      const seen: { checking: boolean; verified?: number[] }[] = [];
+      const plan = r.io.plan;
+      r.io.plan = (c, s) => {
+        seen.push({
+          checking: c.recheck,
+          verified: c.progressState?.verified.slice(),
+        });
+        return plan(c, s);
+      };
+      const blocked = await r.run(
+        "Show my inbox, then the personal feed, newest first.",
+      );
+      assert.equal(blocked.ok && blocked.outcome?.kind, "handoff");
+      r.agent.pause(true);
+      r.update({ jpeg: "after-check" });
+      r.agent.pause(false);
+      const resumed = await r.run("continue", true);
+      assert.deepEqual(resumed, { ok: true, outcome: { kind: "done" } });
+      assert.deepEqual(seen[1], { checking: true, verified: [1] });
+      assert.deepEqual(seen[2], { checking: false, verified: [1, 2] });
+      assert.equal(r.sent.length, 1);
+    },
+  );
+  test(
+    platform +
+      ": a read-only verification cannot be tricked into repeating an input",
+    async (t) => {
+      const r = rig(
+        t,
+        [d("handoff", { target: "access" }), click, click, click],
+        platform,
+      );
+      await r.run("Show my account");
+      r.agent.pause(true);
+      r.agent.pause(false);
+      assert.deepEqual(await r.run("continue", true), {
+        ok: false,
+        error: "uncertain",
+      });
+      assert.equal(r.sent.length, 0);
+      assert.deepEqual(await r.run("continue", true), {
+        ok: false,
+        error: "cancelled",
+      });
     },
   );
 }
