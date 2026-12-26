@@ -227,37 +227,10 @@
   overflow: hidden;
 }
 
-.aw-options .ui-setting-row:not(.aw-guidance) > div:first-child {
+.aw-options .ui-setting-row > div:first-child {
   flex: 1 1 176px;
 }
 .app-settings-page .aw-options .ui-setting-row .ui-select {
   width: 166px;
   margin-left: auto;
-}
-.aw-options .aw-guidance > div {
-  width: 100%;
-}
-.aw-options .aw-guidance textarea {
-  display: block;
-  width: 100%;
-  box-sizing: border-box;
-  margin-top: 10px;
-  background: transparent;
-  font: inherit;
-  color: inherit;
-  line-height: 1.5;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  padding: 9px 11px;
-  font-size: 13px;
-  resize: vertical;
-  min-height: 62px;
-  max-height: 180px;
-}
-.aw-options .aw-guidance textarea:focus {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
-}
-.aw-options .aw-guidance textarea::placeholder {
-  color: var(--muted);
 }

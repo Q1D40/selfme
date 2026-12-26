@@ -4,7 +4,10 @@ import type {
   RunView,
   RendererCommand,
   HarnessAgent,
+  Snapshot,
 } from "../../../packages/contracts/src/contracts.ts";
+import { RoleTool } from "./ConversationExperts.tsx";
+import { modelLabelForId } from "./role-models.ts";
 import { DesignIcon } from "./DesignIcon.tsx";
 import {
   ActivityDisclosure,
@@ -51,6 +54,7 @@ export function AgentCollaboration({
   onCommand,
   renderExecution,
   coordinatorApproval,
+  toolSettings,
   sourceTarget,
   onSource,
 }: {
@@ -62,6 +66,7 @@ export function AgentCollaboration({
   onCommand: (command: RendererCommand) => Promise<void>;
   renderExecution: (run: RunView, task: HarnessAgent) => ReactNode;
   coordinatorApproval?: ApprovalSource;
+  toolSettings?: Snapshot["toolSettings"];
   sourceTarget?: SourceLocation | null;
   onSource?: (source: SourceReference) => void;
 }) {
@@ -180,6 +185,14 @@ export function AgentCollaboration({
             {tasks.map((a) => {
               const run = current.find((r) => r.id === a.executionRunId),
                 parent = view.agents.find((p) => p.id === a.parentId);
+              const reported = run?.configuration?.reportedModel;
+              const reportedLabel =
+                reported && run?.configuration
+                  ? modelLabelForId(
+                      toolSettings?.[run.configuration.tool]?.models ?? [],
+                      reported,
+                    )
+                  : undefined;
               const ownMessages = view.messages.filter(
                 (m) =>
                   m.to === a.id && m.from === "user" && m.state !== "cancelled",
@@ -295,7 +308,26 @@ export function AgentCollaboration({
                       data-role-tool={a.role.toolId}
                     >
                       <span>{participantName(a)}</span>
-                      <span>{agentToolName(a.role.toolId)}</span>
+                      {run?.configuration ? (
+                        <RoleTool
+                          id={run.configuration.tool}
+                          configuration={run.configuration}
+                          toolSettings={toolSettings}
+                        />
+                      ) : (
+                        <span>{agentToolName(a.role.toolId)}</span>
+                      )}
+                      {reportedLabel && (
+                        <span
+                          data-tooltip={
+                            reportedLabel !== reported && reported !== "auto"
+                              ? reported
+                              : undefined
+                          }
+                        >
+                          {reportedLabel}
+                        </span>
+                      )}
                     </p>
                   )}
                   {parent && parent.id !== view.rootAgentId && (

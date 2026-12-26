@@ -103,7 +103,7 @@ async function openQwen() {
   await clickText("#secondary-sidebar button", "AI 工具");
   await wait("document.querySelectorAll('.developer-tool-entry').length===8");
   await click('.developer-tool-entry[aria-label^="Qwen Code，"]');
-  await wait("!!document.querySelector('.tool-model-settings')");
+  await wait("!!document.querySelector('.developer-tool-form')");
 }
 async function stop() {
   bridge?.close();
@@ -211,23 +211,19 @@ try {
   checked(
     "installed/local CLI detection, version and native catalogue reach the real renderer through IPC",
   );
-  if (!nativeMetadata) {
-    await click('.tool-model-settings .ui-select[aria-label^="模型，"]');
-    await clickText('[role="option"]', "Qwen Fixture Pro");
-    await click('.tool-model-settings .ui-select[aria-label^="推理强度，"]');
-    await clickText('[role="option"]', "Low");
-    assert.equal(
-      await evaluate("window.selfme.toolSettings.read('qwen').defaults.effort"),
-      "low",
-    );
-  }
   assert.ok(
     await evaluate(
       "window.selfme.toolSettings.read('qwen').models.every(m=>!m.speeds?.length)",
     ),
   );
   await capture("qwen-settings");
-  await selectAssistantTool("qwen", click, evaluate, wait);
+  await selectAssistantTool(
+    "qwen",
+    click,
+    evaluate,
+    wait,
+    nativeMetadata ? undefined : { model: "qwen-fixture-pro", effort: "low" },
+  );
   await wait(
     "document.querySelector('.composer-tool').textContent.includes('Qwen Code')",
   );
@@ -338,8 +334,8 @@ try {
     assert.equal(restored.threadId, run.threadId);
     await openQwen();
     assert.equal(
-      await evaluate("window.selfme.toolSettings.read('qwen').defaults.effort"),
-      nativeMetadata ? "inherit" : "low",
+      (await snapshot()).agentRoles!.assistant.tuning?.effort,
+      nativeMetadata ? undefined : "low",
     );
     checked(
       "reopening preserves configuration, the exact native session ID and completed public history",

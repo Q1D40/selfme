@@ -1,3 +1,4 @@
+import { migrateRoleOptions } from "./migrate-role-options.ts";
 import { DatabaseSync } from "node:sqlite";
 import { chmodSync, mkdirSync } from "node:fs";
 import path from "node:path";
@@ -353,6 +354,7 @@ export class Store {
         this.db.exec("PRAGMA user_version=11");
       }
       if (version < 12) this.db.exec("PRAGMA user_version=12");
+      migrateRoleOptions(this);
     });
   }
 

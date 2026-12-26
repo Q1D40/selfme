@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { APP_AI_TOOLS } from "../apps/studio/src/tool-catalog.ts";
 import { capabilityCategories } from "../apps/studio/src/capability-sections.ts";
 import type {
   CommandResult,
@@ -190,24 +191,19 @@ export async function verifyOrganizationUI({
     `Array.from(document.querySelectorAll('.developer-tool-entry img')).every(img=>img.complete&&img.naturalWidth>0)`,
     "工具目录存在未加载的图标。",
   );
-  for (const name of [
-    "Codex",
-    "Claude Code",
-    "Antigravity CLI",
-    "Grok Build",
-    "Kimi Code",
-    "Qwen Code",
-    "MiniMax Code",
-    "DeepSeek Harness",
-  ]) {
+  for (const { id, name } of APP_AI_TOOLS) {
     await click(`.developer-tool-entry[aria-label^="${name}，"]`);
     await check(
       `document.querySelector('.developer-tool-detail h2')?.textContent===${JSON.stringify(name)}`,
       `${name} 详情没有沿用所选工具。`,
     );
     await check(
-      `!!document.querySelector('.developer-tool-mode')&&!!document.querySelector('.tool-model-settings')`,
+      `!!document.querySelector('.developer-tool-mode')&&!!document.querySelector('.developer-tool-form')&&!document.querySelector('.tool-model-settings .ui-select')`,
       `${name} 配置结构不完整。`,
+    );
+    await waitFor(
+      `!!document.querySelector('.tool-model-catalog .tool-model-disclosure') === (window.selfme.toolSettings.read('${id}').status === 'ready')`,
+      `${name} 的模型列表显示与连接状态不一致。`,
     );
     await click(".developer-tool-back");
   }

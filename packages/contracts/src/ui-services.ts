@@ -117,6 +117,8 @@ export interface ExecutionConfiguration {
   path: string;
   version: string;
   requested: ToolDefaults;
+  /** Only populated by a CLI session response or a later configuration event. */
+  reportedModel?: string;
   effective: {
     model?: string;
     effort?: string | null;
@@ -136,7 +138,6 @@ export interface ToolConfigurationView {
   modelStatus?: "idle" | "loading" | "ready" | "failed";
   modelError?: string;
   effective?: ExecutionConfiguration["effective"];
-  defaults: ToolDefaults;
   models: ToolModelChoice[];
   package?: ToolPackageView;
 }
@@ -167,10 +168,6 @@ export interface ToolSettingsClient {
     action: "check" | "install" | "update",
   ): Promise<Reply<null>>;
   refreshModels(id: string): Promise<Reply<null>>;
-  saveDefaults(
-    id: string,
-    defaults: ToolConfigurationView["defaults"],
-  ): Promise<Reply<null>>;
 }
 
 export const inheritedToolDefaults = () => ({
@@ -187,7 +184,6 @@ export function emptyToolConfiguration(id: string): ToolConfigurationView {
     mode: "auto",
     modelStatus: "idle",
     modelError: "",
-    defaults: inheritedToolDefaults(),
     models: [],
   };
 }

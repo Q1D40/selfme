@@ -1,4 +1,5 @@
 import { executionCapabilities } from "../execution-capabilities.ts";
+import { sessionDefaultsForModel } from "../tool-settings.ts";
 import { mcpToolResult } from "../tool-content.ts";
 import { EventEmitter } from "node:events";
 import { approvalPresentation } from "../../../contracts/src/approval.ts";
@@ -41,6 +42,11 @@ const object = (v: unknown): Value =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Value) : {};
 const text = (v: unknown) => (typeof v === "string" ? v : "");
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const optionValues = (option?: Value) =>
+  list(option?.options).flatMap((value) => {
+    const entry = object(value);
+    return Array.isArray(entry.options) ? entry.options.map(object) : [entry];
+  });
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const nativeId = (id: string) => {
   if (!/^grok:[a-zA-Z0-9_-]{1,256}$/.test(id))
@@ -568,18 +574,17 @@ export class GrokClient extends EventEmitter implements AgentClient {
         throw new Error("Grok Build 未接受所选模型。");
     }
     const effort =
-      text(object(params.config).model_reasoning_effort) || text(params.effort);
+      text(params.effort) || text(object(params.config).model_reasoning_effort);
     if (effort) {
       const o = this.modelOption(s, "thought_level");
-      if (
-        !o ||
-        !list(o.options)
-          .map(object)
-          .some((v) => v.value === effort)
-      )
+      if (!o || !optionValues(o).some((v) => v.value === effort))
         throw new Error("当前 Grok Build 未声明支持所选推理强度。");
-      const result = await this.setOption(s, text(o.id), effort);
-      s.data.configOptions = result.configOptions;
+      if (o.currentValue !== effort) {
+        const result = await this.setOption(s, text(o.id), effort);
+        s.data.configOptions = result.configOptions;
+        if (this.modelOption(s, "thought_level")?.currentValue !== effort)
+          throw new Error("Grok Build 未确认采用所选推理强度。");
+      }
     }
     if (params.serviceTier && params.serviceTier !== "default")
       throw new Error("当前 Grok Build 未声明支持所选速度模式。");
@@ -968,25 +973,43 @@ export class GrokClient extends EventEmitter implements AgentClient {
       result = { account: { type: "native" }, requiresOpenaiAuth: false };
     } else if (method === "model/list") {
       const s = await this.metadataSession(undefined, [], true);
+      const current = this.selectedModel(s);
+      const effortOptions = optionValues(this.modelOption(s, "thought_level"));
+      const modelOptions = optionValues(this.modelOption(s, "model"));
+      const legacy = list(object(s.data.models).availableModels).map(object);
+      const models = legacy.length
+        ? legacy
+        : modelOptions.map((m): Value => ({ ...m, modelId: m.value }));
+      const byId = new Map(modelOptions.map((m) => [text(m.value), m]));
       result = {
-        data: list(object(s.data.models).availableModels)
-          .map(object)
+        data: models
           .filter((m) => text(m.modelId))
-          .map((m) => ({
-            model: m.modelId,
-            displayName: m.name || m.modelId,
-            isDefault: m.modelId === this.selectedModel(s),
-            supportsSpeed: false,
-            ...(object(m._meta).supportsReasoningEffort === true
-              ? {
-                  supportedReasoningEfforts: list(
-                    object(m._meta).reasoningEfforts,
+          .map((m) => {
+            const isDefault = m.modelId === current;
+            const meta = object(m._meta ?? byId.get(text(m.modelId))?._meta);
+            // configure() can only set values in the active session's select.
+            // Other models need their own explicit capability declaration.
+            const efforts = isDefault
+              ? effortOptions.map((e) => text(e.value))
+              : meta.supportsReasoningEffort === true
+                ? list(meta.reasoningEfforts).map(
+                    (e) =>
+                      text(object(e).id) || text(object(e).value) || text(e),
                   )
-                    .map(object)
-                    .map((e) => ({ reasoningEffort: e.id || e.value })),
-                }
-              : {}),
-          })),
+                : [];
+            const supported = [...new Set(efforts.filter(Boolean))].map(
+              (reasoningEffort) => ({ reasoningEffort }),
+            );
+            return {
+              model: m.modelId,
+              displayName: m.name || m.modelId,
+              isDefault,
+              supportsSpeed: false,
+              ...(supported.length
+                ? { supportedReasoningEfforts: supported }
+                : {}),
+            };
+          }),
         nextCursor: null,
       };
     } else if (method === "config/read") {
@@ -1075,7 +1098,10 @@ export class GrokClient extends EventEmitter implements AgentClient {
       const s = this.sessions.get(text(p.threadId));
       if (!s || s.closed) throw new Error("Grok Build 会话尚未恢复。");
       if (s.turn) throw new Error("Grok Build 已有工作正在执行。");
-      await this.configure(s, { ...s.params, ...p });
+      await this.configure(s, {
+        ...sessionDefaultsForModel(s.params, p.model),
+        ...p,
+      });
       s.turn = { id: randomUUID(), status: "inProgress", items: new Map() };
       s.calls.clear();
       s.controller = new AbortController();

@@ -86,7 +86,7 @@ async function exercise(
       (node) => node.textContent.trim(),
     );
     assert(
-      labels.join("|") === "名称|专家职责|工作指令|执行 CLI",
+      labels.join("|") === "名称|专家职责|工作指令|执行配置",
       "Unexpected expert fields: " + labels.join(", "),
     );
   }
@@ -120,17 +120,27 @@ async function exercise(
   async function writeText(selector: string, text: string) {
     typeText(await element(field(selector)), text);
   }
-  const toolSelect = dialog + 'button[aria-label^="执行 CLI，"]';
+  const toolSelect = dialog + 'button[data-role-config="profile"]';
   async function chooseTool(value: string) {
     (await element(toolSelect)).click();
+    if (value === "inherit") {
+      (await element(dialog + ".role-config-head button")).click();
+      (await element(toolSelect)).click();
+      return;
+    }
+    (await element(dialog + '[data-field="tool"]')).click();
     const option = await find(
       () =>
         Array.from(
           document.querySelectorAll<HTMLButtonElement>(
-            dialog + '[role="option"]',
+            dialog + '[role="menuitemradio"]',
           ),
         ).find((row) => {
-          if (row.disabled || row.textContent.trim() !== value) return false;
+          if (
+            row.disabled ||
+            row.querySelector("span")?.firstChild?.textContent?.trim() !== value
+          )
+            return false;
           const rect = row.getBoundingClientRect();
           return row.contains(
             document.elementFromPoint(
@@ -142,6 +152,7 @@ async function exercise(
       "CLI option " + value,
     );
     option.click();
+    (await element(toolSelect)).click();
   }
   const clone = async () =>
     (await element(dialog + '[data-action="clone-expert"]')).click();
@@ -273,9 +284,9 @@ async function exercise(
           (await valueAt(instructionsSelector)) === role.instructions,
         "Draft should inherit the correct catalog expert: " + role.id,
       );
-      await chooseTool("Codex");
+      await chooseTool("Qwen Code");
       assert(
-        (await element(toolSelect)).textContent.includes("Codex"),
+        (await element(toolSelect)).textContent.includes("Qwen Code"),
         "Draft CLI selection failed",
       );
       (await button(form, "取消")).click();
@@ -294,14 +305,21 @@ async function exercise(
     "Expected profiles missing: " + [...newTemplates.keys()].join(", "),
   );
   await readProfile(source);
-  await chooseTool("Codex");
-  const selectedTool = (label: string) =>
+  // Re-selecting an inherited choice is intentionally a no-op. Make a real
+  // change first, then pin the same tool as the current group independently.
+  const selectedTool = (label: string, inherited = false) =>
     find(() => {
       const option = document.querySelector<HTMLButtonElement>(toolSelect);
-      return option && !option.disabled && option.textContent.includes(label)
+      return option &&
+        !option.disabled &&
+        option.dataset.inherited === String(inherited) &&
+        option.getAttribute("aria-label")?.includes(label)
         ? option
         : null;
     }, "saved CLI " + label);
+  await chooseTool("Qwen Code");
+  await selectedTool("Qwen Code");
+  await chooseTool("Codex");
   await selectedTool("Codex");
   (await element(dialog + '[aria-label="关闭窗口"]')).click();
   (await element(original)).click();
@@ -353,7 +371,7 @@ async function exercise(
   );
   await writeText(summarySelector, summary);
   await writeText(instructionsSelector, duty);
-  await chooseTool("使用专家默认值（Codex）");
+  await chooseTool("inherit");
   await save("创建副本");
   const copy = await cardNamed(name);
   const id = copy.dataset.expertRole!;
@@ -378,8 +396,11 @@ async function exercise(
       (await valueAt(instructionsSelector)) === duty,
     "All three editable fields should persist independently",
   );
-  await selectedTool("使用专家默认值（Codex）");
+  await selectedTool("Codex", true);
+  await chooseTool("Qwen Code");
+  await selectedTool("Qwen Code");
   await chooseTool("Codex");
+  await selectedTool("Codex");
   await save("保存修改");
   await readProfile(source);
   await selectedTool("Codex");

@@ -15,6 +15,11 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk/core";
 import { ClaudeClient } from "../packages/engine/src/claude/client.ts";
 import {
+  ToolSettingsService,
+  configurationThread,
+  configurationValues,
+} from "../packages/engine/src/tool-settings.ts";
+import {
   AgentRouter,
   type AgentClient,
 } from "../packages/engine/src/agent-client.ts";
@@ -160,10 +165,15 @@ async function setup() {
     client,
     notifications,
     async start(params: Record<string, unknown> = {}) {
-      const t = await client.request<{ thread: { id: string } }>(
-        "thread/start",
-        { cwd: root, model: "claude-fixture-opus", ...params },
-      );
+      const t = await client.request<{
+        thread: { id: string };
+        modelSource?: string;
+      }>("thread/start", {
+        cwd: root,
+        model: "claude-fixture-opus",
+        ...params,
+      });
+      assert.equal(t.modelSource, "configuration");
       const turn = await client.request<{ turn: { id: string } }>(
         "turn/start",
         {
@@ -361,6 +371,32 @@ test("native model catalogue retains aliases and native parameter support withou
       }),
       /账号资格/,
     );
+  } finally {
+    await f.close();
+  }
+});
+
+test("Claude resolves fresh native aliases without shadowing an exact ID or duplicating the model name", async () => {
+  const f = await setup();
+  try {
+    const catalog = [
+      { ...models[0], value: "opus", resolvedModel: "new-opus" },
+      {
+        ...models[1],
+        value: "other",
+        displayName: "opus",
+        resolvedModel: "opus",
+      },
+      { ...models[2], resolvedModel: "new-sonnet" },
+    ];
+    f.fake.queries[0].q.supportedModels = async () =>
+      catalog as Awaited<ReturnType<Query["supportedModels"]>>;
+    const read = async (model: string) =>
+      (await f.client.request<any>("config/read", { model })).config.model;
+    assert.equal(await read("sonnet"), "new-sonnet");
+    assert.equal(await read("opus"), "opus");
+    const result = await f.client.request<any>("model/list", {});
+    assert.equal(result.data[1].displayName, "opus");
   } finally {
     await f.close();
   }
@@ -886,6 +922,56 @@ test("router isolates native sessions, colliding request IDs, resolved prompts a
   b.emit("request", { id: 2, method: "ask", params: {} });
   assert.equal(seen.length, 2);
   await router.close();
+});
+
+test("Claude isolates role effort and Fast on the same model and clears both on a model-only switch", async () => {
+  const f = await setup();
+  const settings = new ToolSettingsService(f.store, () => {}, "claude");
+  try {
+    await settings.refresh(f.client);
+    const start = async (effort: string, speed: string) => {
+      const configuration = await settings.resolve(
+        f.client,
+        { path: "/owned/local/claude", version: "fixture" },
+        f.root,
+        settings.forRole("opus", { effort, speed }),
+      );
+      return f.start({
+        ...configurationThread(configuration),
+        config: configurationValues(configuration),
+      });
+    };
+    const assistant = await start("low", "fast");
+    const expert = await start("high", "default");
+    const fastMode = (options: Options) =>
+      JSON.parse((options.settings as string) || "{}").fastMode;
+    assert.notEqual(assistant.threadId, expert.threadId);
+    assert.equal(assistant.native.options.model, "claude-fixture-opus");
+    assert.equal(assistant.native.options.effort, "low");
+    assert.equal(fastMode(assistant.native.options), true);
+    assert.equal(expert.native.options.effort, "high");
+    assert.equal(fastMode(expert.native.options), false);
+    emit(assistant.native, {
+      type: "result",
+      is_error: false,
+      user_message_uuids: assistant.native.inputs.map((i) => i.uuid),
+    });
+    await until(() =>
+      f.notifications.some((n) => n.method === "turn/completed"),
+    );
+    await f.client.request("turn/start", {
+      threadId: assistant.threadId,
+      model: "claude-fixture-sonnet",
+      input: [{ type: "text", text: "use native options" }],
+    });
+    const next = f.fake.queries.at(-1)!.options;
+    assert.equal(next.effort, undefined);
+    assert.equal(fastMode(next), undefined);
+    assert.equal(expert.native.closed, false);
+    assert.equal(settings.forRole().speed, "inherit");
+  } finally {
+    await f.close();
+  }
 });
 
 test("Claude inherited effort and speed stay native, and a new run clears an old Fast override on resume", async () => {

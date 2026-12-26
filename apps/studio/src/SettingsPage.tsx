@@ -9,7 +9,7 @@ import { BackupSettings } from "./BackupSettings.tsx";
 import { ComputerSettings } from "./ComputerUse.tsx";
 import { SettingSelect } from "./SettingSelect.tsx";
 import { SoftwareUpdates } from "./SoftwareUpdates.tsx";
-import { ToolDefaults } from "./ToolDefaults.tsx";
+import { ToolModelCatalog } from "./ToolModelCatalog.tsx";
 import {
   ToolPackageControls,
   toolPackageBusy,
@@ -967,12 +967,14 @@ export function SettingsPage({
                   </div>
                 </form>
               </article>
-              <ToolDefaults
-                key={current.id}
-                id={current.id}
-                name={current.name}
-                onUnavailable={onUnavailable}
-              />
+              {toolSettings && configuration?.status === "ready" && (
+                <ToolModelCatalog
+                  key={current.id}
+                  name={current.name}
+                  configuration={configuration}
+                  onRefresh={() => toolSettings.refreshModels(current.id)}
+                />
+              )}
             </div>
           )}
         </section>

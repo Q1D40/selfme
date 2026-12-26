@@ -17,7 +17,10 @@ import { pathToFileURL } from "node:url";
 import path from "node:path";
 import os from "node:os";
 import { DevTools } from "./ui-devtools.ts";
-import { selectAssistantTool } from "./ui-role-settings.ts";
+import {
+  selectAssistantTool,
+  pinExpertsBeforeRestart,
+} from "./ui-role-settings.ts";
 import { Store } from "../packages/engine/src/store.ts";
 import { findDsh } from "../packages/engine/src/dsh/executable.ts";
 import type {
@@ -109,7 +112,7 @@ async function openDsh() {
   await clickText("#secondary-sidebar button", "AI 工具");
   await wait("document.querySelectorAll('.developer-tool-entry').length===8");
   await click('.developer-tool-entry[aria-label^="DeepSeek Harness，"]');
-  await wait("!!document.querySelector('.tool-model-settings')");
+  await wait("!!document.querySelector('.developer-tool-form')");
 }
 async function stop() {
   bridge?.close();
@@ -217,23 +220,24 @@ try {
   checked(
     "native executable identity, SDK readiness, real permission bridge and ACP catalog reach shared settings",
   );
-  if (!nativeMetadata) {
-    await click('.tool-model-settings .ui-select[aria-label^="模型，"]');
-    await clickText('[role="option"]', "DeepSeek Fixture Pro");
-    await click('.tool-model-settings .ui-select[aria-label^="推理强度，"]');
-    await clickText('[role="option"]', "max");
-    assert.equal(
-      await evaluate("window.selfme.toolSettings.read('dsh').defaults.effort"),
-      "max",
-    );
-  }
   assert.ok(
     await evaluate(
       "window.selfme.toolSettings.read('dsh').models.every(m=>!m.speeds?.length)",
     ),
   );
   await capture("dsh-settings");
-  await selectAssistantTool("dsh", click, evaluate, wait);
+  await selectAssistantTool(
+    "dsh",
+    click,
+    evaluate,
+    wait,
+    nativeMetadata
+      ? undefined
+      : {
+          model: JSON.stringify(["fixture-relay", "fixture-pro"]),
+          effort: "max",
+        },
+  );
   await wait(
     "document.querySelector('.composer-tool').textContent.includes('DeepSeek Harness')",
   );
@@ -350,6 +354,7 @@ try {
         : "native questions, one-shot approvals, file changes, commands, delivery, multi-select and plan review preserve their exact values",
     );
   }
+  const assertRestored = await pinExpertsBeforeRestart(command);
   await stop();
   const store = new Store(path.join(data, "selfme.sqlite"));
   store.putPreference("agent.default", "codex");
@@ -362,6 +367,7 @@ try {
     await evaluate("window.selfme.toolSettings.read('dsh').mode"),
     automaticDetection ? "auto" : "manual",
   );
+  assertRestored(await snapshot());
   if (conversationId)
     assert.ok(
       (await snapshot()).conversations.some((c) => c.id === conversationId),

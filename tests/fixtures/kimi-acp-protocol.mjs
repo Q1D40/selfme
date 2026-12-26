@@ -503,6 +503,7 @@ async function handle(method, p) {
       cwd: p.cwd,
       mcp: p.mcpServers || [],
       model: previous.model || defaults.model || "kimi-fixture-pro",
+      rejectedModel: defaults.rejectedModel,
       mode: previous.mode || "default",
       effort: previous.effort || defaults.effort || "on",
       directories:
@@ -548,7 +549,10 @@ async function handle(method, p) {
   if (!s) throw new Error("Unknown session");
   if (method === "session/set_config_option") {
     if (p.configId === "model") {
-      if (!models(s).availableModels.some((m) => m.modelId === p.value))
+      if (
+        s.rejectedModel === p.value ||
+        !models(s).availableModels.some((m) => m.modelId === p.value)
+      )
         throw new Error("Invalid model");
       s.model = p.value;
     } else if (p.configId === "thinking") {

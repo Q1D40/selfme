@@ -581,7 +581,8 @@ test(
     });
     const updated = await waitFor(runtime, "updated");
     assert.equal(updated.version, "1.1.0");
-    assert.deepEqual(updated.defaults, first.defaults);
+    assert.equal("defaults" in updated, false);
+    assert.equal(updated.mode, first.mode);
     assert.equal(
       await readFile(config, "utf8"),
       "keep existing preferences and credentials",

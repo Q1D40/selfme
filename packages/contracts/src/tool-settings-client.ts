@@ -56,8 +56,6 @@ export function createToolSettingsClient(
     package: (id, operation) =>
       action({ type: "tool.package", id, action: operation }),
     refreshModels: (id) => action({ type: "tool.models.refresh", id }),
-    saveDefaults: (id, defaults) =>
-      action({ type: "tool.defaults", id, defaults }),
   };
   return { service, accept };
 }

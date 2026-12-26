@@ -598,7 +598,7 @@ async function run(test) {
       hud: { sharedDisplay: display, look() {}, observe() {}, pupil() {} },
       runId: randomUUID(),
       locale: "zh-CN",
-      preferences: { speed: "fast", guidance: "" },
+      preferences: { speed: "fast" },
       credential: async () => key,
       persistent: true,
       stop() {

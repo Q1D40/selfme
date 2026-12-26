@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { Store } from "./store.ts";
 import type { CodexRPC } from "./codex/rpc.ts";
+import type { RoleTuning } from "../../contracts/src/agent-roles.ts";
 import type {
   ExecutionConfiguration,
   ToolConfigurationView,
@@ -13,13 +14,18 @@ import {
   inheritedToolDefaults,
   toolDefaultsSchema,
 } from "../../contracts/src/tool-settings.ts";
-import { findToolModel } from "../../contracts/src/tool-model-options.ts";
+import {
+  findToolModel,
+  normalizeToolEffective,
+  reconcileToolDefaults,
+  roleToolDefaults,
+  validateRoleSelection,
+} from "../../contracts/src/tool-model-options.ts";
 
 const key = "tool-settings.v1";
 const savedSchema = z.object({
   mode: z.enum(["auto", "manual"]),
   path: z.string(),
-  defaults: toolDefaultsSchema,
 });
 type Saved = z.infer<typeof savedSchema>;
 type RPC = Pick<CodexRPC, "request">;
@@ -38,35 +44,76 @@ const effortLabels: Record<string, string> = {
   xhigh: "XHigh",
   max: "Max",
   ultra: "Ultra",
+  persistent: "Persistent",
 };
+const effortSchema = z.object({
+  reasoningEffort: toolDefaultsSchema.shape.effort,
+  displayName: z.string().max(80).optional().catch(undefined),
+  description: z.string().max(2000).optional().catch(undefined),
+});
+const tierSchema = z.object({
+  id: toolDefaultsSchema.shape.speed,
+  name: z.string().optional().catch(undefined),
+  description: z.string().max(2000).optional().catch(undefined),
+});
 const modelSchema = z.object({
   model: z.string().min(1).max(200),
-  displayName: z.string().optional(),
+  displayName: z.string().optional().catch(undefined),
   hidden: z.boolean().optional(),
-  isDefault: z.boolean().optional(),
-  reasoningEffortLabel: z.string().max(80).optional(),
-  supportedReasoningEfforts: z
-    .array(
-      z.object({
-        reasoningEffort: z.string(),
-        displayName: z.string().max(80).optional(),
-        description: z.string().max(2000).optional(),
-      }),
-    )
-    .optional(),
-  serviceTiers: z
-    .array(
-      z.object({
-        id: z.string(),
-        name: z.string(),
-        description: z.string().max(2000).optional(),
-      }),
-    )
-    .optional(),
-  additionalSpeedTiers: z.array(z.string()).optional(),
-  aliases: z.array(z.string()).optional(),
-  supportsSpeed: z.boolean().optional(),
+  isDefault: z.boolean().optional().catch(undefined),
+  reasoningEffortLabel: z.string().max(80).optional().catch(undefined),
+  supportedReasoningEfforts: z.array(z.unknown()).optional().catch(undefined),
+  serviceTiers: z.array(z.unknown()).optional().catch(undefined),
+  additionalSpeedTiers: z.array(z.string()).optional().catch(undefined),
+  aliases: z.array(z.string()).optional().catch(undefined),
+  supportsSpeed: z.boolean().optional().catch(undefined),
 });
+
+type Option = NonNullable<ToolModelChoice["efforts"]>[number];
+function options(
+  values: unknown[] | undefined,
+  parse: (value: unknown) => Option | undefined,
+) {
+  if (!values) return;
+  const ids = new Set(["inherit"]);
+  const result: Option[] = [];
+  for (const value of values) {
+    const option = parse(value);
+    if (!option || ids.has(option.value)) continue;
+    ids.add(option.value);
+    result.push(option);
+  }
+  return result;
+}
+
+function effortOption(raw: unknown): Option | undefined {
+  const parsed = effortSchema.safeParse(raw);
+  if (!parsed.success) return;
+  const { reasoningEffort: value, displayName, description } = parsed.data;
+  const name = string(displayName)?.trim();
+  const id = value.toLowerCase();
+  const label =
+    name && name.toLowerCase() !== id
+      ? name
+      : Object.hasOwn(effortLabels, id)
+        ? effortLabels[id]
+        : name ||
+          (/^[a-z]+$/.test(value)
+            ? value[0].toUpperCase() + value.slice(1)
+            : value);
+  return { value, label, description: string(description) };
+}
+
+function speedOption(raw: unknown): Option | undefined {
+  const parsed = tierSchema.safeParse(raw);
+  if (!parsed.success) return;
+  const { id: value, name, description } = parsed.data;
+  return {
+    value,
+    label: string(name)?.trim() || value,
+    description: string(description),
+  };
+}
 
 /** SelfMe preferences only; never writes the CLI's config, credentials or global extensions. */
 export class ToolSettingsService {
@@ -89,7 +136,6 @@ export class ToolSettingsService {
       : {
           mode: "auto",
           path: "",
-          defaults: inheritedToolDefaults(),
         };
     this.view = {
       ...emptyToolConfiguration(this.id),
@@ -118,7 +164,6 @@ export class ToolSettingsService {
       ...this.view,
       revision: this.revision,
       mode: this.saved.mode,
-      defaults: this.saved.defaults,
       models: this.catalog,
     });
   }
@@ -177,7 +222,6 @@ export class ToolSettingsService {
     try {
       const effective = await this.readConfig(client);
       if (generation !== this.generation) return;
-      this.view = { ...this.view, effective };
       const models: ToolModelChoice[] = [];
       const deadline = Date.now() + 20000;
       let cursor: string | undefined;
@@ -194,27 +238,24 @@ export class ToolSettingsService {
           Math.min(12000, deadline - Date.now()),
         );
         if (!Array.isArray(response?.data))
-          throw new Error("CLI 没有返回模型列表，可以选择跟随 CLI。");
+          throw new Error("CLI 没有返回模型列表，可以选择自动。");
         for (const raw of response.data) {
           const parsed = modelSchema.safeParse(raw);
           if (!parsed.success || parsed.data.hidden) continue;
           const m = parsed.data;
           if (
+            m.model === "inherit" ||
             models.some((v) => v.value === m.model) ||
             !/^[^\s\u0000-\u001f\u007f-\u009f]+$/.test(m.model)
           )
             continue;
-          let speeds: ToolModelChoice["speeds"] = m.serviceTiers
-            ?.filter((t) => /^[a-zA-Z0-9_-]+$/.test(t.id) && t.id !== "inherit")
-            .map((t) => ({
-              value: t.id,
-              label: t.name,
-              description: string(t.description),
-            }));
+          let speeds = options(m.serviceTiers, speedOption);
           // Older app-server catalogs advertised Fast as a speed tier; the native request uses priority.
           if (
             this.id === "codex" &&
-            !speeds?.length &&
+            !speeds?.some(({ value }) =>
+              ["fast", "priority"].includes(value.toLowerCase()),
+            ) &&
             m.additionalSpeedTiers?.includes("fast")
           )
             (speeds ??= []).push({ value: "priority", label: "Fast" });
@@ -225,20 +266,7 @@ export class ToolSettingsService {
             source: "catalog",
             aliases: m.aliases,
             effortLabel: m.reasoningEffortLabel,
-            efforts: m.supportedReasoningEfforts
-              ?.filter(
-                (e) =>
-                  /^[a-zA-Z0-9_-]+$/.test(e.reasoningEffort) &&
-                  e.reasoningEffort !== "inherit",
-              )
-              .map((e) => ({
-                value: e.reasoningEffort,
-                label:
-                  e.displayName ||
-                  effortLabels[e.reasoningEffort] ||
-                  e.reasoningEffort,
-                description: string(e.description),
-              })),
+            efforts: options(m.supportedReasoningEfforts, effortOption),
             speeds:
               m.supportsSpeed === false ||
               !speeds?.some((s) => s.value !== "default")
@@ -264,7 +292,7 @@ export class ToolSettingsService {
       this.catalog = models;
       this.view = {
         ...this.view,
-        effective,
+        effective: normalizeToolEffective(models, effective),
         modelStatus: "ready",
         modelError: "",
       };
@@ -301,47 +329,99 @@ export class ToolSettingsService {
       speed: string(c.service_tier) ?? null,
     };
   }
-  save(defaults: ToolDefaults) {
-    const next = toolDefaultsSchema.parse(defaults);
-    const selected = findToolModel(
-      this.catalog,
-      next.model === "inherit" ? this.view.effective?.model : next.model,
+  hasCatalog() {
+    return this.catalog.length > 0;
+  }
+  validateSelection(model?: string, tuning?: RoleTuning) {
+    const next = toolDefaultsSchema.parse({
+      model: model ?? "inherit",
+      effort: tuning?.effort ?? "inherit",
+      speed: tuning?.speed ?? "inherit",
+    });
+    validateRoleSelection(
+      { models: this.catalog, effective: this.view.effective },
+      next,
     );
-    if (
-      next.model !== "inherit" &&
-      next.model !== this.saved.defaults.model &&
-      !selected
-    )
-      throw new Error(
-        "所选模型不在 CLI 的模型列表中，请刷新列表或选择跟随 CLI。",
-      );
-    if (
-      next.effort !== "inherit" &&
-      !selected?.efforts?.some((e) => e.value === next.effort)
-    )
-      throw new Error(
-        "当前模型未声明支持该推理强度，请刷新模型列表或选择跟随 CLI。",
-      );
-    if (
-      next.speed !== "inherit" &&
-      !selected?.speeds?.some((s) => s.value === next.speed)
-    )
-      throw new Error(
-        "当前模型未声明支持该速度，请刷新模型列表或选择跟随 CLI。",
-      );
-    this.saved = { ...this.saved, defaults: next };
-    this.persist();
-    this.publish();
+  }
+  forRole(model?: string, tuning?: RoleTuning): ToolDefaults {
+    return roleToolDefaults(
+      {
+        models: this.catalog,
+        effective: this.view.effective,
+      },
+      model,
+      tuning,
+    );
+  }
+  normalize(effective: ExecutionConfiguration["effective"]) {
+    return normalizeToolEffective(this.catalog, effective);
+  }
+  // Compare a native receipt to a selection using the same catalog as dispatch.
+  // Unknown values stay distinct, including an explicit null from the provider.
+  matches(
+    model: string | undefined,
+    field: keyof ToolDefaults,
+    actual: string | null,
+    expected?: string | null,
+  ) {
+    if (actual === expected) return true;
+    if (!actual || !expected) return false;
+    if (field === "model") {
+      const target = findToolModel(this.catalog, expected);
+      return !!target && target === findToolModel(this.catalog, actual);
+    }
+    const canonical = (value: string) =>
+      this.normalize({ model, [field]: value })[field];
+    return canonical(actual) === canonical(expected);
+  }
+  resolveForRole(
+    client: RPC,
+    tool: { path: string | null; version: string | null },
+    cwd: string,
+    model?: string,
+    tuning?: RoleTuning,
+  ) {
+    // Automatic model selection is scoped to the working directory. The
+    // settings page may have read a different model from the global config.
+    const defaults = model
+      ? this.forRole(model, tuning)
+      : {
+          model: "inherit",
+          effort: tuning?.effort ?? "inherit",
+          speed: tuning?.speed ?? "inherit",
+        };
+    return this.resolve(client, tool, cwd, defaults);
   }
   async resolve(
     client: RPC,
     tool: { path: string | null; version: string | null },
     cwd: string,
-    defaults: ToolDefaults = this.saved.defaults,
+    defaults: ToolDefaults = inheritedToolDefaults(),
   ): Promise<ExecutionConfiguration> {
-    const requested = { ...defaults };
-    const config = await this.readConfig(client, cwd, requested.model);
-    const selectedModel = findToolModel(this.catalog, requested.model);
+    const selectedModel = findToolModel(this.catalog, defaults.model);
+    const intent = {
+      ...defaults,
+      model: selectedModel?.value ?? defaults.model,
+    };
+    const reconcile = (model?: string) => {
+      const result = reconcileToolDefaults(
+        { models: this.catalog, effective: { model } },
+        intent,
+      ).defaults;
+      if (intent.model !== "inherit") {
+        if (intent.effort !== "inherit" && result.effort === "inherit")
+          throw new Error(
+            "所选模型的推理强度已变化，请到 AI 工具设置重新选择。",
+          );
+        if (intent.speed !== "inherit" && result.speed === "inherit")
+          throw new Error(
+            "所选模型的速度选项已变化，请到 AI 工具设置重新选择。",
+          );
+      }
+      return result;
+    };
+    const config = await this.readConfig(client, cwd, intent.model);
+    let requested = reconcile(config.model);
     const changedCodexModel =
       this.id === "codex" &&
       requested.model !== "inherit" &&
@@ -389,35 +469,20 @@ export class ToolSettingsService {
             .catch(() => {});
       }
     }
-    const known = findToolModel(
-      this.catalog,
-      requested.model === "inherit" ? config.model : requested.model,
-    );
-    if (
-      requested.effort !== "inherit" &&
-      !known?.efforts?.some((e) => e.value === requested.effort)
-    )
-      throw new Error("所选模型的推理强度已变化，请到 AI 工具设置重新选择。");
-    if (
-      requested.speed !== "inherit" &&
-      !known?.speeds?.some((e) => e.value === requested.speed)
-    )
-      throw new Error("所选模型的速度选项已变化，请到 AI 工具设置重新选择。");
+    // An implicit model may only have become known through the probe.
+    requested = reconcile(config.model);
     return {
       tool: this.id,
       path: tool.path ?? "",
       version: tool.version ?? "",
       requested,
-      effective: {
+      effective: this.normalize({
         ...config,
-        model:
-          requested.model === "inherit"
-            ? config.model
-            : (known?.value ?? requested.model),
+        model: requested.model === "inherit" ? config.model : requested.model,
         effort:
           requested.effort === "inherit" ? config.effort : requested.effort,
         speed: requested.speed === "inherit" ? config.speed : requested.speed,
-      },
+      }),
     };
   }
   private publish() {
@@ -436,6 +501,24 @@ function nativeSetupRequired(error: string) {
   return /尚未登录|需要认证|未能加载本机认证或中转配置|\b(?:not (?:signed|logged) in|(?:authentication|login|sign-in) (?:is )?required|no (?:api|access) key|(?:api|access) key (?:is )?(?:missing|invalid|not configured)|missing (?:api|access) key|invalid (?:api|access) key)\b/i.test(
     error,
   );
+}
+
+/** Keep permissions and tools across a model switch, leaving the new model to supply its own defaults. */
+export function sessionDefaultsForModel(
+  session: Record<string, unknown>,
+  model: unknown,
+): Record<string, unknown> {
+  if (typeof model !== "string" || !model || model === session.model)
+    return session;
+  const next = { ...session };
+  delete next.effort;
+  delete next.serviceTier;
+  if (session.config && typeof session.config === "object") {
+    const config = { ...(session.config as Record<string, unknown>) };
+    delete config.model_reasoning_effort;
+    next.config = config;
+  }
+  return next;
 }
 
 /** Explicit values are scoped to the native thread/turn, never command-line string concatenation. */

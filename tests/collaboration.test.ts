@@ -193,6 +193,106 @@ test("a named request checks the assignee before accepting a single unlabelled p
     }
   }
 });
+test("same-CLI delegates keep their model and tuning from dispatch across later edits", () => {
+  const f = setup();
+  try {
+    f.store.putConversation({
+      ...f.store.conversation(f.runId),
+      expertIds: ["verification"],
+      expertToolOverrides: { verification: "codex" },
+      expertModelOverrides: { verification: "later" },
+      expertTuningOverrides: { verification: { effort: "medium" } },
+    });
+    f.store.putRun({
+      ...f.run,
+      expertTools: { verification: "codex" },
+      expertModels: { verification: "first" },
+      expertTunings: { verification: { effort: "low", speed: "priority" } },
+      configuration: {
+        tool: "codex",
+        path: "",
+        version: "",
+        requested: {
+          model: "coordinator",
+          effort: "inherit",
+          speed: "inherit",
+        },
+        effective: { model: "coordinator" },
+      },
+    });
+    f.delegate([f.task("review", { roleId: "verification" })]);
+    f.service.commit(f.runId, "turn-1", true);
+    const agent = f.service.ready(f.runId)[0];
+    const run = f.service.createRun(agent);
+    assert.equal(run.role?.model, "first");
+    assert.deepEqual(run.role?.tuning, { effort: "low", speed: "priority" });
+    assert.equal(run.configuration, undefined);
+  } finally {
+    f.store.close();
+  }
+});
+test("experts joining during a task keep their own model, without changing earlier bindings", () => {
+  const f = setup();
+  try {
+    f.store.putRun({ ...f.run, expertTools: { research: "codex" } });
+    f.store.putConversation({
+      ...f.store.conversation(f.runId),
+      expertIds: ["research", "verification"],
+      expertToolOverrides: { research: "kimi", verification: "kimi" },
+      expertModelOverrides: { research: "later", verification: "joined" },
+      expertTuningOverrides: {
+        research: { effort: "on" },
+        verification: { effort: "off" },
+      },
+    });
+    f.delegate([
+      f.task("review", { roleId: "verification" }),
+      f.task("compare", { roleId: "research" }),
+    ]);
+    const roles = f.service.list(f.runId).map((a) => a.role);
+    const added = roles.find((r) => r?.id === "verification");
+    const prior = roles.find((r) => r?.id === "research");
+    assert.equal(added?.toolId, "kimi");
+    assert.equal(added?.model, "joined");
+    assert.deepEqual(added?.tuning, { effort: "off" });
+    assert.equal(prior?.toolId, "codex");
+    assert.equal(prior?.model, undefined);
+    assert.equal(prior?.tuning, undefined);
+  } finally {
+    f.store.close();
+  }
+});
+test("an unnamed subtask inherits settings but awaits its own model receipt", () => {
+  const f = setup();
+  try {
+    f.store.putRun({
+      ...f.run,
+      configuration: {
+        tool: "codex",
+        path: "",
+        version: "",
+        requested: { model: "inherit", effort: "low", speed: "priority" },
+        effective: { model: "coordinator", effort: "low", speed: "priority" },
+        reportedModel: "coordinator",
+      },
+    });
+    f.delegate([f.task("compare")]);
+    f.service.commit(f.runId, "turn-1", true);
+    const child = f.service.createRun(f.service.ready(f.runId)[0]);
+    assert.deepEqual(child.configuration?.effective, {
+      model: "coordinator",
+      effort: "low",
+      speed: "priority",
+    });
+    assert.equal(child.configuration?.reportedModel, undefined);
+    assert.equal(
+      f.store.run(f.runId).configuration?.reportedModel,
+      "coordinator",
+    );
+  } finally {
+    f.store.close();
+  }
+});
 test("an optional workbench trial expert accepts a delegation with its selected tool without joining the chat", () => {
   const f = setup();
   try {

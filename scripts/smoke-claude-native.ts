@@ -69,12 +69,21 @@ try {
     );
     const haiku = config.models.find((m) => m.aliases?.includes("haiku"));
     assert.ok(haiku);
-    runtime.claudeToolSettings.save({
-      model: haiku.value,
-      effort: haiku.efforts?.find((e) => e.value === "low")?.value ?? "inherit",
-      speed: "default",
-    });
     await runtime.command({ type: "tool.select", id: "claude" });
+    const roles = runtime.snapshot().agentRoles!;
+    await runtime.command({
+      type: "role.save",
+      expectedRevision: roles.revision,
+      role: {
+        ...roles.assistant,
+        tool: "claude",
+        model: haiku.value,
+        tuning: {
+          effort: haiku.efforts?.find((e) => e.value === "low")?.value,
+          speed: haiku.speeds?.find((s) => s.value === "default")?.value,
+        },
+      },
+    });
     const added = await runtime.command({ type: "project.add", path: project });
     const start = await runtime.command({
       type: "conversation.start",
@@ -154,6 +163,7 @@ try {
     }
     const run = runtime.snapshot().runs.find((r) => r.id === runId)!;
     assert.equal(run.configuration?.tool, "claude");
+    assert.equal(run.configuration?.requested.model, haiku.value);
     assert.ok(run.threadId?.startsWith("claude:"));
     assert.match(
       await readFile(path.join(project, "sum.mjs"), "utf8"),

@@ -21,7 +21,12 @@ import type {
   RendererCommand,
 } from "../packages/contracts/src/contracts.ts";
 import { DevTools } from "./ui-devtools.ts";
-import { openAssistantTools, selectAssistantTool } from "./ui-role-settings.ts";
+import {
+  chooseRoleSetting,
+  type RoleSetting,
+  openAssistantTools,
+  selectAssistantTool,
+} from "./ui-role-settings.ts";
 
 /** Real renderer/preload/core and executable discovery, with an isolated local CLI fixture. */
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -53,7 +58,7 @@ const options = {
     model: "fixture-model-a",
     model_provider: "fixture-provider",
     model_reasoning_effort: "high",
-    service_tier: "default",
+    service_tier: "fast",
   },
   models: [
     {
@@ -151,7 +156,7 @@ async function command(c: RendererCommand): Promise<CommandResult> {
 const snapshot = async () => (await command({ type: "snapshot" })).snapshot;
 const settings = () =>
   evaluate<{
-    defaults: { model: string; effort: string; speed: string };
+    effective: { model: string; effort: string; speed: string };
     mode: string;
     status: string;
   }>("window.selfme.toolSettings.read('codex')");
@@ -237,12 +242,157 @@ async function openSettings() {
   await click(".rail-settings");
   await clickText("#secondary-sidebar button", "AI 工具");
   await wait("document.querySelectorAll('.developer-tool-entry').length===8");
-  await click('.developer-tool-entry[aria-label^="Codex，"]');
-  await wait("!!document.querySelector('.tool-model-settings')");
+  await openCodex();
 }
-async function choose(field: string, value: string) {
-  await click(`.tool-model-settings .ui-select[aria-label^="${field}，"]`);
-  await clickText('[role="option"]', value);
+const assistantTrigger = '[data-role-config="assistant"]';
+const configure = (field: RoleSetting, value: string) =>
+  chooseRoleSetting(field, value, click, wait);
+async function openCodex() {
+  await click('.developer-tool-entry[aria-label^="Codex，"]');
+  await wait("!!document.querySelector('.developer-tool-form')");
+}
+async function editAssistant() {
+  await click(".developer-tool-back");
+  await click(assistantTrigger);
+  await wait(
+    "!!document.querySelector('.role-config-panel [data-field=model]')",
+  );
+}
+async function returnToCatalog() {
+  await click(assistantTrigger);
+  await openCodex();
+  await wait("!!document.querySelector('.tool-model-catalog')");
+}
+async function refreshCatalog() {
+  await writeFile(file, JSON.stringify(options));
+  await click('[aria-label="刷新模型列表"]');
+  await wait(
+    "window.selfme.toolSettings.read('codex').modelStatus==='ready'&&!!document.querySelector('.tool-model-catalog .ui-icon-button:enabled')",
+  );
+}
+async function assistantOptions() {
+  const { model, tuning } = (await snapshot()).agentRoles!.assistant;
+  return { model, ...tuning };
+}
+async function verifyChoice(
+  field: Exclude<RoleSetting, "tool">,
+  display: string,
+  checkedId = "inherit",
+) {
+  const row = `.role-config-panel [data-field="${field}"]`;
+  assert.equal(
+    await evaluate(
+      `document.querySelector('${row} .role-config-value')?.textContent.trim()`,
+    ),
+    display,
+    field,
+  );
+  await click(row);
+  assert.deepEqual(
+    await evaluate(
+      "Array.from(document.querySelectorAll('.role-config-options [aria-checked=true]'),el=>el.dataset.optionValue)",
+    ),
+    [checkedId],
+    field,
+  );
+  if (checkedId === "inherit")
+    assert.equal(
+      await evaluate(
+        "document.querySelector('.role-config-options [data-option-value=inherit]')?.textContent.trim()",
+      ),
+      `自动 · ${display}`,
+    );
+  await click(row);
+}
+
+async function verifyDefaultChanges() {
+  const catalog = options.models;
+  const initial = options.config;
+  const refreshed = {
+    ...initial,
+    model: "fixture-model-b",
+    model_reasoning_effort: "low",
+    service_tier: "priority",
+  };
+  // Native settings and the CLI catalog can use opposite names for Fast.
+  // Re-detection must observe a new default even at the same executable path.
+  assert.equal((await settings()).effective.speed, "priority");
+  await editAssistant();
+  await verifyChoice("speed", "Fast");
+  await returnToCatalog();
+  options.config = refreshed;
+  options.models = catalog.map((m) =>
+    m.model === refreshed.model && m.serviceTiers
+      ? { ...m, serviceTiers: [{ id: "fast", name: "Fast" }] }
+      : m,
+  );
+  await writeFile(file, JSON.stringify(options));
+  await click(".developer-tool-detect");
+  await wait(
+    "window.selfme.toolSettings.read('codex').effective?.speed==='fast'&&window.selfme.toolSettings.read('codex').modelStatus==='ready'&&!!document.querySelector('.developer-tool-detect:enabled')",
+  );
+  await editAssistant();
+  await verifyChoice("model", "Model B");
+  await verifyChoice("effort", "Low");
+  await verifyChoice("speed", "Fast");
+  assert.deepEqual(await assistantOptions(), { model: undefined });
+  await configure("speed", "fast");
+  await returnToCatalog();
+
+  options.config = initial;
+  options.models = catalog;
+  await refreshCatalog();
+  await editAssistant();
+  await verifyChoice("model", "Model A");
+  await verifyChoice("effort", "High");
+  await verifyChoice("speed", "Fast", "priority");
+  assert.deepEqual(await assistantOptions(), {
+    model: undefined,
+    speed: "fast",
+  });
+  await configure("effort", "low");
+  const saved = { model: undefined, effort: "low", speed: "priority" };
+  assert.deepEqual(await assistantOptions(), saved);
+  await returnToCatalog();
+  checked(
+    "re-detection and refresh independently update native defaults, and Fast aliases follow the current catalog without changing stored choices",
+  );
+
+  // A still-listed model now offers different choices. Keep the old intent
+  // until a deliberate edit, but show only the effective checked option.
+  options.config = { ...initial, service_tier: "default" };
+  options.models = catalog.map((m) =>
+    m.model === initial.model && m.serviceTiers
+      ? {
+          ...m,
+          supportedReasoningEfforts: [{ reasoningEffort: "high" }],
+          serviceTiers: [{ id: "economy", name: "Economy" }],
+        }
+      : m,
+  );
+  await refreshCatalog();
+  await editAssistant();
+  await verifyChoice("effort", "High");
+  await verifyChoice("speed", "标准");
+  assert.deepEqual(await assistantOptions(), saved);
+  await configure("speed", "economy");
+  assert.deepEqual(await assistantOptions(), {
+    model: undefined,
+    speed: "economy",
+  });
+  await verifyChoice("speed", "Economy", "economy");
+  await click(".role-config-head button");
+  await wait(
+    "!!document.querySelector('[data-role-config=assistant][data-inherited=true]')&&!document.querySelector('.role-config-head button')",
+  );
+  assert.deepEqual(await assistantOptions(), { model: undefined });
+  await verifyChoice("speed", "标准");
+  await returnToCatalog();
+  options.models = catalog;
+  await refreshCatalog();
+  checked(
+    "incompatible stored parameters fall back to checked automatic values, permit editing, and reset to the native selection",
+  );
 }
 try {
   await mkdir(data);
@@ -373,6 +523,8 @@ try {
   );
   const first = await snapshot();
   assert.equal(first.runs.length, 1);
+  assert.equal(first.runs[0].configuration?.requested.speed, "inherit");
+  assert.equal(first.runs[0].configuration?.effective.speed, "priority");
   assert.equal(first.conversations.length, 1);
   const decisions = (await readFile(file + ".jsonl", "utf8"))
     .trim()
@@ -388,97 +540,146 @@ try {
     "retrying the unchanged draft starts one task and delivers one refusal to the CLI",
   );
   await openSettings();
-  await choose("模型", "Model B");
-  await choose("推理强度", "Low");
-  await choose("速度", "Fast");
-  assert.deepEqual((await settings()).defaults, {
+  await verifyDefaultChanges();
+  const native = (await settings()).effective;
+  assert.equal("defaults" in (await settings()), false);
+  await click(".tool-model-disclosure");
+  assert.deepEqual(
+    await evaluate(
+      "Array.from(document.querySelectorAll('.tool-model-catalog ul:not([hidden]) li'),item=>item.textContent)",
+    ),
+    ["Model A", "Model B", "Model C", "Model Toggle"],
+  );
+  assert.equal(
+    await evaluate(
+      "!!document.querySelector('.tool-model-catalog .ui-select,.tool-model-catalog [data-field]')",
+    ),
+    false,
+  );
+  await capture("settings-native-models");
+  await click(".tool-model-disclosure");
+  await wait("!!document.querySelector('.tool-model-catalog ul[hidden]')");
+  await editAssistant();
+  await wait(
+    "!!document.querySelector('[data-role-config=assistant][data-inherited=true]')&&!document.querySelector('.role-config-head button')",
+  );
+  await click(".role-config-panel [data-field=model]");
+  assert.deepEqual(
+    await evaluate(
+      "Array.from(document.querySelectorAll('.role-config-options [data-option-value]'),o=>[o.dataset.optionValue, o.getAttribute('aria-checked'), o.textContent.trim()])",
+    ),
+    [
+      ["inherit", "true", "自动 · Model A"],
+      ["fixture-model-a", "false", "Model A"],
+      ["fixture-model-b", "false", "Model B"],
+      ["fixture-model-c", "false", "Model C"],
+      ["fixture-toggle", "false", "Model Toggle"],
+    ],
+  );
+  await click(".role-config-panel [data-field=model]");
+  const selected = {
     model: "fixture-model-b",
     effort: "low",
     speed: "priority",
-  });
+  };
+  async function selectOptions() {
+    await configure("model", selected.model);
+    await configure("effort", selected.effort);
+    await configure("speed", selected.speed);
+    assert.deepEqual(await assistantOptions(), selected);
+    assert.deepEqual((await settings()).effective, native);
+  }
+  await selectOptions();
   checked(
-    "native catalogue controls save exact model, effort and Fast service-tier IDs",
+    "the CLI list is read-only and SelfMe independently saves model, effort and Fast service-tier IDs",
   );
-  await choose("模型", "Model A");
-  assert.equal((await settings()).defaults.effort, "low");
-  assert.equal((await settings()).defaults.speed, "priority");
-  await choose("模型", "Model C");
-  assert.deepEqual((await settings()).defaults, {
-    model: "fixture-model-c",
-    effort: "inherit",
-    speed: "inherit",
+  await configure("model", "fixture-model-a");
+  assert.deepEqual(await assistantOptions(), {
+    ...selected,
+    model: "fixture-model-a",
   });
-  assert.equal(
-    await evaluate(
-      "document.querySelectorAll('.tool-model-settings .ui-select').length",
-    ),
-    1,
-  );
-  assert.ok(
-    await evaluate(
-      "document.querySelector('.tool-model-settings [role=status]').textContent.includes('速度')",
-    ),
-  );
+  await configure("model", "fixture-model-c");
+  assert.deepEqual(await assistantOptions(), { model: "fixture-model-c" });
+  const fields = () =>
+    evaluate(
+      "Array.from(document.querySelectorAll('.role-config-panel [data-field]'),e=>e.dataset.field)",
+    );
+  assert.deepEqual(await fields(), ["tool", "model"]);
   await capture("settings-model-only");
-  await choose("模型", "Model Toggle");
-  assert.equal(
-    await evaluate(
-      "document.querySelectorAll('.tool-model-settings .ui-select').length",
-    ),
-    2,
-  );
-  await choose("思考模式", "关闭");
-  assert.equal((await settings()).defaults.effort, "off");
+  await configure("model", "fixture-toggle");
+  assert.deepEqual(await fields(), ["tool", "model", "effort"]);
+  await configure("effort", "off");
+  assert.deepEqual(await assistantOptions(), {
+    model: "fixture-toggle",
+    effort: "off",
+  });
   await capture("settings-thinking-toggle");
-  await choose("模型", "Model B");
-  assert.equal((await settings()).defaults.effort, "inherit");
-  await choose("推理强度", "Low");
-  await choose("速度", "Fast");
-  await click('.tool-model-settings .ui-select[aria-label^="速度，"]');
+  await configure("model", selected.model);
+  assert.deepEqual(await assistantOptions(), { model: selected.model });
+  await configure("effort", selected.effort);
+  await configure("speed", selected.speed);
+  await click(".role-config-panel [data-field=speed]");
+  await wait(
+    "!!document.querySelector('.role-config-options [data-option-value=priority][aria-checked=true]')",
+  );
   await capture("settings-fast-menu");
-  await clickText('[role="option"]', "Fast");
+  await click(".role-config-options [data-option-value=priority]");
   checked(
-    "model changes preserve compatible choices, reset incompatible choices once, and hide absent controls or show native thinking toggles",
+    "model changes preserve compatible choices, reset incompatible choices, and hide absent controls or show native thinking toggles",
   );
+  await returnToCatalog();
   const catalog = options.models;
-  options.models = [];
-  await writeFile(file, JSON.stringify(options));
-  await click('[aria-label="刷新模型列表"]');
-  await wait("window.selfme.toolSettings.read('codex').modelStatus==='ready'");
-  assert.equal((await settings()).defaults.speed, "priority");
-  await click('.tool-model-settings .ui-select[aria-label^="模型，"]');
-  assert.deepEqual(
-    await evaluate(`Array.from(document.querySelectorAll('[role="option"]'), (option) => ({
-      label: option.querySelector('[data-option-label]').textContent,
-      selected: option.getAttribute('aria-selected') === 'true',
-      disabled: option.disabled,
-    }))`),
-    [
-      { label: "跟随 CLI · fixture-model-a", selected: false, disabled: false },
-      { label: "fixture-model-b · 未列出", selected: true, disabled: true },
-    ],
+  options.models = catalog.map((model) =>
+    model.model === selected.model && model.serviceTiers
+      ? { ...model, serviceTiers: [] }
+      : model,
   );
-  await click('.tool-model-settings .ui-select[aria-label^="模型，"]');
-  await click('.tool-model-settings .ui-select[aria-label^="推理强度，"]');
-  assert.ok(
-    await evaluate("!!document.querySelector('[role=option][disabled]')"),
-  );
-  await clickText('[role="option"]', "跟随 CLI");
-  assert.equal((await settings()).defaults.speed, "inherit");
-  assert.equal(
-    await evaluate(
-      "document.querySelectorAll('.tool-model-settings .ui-select').length",
-    ),
-    1,
-  );
+  await refreshCatalog();
+  await editAssistant();
+  assert.deepEqual(await assistantOptions(), selected);
+  assert.deepEqual(await fields(), ["tool", "model", "effort"]);
+  await configure("effort", "inherit");
+  assert.deepEqual(await assistantOptions(), { model: selected.model });
+  await returnToCatalog();
   options.models = catalog;
-  await writeFile(file, JSON.stringify(options));
-  await click('[aria-label="刷新模型列表"]');
-  await wait("window.selfme.toolSettings.read('codex').modelStatus==='ready'");
-  await choose("推理强度", "Low");
-  await choose("速度", "Fast");
+  await refreshCatalog();
+  await editAssistant();
+  await selectOptions();
+  await returnToCatalog();
   checked(
-    "catalog changes preserve old intent, expose unavailable saved choices and allow recovery to native inheritance",
+    "editing a remaining field discards hidden incompatible options only after an explicit edit",
+  );
+  options.models = catalog.filter((m) => m.model !== selected.model);
+  await refreshCatalog();
+  await editAssistant();
+  await click(".role-config-panel [data-field=model]");
+  await wait(
+    "document.querySelector('.role-config-options [data-option-value=fixture-model-b][aria-checked=true]:disabled')?.textContent.includes('未列出')",
+  );
+  assert.deepEqual(await assistantOptions(), selected);
+  await click(".role-config-panel [data-field=model]");
+  await returnToCatalog();
+  options.models = [];
+  await refreshCatalog();
+  await wait("!!document.querySelector('.tool-model-disclosure:disabled')");
+  assert.deepEqual(await assistantOptions(), selected);
+  await editAssistant();
+  await wait(
+    "document.querySelector('.role-config-panel [data-field=model]:disabled')?.textContent.includes('未列出') && document.querySelector('.role-config-notice')?.textContent.includes('刷新')",
+  );
+  await click(".role-config-head button");
+  await wait(
+    "!!document.querySelector('[data-role-config=assistant][data-inherited=true]')",
+  );
+  assert.deepEqual(await assistantOptions(), { model: undefined });
+  await returnToCatalog();
+  options.models = catalog;
+  await refreshCatalog();
+  await editAssistant();
+  await selectOptions();
+  await returnToCatalog();
+  checked(
+    "catalog changes preserve intent, expose unavailable choices and allow resetting to native values even when the catalog is empty",
   );
   await capture("settings-dark");
   await input(".developer-tool-path", path.join(scratch, "missing"));
@@ -490,41 +691,35 @@ try {
   assert.equal((await settings()).mode, "manual");
   await input(".developer-tool-path", wrapper);
   await click(".developer-tool-detect");
-  await wait("!document.querySelector('.developer-tool-fields .ui-error')");
+  await wait(
+    "!document.querySelector('.developer-tool-fields .ui-error')&&!!document.querySelector('.developer-tool-detect:enabled')&&!!document.querySelector('.tool-model-catalog .ui-icon-button:enabled')",
+  );
   checked(
     "invalid candidates show an error and preserve the usable executable",
   );
-  await click('.tool-model-settings .ui-select[aria-label^="模型，"]');
-  assert.deepEqual(
-    await evaluate(
-      `Array.from(document.querySelectorAll('[role="option"] [data-option-label]'), (label) => label.textContent)`,
-    ),
-    ["跟随 CLI · Model A", "Model A", "Model B", "Model C", "Model Toggle"],
-  );
-  await capture("settings-native-models");
-  await clickText('[role="option"]', "Model B");
+  const roles = (await snapshot()).agentRoles!;
   const unlisted = await evaluate<{ ok: boolean; error?: string }>(
-    `window.selfme.toolSettings.saveDefaults('codex', {model:'relay/unlisted-model', effort:'inherit', speed:'inherit'})`,
+    `window.selfme.send(${JSON.stringify({ type: "role.save", expectedRevision: roles.revision, role: { ...roles.assistant, tool: "codex", model: "relay/unlisted-model" } })})`,
   );
   assert.equal(unlisted.ok, false);
   assert.match(unlisted.error ?? "", /不在 CLI 的模型列表/);
-  assert.equal((await settings()).defaults.model, "fixture-model-b");
+  assert.deepEqual((await snapshot()).agentRoles, roles);
   options.failList = true;
   await writeFile(file, JSON.stringify(options));
   await click('[aria-label="刷新模型列表"]');
   await wait("!!document.querySelector('.tool-model-settings .ui-error')");
   assert.equal((await settings()).status, "ready");
-  assert.equal((await settings()).defaults.model, "fixture-model-b");
+  assert.deepEqual(await assistantOptions(), selected);
   options.failList = false;
-  await writeFile(file, JSON.stringify(options));
-  await click('[aria-label="刷新模型列表"]');
+  await refreshCatalog();
   await wait("!document.querySelector('.tool-model-settings .ui-error')");
   checked(
     "only native models and inheritance can be selected, and refresh errors preserve the usable tool and its preference",
   );
-  await choose("模型", "Model B");
-  await choose("推理强度", "Low");
-  await choose("速度", "Fast");
+  await editAssistant();
+  await wait(
+    "document.querySelector('.role-config-panel [data-field=model]')?.textContent.includes('Model B')",
+  );
   await evaluate(
     "window.selfme.setTheme('light');document.documentElement.dataset.theme='light'",
   );
@@ -534,11 +729,8 @@ try {
   await wait(
     "window.selfme.toolSettings.read('codex').status==='ready'&&window.selfme.toolSettings.read('codex').modelStatus==='ready'",
   );
-  assert.deepEqual((await settings()).defaults, {
-    model: "fixture-model-b",
-    effort: "low",
-    speed: "priority",
-  });
+  assert.deepEqual(await assistantOptions(), selected);
+  assert.deepEqual((await settings()).effective, native);
   checked(
     "app restart restores the executable and model preferences from its own database",
   );
@@ -557,18 +749,16 @@ try {
   )!;
   assert.equal(run.configuration!.effective.model, "fixture-model-b");
   assert.equal(run.configuration!.effective.speed, "priority");
-  await click(".composer-tool");
-  assert.ok(
-    await evaluate(
-      "document.querySelector('.composer-tool-configuration[title]')?.textContent.includes('Model B')",
-    ),
+  await wait(
+    `[...document.querySelectorAll('.message-author .expert-tool-identity')].some(el=>["本轮配置","Model B","Low","Fast"].every(text=>el.dataset.tooltip?.includes(text)))`,
   );
-  await click(".composer-tool");
   const requests = (await readFile(file + ".jsonl", "utf8"))
     .trim()
     .split("\n")
     .map((l) => JSON.parse(l));
-  const turn = requests.filter((r) => r.method === "turn/start").at(-1);
+  const turns = requests.filter((r) => r.method === "turn/start");
+  assert.equal(turns[0].params.serviceTier, "priority");
+  const turn = turns.at(-1);
   assert.equal(turn.params.model, "fixture-model-b");
   assert.equal(turn.params.effort, "low");
   assert.equal(turn.params.serviceTier, "priority");
@@ -576,11 +766,15 @@ try {
     "a real IPC task reaches the local CLI with selected settings and displays the returned run configuration",
   );
   await openSettings();
-  await choose("模型", "跟随 CLI · Model A");
-  assert.equal((await settings()).defaults.effort, "low");
-  assert.equal((await settings()).defaults.speed, "priority");
-  await choose("推理强度", "跟随 CLI");
-  await choose("速度", "跟随 CLI");
+  await editAssistant();
+  await configure("model", "inherit");
+  assert.deepEqual(await assistantOptions(), { ...selected, model: undefined });
+  await configure("effort", "inherit");
+  await configure("speed", "inherit");
+  await wait(
+    "!!document.querySelector('[data-role-config=assistant][data-inherited=true]')",
+  );
+  assert.deepEqual(await assistantOptions(), { model: undefined });
   await click('.activity-rail .rail-item[aria-label="SelfMe"]');
   const next = await command({
     type: "conversation.message",
@@ -599,11 +793,68 @@ try {
   checked(
     "switching back to follow CLI resets an existing conversation to its actual project defaults",
   );
+  const chatTrigger = '[data-role-config="chat"]';
+  await click(chatTrigger);
+  await configure("model", "fixture-model-a");
+  await configure("effort", "low");
+  await configure("speed", "priority");
+  const pinned = await snapshot();
+  assert.deepEqual(
+    pinned.conversations.find((c) => c.id === run.conversationId)
+      ?.tuningOverride,
+    { effort: "low", speed: "priority" },
+  );
+  assert.deepEqual(await assistantOptions(), { model: undefined });
+  assert.deepEqual((await settings()).effective, native);
+  await click(chatTrigger);
+  await input(".composer textarea", "ordinary scoped options");
+  await submitComposer();
+  await wait(
+    `window.selfme.send({type:'snapshot'}).then(r=>r.value.snapshot.runs.some(x=>x.goal==='ordinary scoped options' && x.status==='completed'))`,
+  );
+  const scoped = (await snapshot()).runs.find(
+    (x) => x.goal === "ordinary scoped options",
+  )!;
+  assert.equal(scoped.threadId, resumed.threadId);
+  assert.equal(scoped.configuration?.effective.effort, "low");
+  assert.equal(scoped.configuration?.effective.speed, "priority");
+  const latestTurn = (await readFile(file + ".jsonl", "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line))
+    .findLast((r) => r.method === "turn/start");
+  assert.equal(latestTurn.params.effort, "low");
+  assert.equal(latestTurn.params.serviceTier, "priority");
+  await click(chatTrigger);
+  await configure("model", "fixture-toggle");
+  await wait(
+    "document.querySelector('.role-config-panel [data-field=effort]')?.textContent.includes('思考模式')&&!document.querySelector('.role-config-panel [data-field=speed]')",
+  );
+  await configure("effort", "off");
+  assert.deepEqual(
+    (await snapshot()).conversations.find((c) => c.id === run.conversationId)
+      ?.tuningOverride,
+    { effort: "off" },
+  );
+  await click(".role-config-head button");
+  await wait(
+    "!!document.querySelector('[data-role-config=chat][data-inherited=true]')&&!document.querySelector('.role-config-head button')",
+  );
+  await click(chatTrigger);
+  const reset = (await snapshot()).conversations.find(
+    (c) => c.id === run.conversationId,
+  )!;
+  assert.equal(reset.tuningOverride, undefined);
+  assert.equal(reset.toolOverride, undefined);
+  assert.equal(reset.modelOverride, undefined);
+  checked(
+    "role controls set the next native turn, filter unsupported parameters and reset without touching the CLI defaults",
+  );
   if (process.argv.includes("--claude-native")) {
     await openAssistantTools(click);
     assert.equal(
       await evaluate(
-        "document.querySelector('.app-settings-popup [data-option-value=claude]').disabled",
+        "document.querySelector('.role-config-options [data-option-value=claude]').disabled",
       ),
       true,
     );

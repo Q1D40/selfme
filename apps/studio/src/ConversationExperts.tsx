@@ -8,6 +8,13 @@ import {
   type AgentRole,
   type MemberExpert,
 } from "../../../packages/contracts/src/agent-roles.ts";
+import type { Snapshot } from "../../../packages/contracts/src/contracts.ts";
+import { findToolModel } from "../../../packages/contracts/src/tool-model-options.ts";
+import {
+  modelLabelForId,
+  recordedEffortLabel,
+  roleSpeedLabel,
+} from "./role-models.ts";
 import { mentionNames } from "./role-mentions.tsx";
 import {
   isWorkbenchExpert,
@@ -16,6 +23,7 @@ import {
 import {
   agentToolName,
   type AgentToolId,
+  type ExecutionConfiguration,
 } from "../../../packages/contracts/src/ui-services.ts";
 import { DesignIcon } from "./DesignIcon.tsx";
 import { useLocale, useT } from "./localization.tsx";
@@ -51,10 +59,51 @@ export function RoleAvatar({ id, name }: { id: string; name: string }) {
   );
 }
 
-export function RoleTool({ id }: { id: AgentToolId }) {
+export function RoleTool({
+  id,
+  configuration,
+  toolSettings,
+}: {
+  id: AgentToolId;
+  configuration?: ExecutionConfiguration;
+  toolSettings?: Snapshot["toolSettings"];
+}) {
+  const en = useLocale() === "en";
+  const reported = configuration?.reportedModel;
+  const tr = useT();
+  const { model, effort, speed } = configuration?.effective ?? {};
+  // Only look up labels. Historical replies must never inherit today's defaults.
+  const models = toolSettings?.[id]?.models ?? [];
+  const recorded = model && model !== "inherit" ? model : reported;
+  const choice = findToolModel(models, recorded);
+  const details = [
+    modelLabelForId(models, recorded),
+    effort && effort !== "inherit" && recordedEffortLabel(choice, effort, tr),
+    speed && speed !== "inherit" && roleSpeedLabel(choice, speed, tr),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const report =
+    reported &&
+    reported !== "inherit" &&
+    reported !== recorded &&
+    (!choice || choice !== findToolModel(models, reported))
+      ? (en ? "Model reported by CLI · " : "CLI 返回的模型 · ") +
+        (reported === "auto" ? "Auto" : reported)
+      : undefined;
+  const hint = details
+    ? [tr("本轮配置"), details, report].filter(Boolean).join(" · ")
+    : undefined;
   const tool = APP_AI_TOOLS.find((tool) => tool.id === id);
   return (
-    <span className="expert-tool-identity">
+    <span
+      className="expert-tool-identity"
+      data-tooltip={hint}
+      tabIndex={configuration && hint ? 0 : undefined}
+      aria-label={
+        configuration && hint ? agentToolName(id) + " · " + hint : undefined
+      }
+    >
       {tool && <img src={tool.icon} width="14" height="14" alt="" />}
       <span>{agentToolName(id)}</span>
     </span>

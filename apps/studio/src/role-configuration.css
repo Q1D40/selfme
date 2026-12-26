@@ -1,0 +1,276 @@
+/* Popup primitives come from the generated canonical components stylesheet. */
+.composer-tool-picker,
+.member-tool-picker {
+  min-width: 0;
+  max-width: 100%;
+}
+.composer-tool-picker .composer-tool {
+  max-width: 100%;
+  gap: 4px;
+  white-space: nowrap;
+}
+.composer-tool-picker img,
+.member-role-tool img {
+  flex: none;
+  object-fit: contain;
+  border-radius: 4px;
+}
+.composer-role-name,
+.selected-role-tool,
+.selected-role-model {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.composer-role-name,
+.selected-role-model {
+  max-width: 14ch;
+}
+.tool-separator,
+.coordinator-label {
+  color: var(--color-subtle);
+}
+.coordinator-label {
+  flex: none;
+}
+.composer-tool-picker .composer-tool > .ui-icon,
+.member-role-tool > .ui-icon {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  color: var(--color-subtle);
+}
+.role-config-trigger {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 5px 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 8px;
+  background: var(--color-field);
+  color: var(--color-text);
+  border: 1px solid var(--color-field-line);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.role-config-trigger:is(
+    :hover,
+    :focus-visible,
+    [aria-expanded="true"]
+  ):enabled {
+  background: var(--color-hover);
+}
+.role-config-trigger > img,
+.role-config-portal img {
+  flex: none;
+  object-fit: contain;
+  border-radius: 4px;
+}
+.role-config-trigger > img {
+  margin-right: 2px;
+}
+.role-config-trigger > .ui-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  margin-left: 3px;
+  color: var(--color-muted);
+}
+.role-config-trigger :is(.selected-role-model, .selected-role-tool) {
+  max-width: none;
+}
+.role-config-trigger .selected-role-tool {
+  flex: 0 0 auto;
+}
+.role-config-trigger .role-config-extra,
+.role-config-trigger .selected-role-model {
+  color: var(--color-muted);
+}
+.role-config-trigger .role-config-extra {
+  flex: none;
+}
+.composer-tool[data-role-config] .selected-role-model {
+  max-width: 24ch;
+}
+.member-role-tool[data-role-config] .selected-role-model {
+  max-width: 18ch;
+}
+.role-config-portal {
+  display: contents;
+}
+.ui-popup:is(.role-config-panel, .role-config-options) {
+  position: fixed;
+  z-index: 120;
+  min-width: 0;
+  width: min(312px, calc(100vw - 20px));
+  max-height: calc(100dvh - 20px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 13px;
+  text-align: start;
+}
+.role-config-panel .role-config-head {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 1px 8px 4px;
+  margin: 0 2px 4px;
+  gap: 12px;
+  border-bottom: 1px solid var(--color-line);
+}
+.role-config-head strong {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.role-config-head small {
+  margin-left: -5px;
+  color: var(--color-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.role-auto-detail {
+  color: var(--color-muted);
+}
+.member-role-tool[data-inherited="true"] > .ui-icon.role-source {
+  opacity: 1;
+}
+.role-config-head button {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  gap: 4px;
+  white-space: nowrap;
+  background: none;
+  border: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 18px;
+  padding: 3px 6px;
+  margin-right: -6px;
+  border-radius: 6px;
+}
+.role-config-head button:is(:hover, :focus-visible) {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+.role-config-head .ui-icon {
+  width: 13px;
+  height: 13px;
+}
+.ui-popup-item.role-config-row {
+  align-items: center;
+  min-height: 36px;
+  padding: 7px 9px;
+  gap: 8px;
+  white-space: nowrap;
+}
+.role-config-row[aria-expanded="true"] {
+  background: var(--color-hover);
+}
+.role-config-row .ui-icon:last-child {
+  width: 12px;
+  height: 12px;
+  color: var(--color-subtle);
+}
+.role-config-row .ui-icon,
+.role-config-row > span:first-of-type {
+  flex: none;
+}
+.role-config-row .role-config-value {
+  margin-left: auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-muted);
+}
+.role-config-value span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.role-config-notice {
+  font-size: 12px;
+  color: var(--color-muted);
+  line-height: 1.55;
+  padding: 4px 10px 6px;
+}
+.ui-popup.role-config-options {
+  width: fit-content;
+  min-width: min(198px, calc(100vw - 20px));
+  max-width: min(300px, calc(100vw - 20px));
+  max-height: min(352px, calc(100dvh - 20px));
+  z-index: 121;
+}
+.role-config-options [data-back] {
+  display: none;
+}
+.role-config-options[data-compact="true"] [data-back] {
+  display: flex;
+}
+.role-config-options .ui-popup-item {
+  padding: 7px 10px;
+  min-height: 34px;
+}
+.role-config-options .ui-popup-item > span {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.role-config-options .ui-popup-item > .ui-icon {
+  flex: none;
+}
+.role-config-options .ui-popup-item[aria-checked="true"] .ui-icon {
+  color: var(--color-accent);
+}
+.role-config-options .ui-popup-item small {
+  display: block;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  margin-top: 2px;
+}
+.role-config-portal
+  .ui-popup-item:focus:not(:focus-visible, :hover, [aria-expanded="true"]) {
+  background: transparent;
+}
+.role-config-panel:has(+ .role-config-options[data-compact="true"]) {
+  opacity: 0;
+  pointer-events: none;
+}
+.role-config-options[data-compact="true"] {
+  width: min(312px, calc(100vw - 20px));
+  max-width: calc(100vw - 20px);
+}
+.composer-tool[data-role-config] .composer-role-name,
+.composer-tool[data-role-config] .selected-role-tool {
+  flex-shrink: 0;
+}
+@container (max-width:500px) {
+  .composer-tool[data-role-config] .selected-role-model {
+    display: none;
+  }
+  .composer-tool[data-role-config] .selected-role-tool {
+    flex-shrink: 1;
+  }
+}
+.experts-popover.expert-roster:has([data-role-config="member"]) {
+  width: min(352px, calc(100vw - 28px));
+}
+.member-role-tool[data-role-config] .selected-role-tool {
+  flex: none;
+  max-width: 60%;
+}
+@container composer-footer (max-width: 350px) {
+  .composer-tool[data-role-config] .composer-role-name,
+  .composer-tool[data-role-config] .tool-separator,
+  .composer-tool[data-role-config] .coordinator-label {
+    display: none;
+  }
+}

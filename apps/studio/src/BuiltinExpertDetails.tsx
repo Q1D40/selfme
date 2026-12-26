@@ -11,10 +11,12 @@ import { useT, useLocale } from "./localization.tsx";
 export function BuiltinExpertDetails({
   role,
   bindingSaved,
+  toolLabel,
   toolPicker,
 }: {
   role: AgentRole;
   bindingSaved: boolean;
+  toolLabel: string;
   toolPicker: ReactNode;
 }) {
   const locale = useLocale();
@@ -42,7 +44,7 @@ export function BuiltinExpertDetails({
       </details>
       <div className="expert-profile-tools role-editor-tool">
         <span className="expert-cli-label">
-          <span className="ui-label">{tr("执行 CLI")}</span>
+          <span className="ui-label">{toolLabel}</span>
           {bindingSaved && (
             <span className="expert-save-status" role="status">
               <DesignIcon name="check" />

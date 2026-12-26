@@ -1,6 +1,7 @@
 import {
   addressedExpertIds,
   conversationExpertRole,
+  copyRoleTuning,
   expertIdsForDefinition,
   filterExpertMembers,
   getJoinedExpert,
@@ -9,6 +10,7 @@ import {
   type ExpertMembers,
   type ExpertRoster,
   type MessageAddress,
+  type RoleTuning,
 } from "./agent-roles.ts";
 import type { HarnessAgent } from "./collaboration.ts";
 import {
@@ -35,7 +37,46 @@ import type { AppLocale } from "./language.ts";
 import type { AgentToolId } from "./ui-services.ts";
 
 export type ExpertRoutingScope = ExpertRoster &
-  Pick<Conversation, "expertToolOverrides">;
+  Pick<
+    Conversation,
+    | "expertToolOverrides"
+    | "expertModelOverrides"
+    | "expertTuningOverrides"
+    | "toolOverride"
+    | "modelOverride"
+    | "tuningOverride"
+  >;
+
+/** Update the CLI and its options atomically, including resetting a former pin. */
+export function updateExpertBindings(
+  roster: ExpertRoutingScope,
+  tools: Record<string, AgentToolId | "inherit">,
+  models?: Record<string, string>,
+  tunings?: Record<string, RoleTuning>,
+) {
+  const expertToolOverrides = { ...roster.expertToolOverrides };
+  const expertModelOverrides = { ...roster.expertModelOverrides };
+  const expertTuningOverrides = { ...roster.expertTuningOverrides };
+  for (const [id, tool] of Object.entries(tools)) {
+    if (tool === "inherit") delete expertToolOverrides[id];
+    else expertToolOverrides[id] = tool;
+    if (tool !== "inherit" && models?.[id])
+      expertModelOverrides[id] = models[id];
+    else delete expertModelOverrides[id];
+    const tuning = tool !== "inherit" && copyRoleTuning(tunings?.[id]);
+    if (tuning) expertTuningOverrides[id] = tuning;
+    else delete expertTuningOverrides[id];
+  }
+  return {
+    expertToolOverrides,
+    expertModelOverrides: Object.keys(expertModelOverrides).length
+      ? expertModelOverrides
+      : undefined,
+    expertTuningOverrides: Object.keys(expertTuningOverrides).length
+      ? expertTuningOverrides
+      : undefined,
+  };
+}
 
 export function routeExpertMessage(
   roles: AgentRoles,
@@ -44,20 +85,41 @@ export function routeExpertMessage(
   assistantTool: AgentToolId,
 ): MessageRoleRouting {
   const experts = joinedConversationExperts(roster, roles.experts);
-  const expertTools = Object.fromEntries(
-    experts.map((role) => [
-      role.id,
-      conversationExpertRole(roles, preferred, role, roster.expertToolOverrides)
-        .toolId,
-    ]),
-  );
+  const assistant =
+    assistantTool !== (roster.toolOverride ?? preferred)
+      ? undefined
+      : roster.toolOverride
+        ? { model: roster.modelOverride, tuning: roster.tuningOverride }
+        : roles.assistant;
+  const assistantTuning = copyRoleTuning(assistant?.tuning);
+  const expertTools: Record<string, AgentToolId> = {};
+  const expertModels: Record<string, string> = {};
+  const expertTunings: Record<string, RoleTuning> = {};
+  for (const expert of experts) {
+    const role = conversationExpertRole(
+      roles,
+      preferred,
+      expert,
+      roster.expertToolOverrides,
+      undefined,
+      roster.expertModelOverrides,
+      roster.expertTuningOverrides,
+    );
+    expertTools[role.id] = role.toolId;
+    if (role.model) expertModels[role.id] = role.model;
+    if (role.tuning) expertTunings[role.id] = role.tuning;
+  }
   const expertMembers = filterExpertMembers(
     roster.expertMembers,
     experts.map((role) => role.id),
   );
   return {
     assistantTool,
+    ...(assistant?.model && { assistantModel: assistant.model }),
+    ...(assistantTuning && { assistantTuning }),
     expertTools,
+    ...(Object.keys(expertModels).length ? { expertModels } : {}),
+    ...(Object.keys(expertTunings).length ? { expertTunings } : {}),
     ...(expertMembers ? { expertMembers } : {}),
   };
 }
@@ -123,16 +185,17 @@ export function resolveRoutedExpert(
   routing?: MessageRoleRouting,
 ) {
   const current = getJoinedExpert(roles, roster, id);
-  const member =
-    routing && Object.hasOwn(routing.expertTools, id)
-      ? routing.expertMembers?.[id]
-      : current.member;
+  const frozen =
+    routing && Object.hasOwn(routing.expertTools, id) ? routing : undefined;
+  const member = frozen ? frozen.expertMembers?.[id] : current.member;
   return conversationExpertRole(
     roles,
     preferred,
     { ...current, member },
-    routing?.expertTools ?? roster.expertToolOverrides,
+    frozen?.expertTools ?? roster.expertToolOverrides,
     routing?.executionLocale,
+    frozen ? frozen.expertModels : roster.expertModelOverrides,
+    frozen ? frozen.expertTunings : roster.expertTuningOverrides,
   );
 }
 
@@ -158,12 +221,13 @@ export function withoutExpertMembers(
   const expertIds = (conversation.expertIds ?? []).filter(
     (id) => !ids.includes(id),
   );
-  const expertToolOverrides = { ...conversation.expertToolOverrides };
-  for (const id of ids) delete expertToolOverrides[id];
   return {
     ...conversation,
     expertIds,
-    expertToolOverrides,
+    ...updateExpertBindings(
+      conversation,
+      Object.fromEntries(ids.map((id) => [id, "inherit" as const])),
+    ),
     expertMembers: filterExpertMembers(conversation.expertMembers, expertIds),
     workbenchInvitedExperts: conversation.workbenchInvitedExperts?.filter(
       (id) => !ids.includes(id),

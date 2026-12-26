@@ -40,7 +40,7 @@ async function until(fn: () => unknown) {
     await new Promise((r) => setTimeout(r, 10));
   }
 }
-async function setup() {
+async function setup(Connection = GrokConnection) {
   const root = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "selfme-grok-test-")),
   );
@@ -51,7 +51,7 @@ async function setup() {
       store,
       connection: (exe, args, cwd) => {
         launches.push({ cwd, args });
-        return new GrokConnection(
+        return new Connection(
           exe,
           [
             fixture,
@@ -111,6 +111,84 @@ test("grok resolves an explicitly selected model in an isolated metadata session
     await f.close();
   }
 });
+test("Grok lists only executable effort choices on the active model and uses other models' own metadata", async () => {
+  let configOnly = false;
+  class CatalogConnection extends GrokConnection {
+    override async request<T>(
+      method: string,
+      params: unknown,
+      timeout?: number,
+    ) {
+      const result = await super.request<T>(method, params, timeout);
+      if (method === "session/new") {
+        const session = result as {
+          configOptions: Array<{
+            category: string;
+            options: Record<string, unknown>[];
+          }>;
+          models: {
+            availableModels: Array<{ _meta: Record<string, unknown> }>;
+          };
+        };
+        // The generic catalog advertises four levels, the session permits two.
+        // ACP select options can be flat or grouped.
+        const options = session.configOptions;
+        const effort = options.find((o) => o.category === "thought_level")!;
+        effort.options = [
+          {
+            group: "available",
+            name: "Available",
+            options: [{ value: "low" }, { value: "high" }, { value: "high" }],
+          },
+        ];
+        session.models.availableModels[1]._meta.reasoningEfforts = [
+          "high",
+          { value: "low" },
+          { id: "high" },
+        ];
+        if (configOnly) {
+          session.configOptions = options.filter((o) => o !== effort);
+          const model = options.find((o) => o.category === "model")!;
+          model.options.forEach((entry, index) => {
+            entry._meta = session.models.availableModels[index]._meta;
+          });
+          session.models.availableModels = [];
+        }
+      }
+      return result;
+    }
+  }
+  const f = await setup(CatalogConnection);
+  try {
+    const choices = async () => {
+      const catalog = await f.client.request<any>("model/list", {});
+      return catalog.data.map((m: any) =>
+        m.supportedReasoningEfforts?.map((e: any) => e.reasoningEffort),
+      );
+    };
+    assert.deepEqual(await choices(), [
+      ["low", "high"],
+      ["high", "low"],
+    ]);
+    const thread = await f.client.request<any>("thread/start", {
+      cwd: f.root,
+      config: { model_reasoning_effort: "low" },
+    });
+    assert.equal(thread.reasoningEffort, "low");
+    await assert.rejects(
+      f.client.request("thread/start", {
+        cwd: f.root,
+        config: { model_reasoning_effort: "xhigh" },
+      }),
+      /未声明支持所选推理强度/,
+    );
+    configOnly = true;
+    assert.deepEqual(await choices(), [undefined, ["high", "low"]]);
+    assert.equal(f.ended(), 0);
+  } finally {
+    await f.close();
+  }
+});
 test("Grok preserves the native catalogue, efforts and session identity across a unified CLI upgrade", async () => {
   const f = await setup();
   let next: GrokClient | undefined;
@@ -121,15 +199,20 @@ test("Grok preserves the native catalogue, efforts and session identity across a
       [4, 2],
     );
     assert.ok(catalog.data.every((m: any) => m.supportsSpeed === false));
-    const { thread, model } = await f.client.request<any>("thread/start", {
-      cwd: f.root,
-      model: "grok-fixture-flash",
-      config: { model_reasoning_effort: "low" },
-    });
+    const { thread, model, reasoningEffort } = await f.client.request<any>(
+      "thread/start",
+      {
+        cwd: f.root,
+        model: "grok-fixture-flash",
+        config: { model_reasoning_effort: "high" },
+      },
+    );
     assert.equal(nativeThreadTool(thread.id), "grok");
     assert.equal(model, "grok-fixture-flash");
+    assert.equal(reasoningEffort, "high");
     await f.client.request("turn/start", {
       threadId: thread.id,
+      effort: "low",
       input: [{ type: "text", text: "hello" }],
     });
     await until(() => f.ended() === 1);
@@ -370,34 +453,32 @@ test("Grok Runtime preserves the selected model, file diffs, artifacts and indep
   });
   try {
     await runtime.connect("grok");
+    await runtime.command({ type: "tool.select", id: "grok" });
     await runtime.command({
-      type: "tool.defaults",
-      id: "grok",
-      defaults: {
+      type: "role.save",
+      expectedRevision: f.store.agentRoles().revision,
+      role: {
+        ...f.store.agentRoles().assistant,
+        tool: "grok",
         model: "grok-fixture-flash",
-        effort: "low",
-        speed: "inherit",
+        tuning: { effort: "low" },
       },
     });
     assert.throws(
       () =>
-        runtime.grokToolSettings.save({
-          model: "grok-fixture-flash",
+        runtime.grokToolSettings.validateSelection("grok-fixture-flash", {
           effort: "xhigh",
-          speed: "inherit",
         }),
       /未声明/,
     );
     assert.throws(
       () =>
-        runtime.grokToolSettings.save({
-          model: "grok-fixture-flash",
+        runtime.grokToolSettings.validateSelection("grok-fixture-flash", {
           effort: "low",
           speed: "priority",
         }),
       /未声明/,
     );
-    await runtime.command({ type: "tool.select", id: "grok" });
     const started = await runtime.command({
       type: "conversation.start",
       commandId: randomUUID(),

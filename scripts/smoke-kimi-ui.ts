@@ -103,7 +103,7 @@ async function openKimi() {
   await clickText("#secondary-sidebar button", "AI 工具");
   await wait("document.querySelectorAll('.developer-tool-entry').length===8");
   await click('.developer-tool-entry[aria-label^="Kimi Code，"]');
-  await wait("!!document.querySelector('.tool-model-settings')");
+  await wait("!!document.querySelector('.developer-tool-form')");
 }
 async function stop() {
   bridge?.close();
@@ -211,23 +211,19 @@ try {
   checked(
     "installed/local CLI detection, version and native catalogue reach the real renderer through IPC",
   );
-  if (!nativeMetadata) {
-    await click('.tool-model-settings .ui-select[aria-label^="模型，"]');
-    await clickText('[role="option"]', "Kimi Fixture Pro");
-    await click('.tool-model-settings .ui-select[aria-label^="思考模式，"]');
-    await clickText('[role="option"]', "关闭");
-    assert.equal(
-      await evaluate("window.selfme.toolSettings.read('kimi').defaults.effort"),
-      "off",
-    );
-  }
   assert.ok(
     await evaluate(
       "window.selfme.toolSettings.read('kimi').models.every(m=>!m.speeds?.length)",
     ),
   );
   await capture("kimi-settings");
-  await selectAssistantTool("kimi", click, evaluate, wait);
+  await selectAssistantTool(
+    "kimi",
+    click,
+    evaluate,
+    wait,
+    nativeMetadata ? undefined : { model: "kimi-fixture-pro", effort: "off" },
+  );
   await wait(
     "document.querySelector('.composer-tool').textContent.includes('Kimi Code')",
   );
@@ -372,8 +368,8 @@ try {
     assert.equal(restored.threadId, run.threadId);
     await openKimi();
     assert.equal(
-      await evaluate("window.selfme.toolSettings.read('kimi').defaults.effort"),
-      nativeMetadata ? "inherit" : "off",
+      (await snapshot()).agentRoles!.assistant.tuning?.effort,
+      nativeMetadata ? undefined : "off",
     );
     checked(
       "reopening preserves configuration, the exact native session ID and completed public history",

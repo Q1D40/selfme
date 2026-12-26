@@ -16,6 +16,9 @@ import {
 } from "../../../packages/contracts/src/permission-modes.ts";
 import {
   agentRoleIdSchema,
+  roleModelSchema,
+  roleTuningSchema,
+  type RoleTuning,
   expertMembersSchema,
   filterExpertMembers,
   roleMentionSchema,
@@ -59,6 +62,10 @@ export type ConversationDraft = {
   expertMembers?: ExpertMembers;
   expertRoleId?: string;
   toolOverride?: AgentToolId;
+  modelOverride?: string;
+  tuningOverride?: RoleTuning;
+  expertTuningOverrides?: Record<string, RoleTuning>;
+  expertModelOverrides?: Record<string, string>;
   expertToolOverrides?: Record<string, AgentToolId>;
   roleMentions?: RoleMention[];
   invitedExpertIds?: string[];
@@ -189,8 +196,8 @@ export function assignDraftProject(
   };
 }
 
-export function draftExpertTools(
-  tools: Record<string, AgentToolId> | undefined,
+export function draftExpertTools<T>(
+  tools: Record<string, T> | undefined,
   members: Iterable<string>,
 ) {
   const allowed = new Set(members);
@@ -255,6 +262,28 @@ function draftValue(value: unknown): ConversationDraft | null {
         )
       : [],
   );
+  const model = roleModelSchema.safeParse(record.modelOverride);
+  const tuning = roleTuningSchema.safeParse(record.tuningOverride);
+  const expertTuningOverrides = Object.fromEntries(
+    Object.keys(expertToolOverrides).flatMap((id) => {
+      const value = roleTuningSchema.safeParse(
+        (record.expertTuningOverrides as Record<string, unknown> | undefined)?.[
+          id
+        ],
+      );
+      return value.success ? [[id, value.data]] : [];
+    }),
+  );
+  const expertModelOverrides = Object.fromEntries(
+    Object.keys(expertToolOverrides).flatMap((id) => {
+      const value = roleModelSchema.safeParse(
+        (record.expertModelOverrides as Record<string, unknown> | undefined)?.[
+          id
+        ],
+      );
+      return value.success ? [[id, value.data]] : [];
+    }),
+  );
   return {
     text: record.text,
     ...(materials.success && materials.data.length
@@ -278,9 +307,17 @@ function draftValue(value: unknown): ConversationDraft | null {
       : {}),
     ...(typeof record.toolOverride === "string" &&
     isAgentToolId(record.toolOverride)
-      ? { toolOverride: record.toolOverride }
+      ? {
+          toolOverride: record.toolOverride,
+          ...(model.success && { modelOverride: model.data }),
+          ...(tuning.success && { tuningOverride: tuning.data }),
+        }
       : {}),
     ...(Object.keys(expertToolOverrides).length ? { expertToolOverrides } : {}),
+    ...(Object.keys(expertTuningOverrides).length && { expertTuningOverrides }),
+    ...(Object.keys(expertModelOverrides).length
+      ? { expertModelOverrides }
+      : {}),
     ...(submission ? { submission } : {}),
     ...(outlineContext.success ? { outlineContext: outlineContext.data } : {}),
     ...(discussionFocus.success

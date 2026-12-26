@@ -17,7 +17,10 @@ import { pathToFileURL } from "node:url";
 import path from "node:path";
 import os from "node:os";
 import { DevTools } from "./ui-devtools.ts";
-import { selectAssistantTool } from "./ui-role-settings.ts";
+import {
+  selectAssistantTool,
+  pinExpertsBeforeRestart,
+} from "./ui-role-settings.ts";
 import { Store } from "../packages/engine/src/store.ts";
 import { findMiniMax } from "../packages/engine/src/minimax/executable.ts";
 import type {
@@ -109,7 +112,7 @@ async function openMiniMax() {
   await clickText("#secondary-sidebar button", "AI 工具");
   await wait("document.querySelectorAll('.developer-tool-entry').length===8");
   await click('.developer-tool-entry[aria-label^="MiniMax Code，"]');
-  await wait("!!document.querySelector('.tool-model-settings')");
+  await wait("!!document.querySelector('.developer-tool-form')");
 }
 async function stop() {
   bridge?.close();
@@ -217,25 +220,21 @@ try {
   checked(
     "installed/local CLI detection, version and native catalogue reach the real renderer through IPC",
   );
-  if (!nativeMetadata) {
-    await click('.tool-model-settings .ui-select[aria-label^="模型，"]');
-    await clickText('[role="option"]', "MiniMax Fixture Pro");
-    await click('.tool-model-settings .ui-select[aria-label^="推理强度，"]');
-    await clickText('[role="option"]', "max");
-    assert.equal(
-      await evaluate(
-        "window.selfme.toolSettings.read('minimax').defaults.effort",
-      ),
-      "max",
-    );
-  }
   assert.ok(
     await evaluate(
       "window.selfme.toolSettings.read('minimax').models.every(m=>!m.speeds?.length)",
     ),
   );
   await capture("minimax-settings");
-  await selectAssistantTool("minimax", click, evaluate, wait);
+  await selectAssistantTool(
+    "minimax",
+    click,
+    evaluate,
+    wait,
+    nativeMetadata
+      ? undefined
+      : { model: "m:fixture:pro:v:thinking", effort: "max" },
+  );
   await wait(
     "document.querySelector('.composer-tool').textContent.includes('MiniMax Code')",
   );
@@ -412,6 +411,7 @@ try {
       );
     }
 
+    const assertRestored = await pinExpertsBeforeRestart(command);
     await stop();
     // The regression affected saved tools that were not the startup selection.
     // Only this script's isolated database is touched, with the app stopped.
@@ -424,17 +424,21 @@ try {
     assert.equal(restored.status, "completed");
     assert.equal(restored.threadId, run.threadId);
     await openMiniMax();
+    assertRestored(await snapshot());
     assert.equal(
-      await evaluate(
-        "window.selfme.toolSettings.read('minimax').defaults.effort",
-      ),
-      nativeMetadata ? "inherit" : "max",
+      restored.configuration?.effective.effort,
+      run.configuration?.effective.effort,
+    );
+    assert.equal(
+      restored.configuration?.effective.model,
+      run.configuration?.effective.model,
     );
     checked(
       "reopening preserves configuration, the exact native session ID and completed public history",
     );
   }
   if (nativeMetadata && !nativeTask) {
+    const assertRestored = await pinExpertsBeforeRestart(command);
     await stop();
     const reopenedStore = new Store(path.join(data, "selfme.sqlite"));
     reopenedStore.putPreference("agent.default", "codex");
@@ -448,6 +452,7 @@ try {
     );
     assert.equal(restored.mode, automaticDetection ? "auto" : "manual");
     assert.ok(restored.models.length);
+    assertRestored(await snapshot());
     checked(
       "an installed nonselected CLI restores through saved detection mode after reopening, without a model task",
     );

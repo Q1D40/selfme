@@ -21,6 +21,7 @@ import {
 } from "../packages/engine/src/minimax/executable.ts";
 import { Store } from "../packages/engine/src/store.ts";
 import { Runtime } from "../packages/engine/src/runtime.ts";
+import { ToolSettingsService } from "../packages/engine/src/tool-settings.ts";
 import {
   CodexRPC,
   UncertainCodexRequest,
@@ -152,11 +153,19 @@ test("MiniMax keeps opaque provider/model/variant identities and per-model effor
         "sandbox_workspace_write.writable_roots": [path.join(f.root, "other")],
       },
     };
-    const { thread } = await f.client.request<any>("thread/start", params);
+    const { thread, reasoningEffort } = await f.client.request<any>(
+      "thread/start",
+      {
+        ...params,
+        config: { ...params.config, model_reasoning_effort: "low" },
+      },
+    );
+    assert.equal(reasoningEffort, "low");
     assert.equal(nativeThreadTool(thread.id), "minimax");
     assert.match(thread.id, /^minimax:mvs_[a-f0-9]{32}$/);
     await f.client.request("turn/start", {
       threadId: thread.id,
+      effort: "max",
       input: [{ type: "text", text: "hello" }],
     });
     await until(() => f.ended() === 1);
@@ -559,34 +568,32 @@ test("MiniMax Runtime preserves the selected model, file diffs, artifacts and in
   });
   try {
     await runtime.connect("minimax");
+    await runtime.command({ type: "tool.select", id: "minimax" });
     await runtime.command({
-      type: "tool.defaults",
-      id: "minimax",
-      defaults: {
+      type: "role.save",
+      expectedRevision: f.store.agentRoles().revision,
+      role: {
+        ...f.store.agentRoles().assistant,
+        tool: "minimax",
         model: MODEL,
-        effort: "max",
-        speed: "inherit",
+        tuning: { effort: "max" },
       },
     });
     assert.throws(
       () =>
-        runtime.minimaxToolSettings.save({
-          model: MODEL,
+        runtime.minimaxToolSettings.validateSelection(MODEL, {
           effort: "ultra",
-          speed: "inherit",
         }),
       /未声明/,
     );
     assert.throws(
       () =>
-        runtime.minimaxToolSettings.save({
-          model: MODEL,
+        runtime.minimaxToolSettings.validateSelection(MODEL, {
           effort: "max",
           speed: "priority",
         }),
       /未声明/,
     );
-    await runtime.command({ type: "tool.select", id: "minimax" });
     const started = await runtime.command({
       type: "conversation.start",
       commandId: randomUUID(),
@@ -668,6 +675,15 @@ test("MiniMax rejected catalog variants cannot erase usable models or inherit an
     const catalog = await f.client.request<any>("model/list", {});
     assert.equal(catalog.data.length, 4);
     assert.equal(catalog.data[3].supportedReasoningEfforts, undefined);
+    assert.equal(catalog.data[3].hidden, true);
+    const settings = new ToolSettingsService(f.store, () => {}, "minimax");
+    await settings.refresh(f.client);
+    assert.deepEqual(
+      settings.read().models.map((m) => m.value),
+      catalog.data.slice(0, 3).map((m: { model: string }) => m.model),
+    );
+    assert.throws(() => settings.forRole(catalog.data[3].model), /未列出/);
+    assert.equal(settings.forRole(FLASH).model, FLASH);
     assert.equal(
       (await f.client.request<any>("config/read", {})).config.model,
       MODEL,

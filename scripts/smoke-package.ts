@@ -415,6 +415,27 @@ async function finishPrivateWorkbench(runId: string) {
   }
 }
 
+async function configureWorkbenchAssistant() {
+  // Keep this preference in the isolated QA store.
+  const state = await current();
+  const config = state.toolSettings?.codex;
+  const model = config?.models.find(
+    (entry) => entry.value === config.effective?.model,
+  );
+  if (!model?.efforts?.some((option) => option.value === "low")) return;
+  assert.equal(state.selectedTool, "codex");
+  assert.ok(state.agentRoles);
+  await command({
+    type: "role.save",
+    expectedRevision: state.agentRoles.revision,
+    role: {
+      ...state.agentRoles.assistant,
+      tool: "codex",
+      tuning: { effort: "low" },
+    },
+  });
+}
+
 async function startWorkbenchSample(
   id: string,
   name: string,
@@ -424,16 +445,7 @@ async function startWorkbenchSample(
 ) {
   const preset = builtinWorkbenches.find((workbench) => workbench.id === id);
   assert.ok(preset && "workflow" in preset);
-  const config = (await current()).toolSettings?.codex;
-  const model = config?.models.find(
-    (entry) => entry.value === config.effective?.model,
-  );
-  if (model?.efforts?.some((option) => option.value === "low"))
-    await command({
-      type: "tool.defaults",
-      id: "codex",
-      defaults: { model: "inherit", effort: "low", speed: "inherit" },
-    });
+  await configureWorkbenchAssistant();
   projectId = (
     await command({
       type: "project.create",
@@ -1118,18 +1130,7 @@ try {
     const preset = builtinWorkbenches.find(
       (w) => w.id === "competitive-research",
     )!;
-    const configuration = (await current()).toolSettings?.codex;
-    const model = configuration?.models.find(
-      (entry) => entry.value === configuration.effective?.model,
-    );
-    if (model?.efforts?.some((option) => option.value === "low")) {
-      // Keep this preference in the isolated QA store.
-      await command({
-        type: "tool.defaults",
-        id: "codex",
-        defaults: { model: "inherit", effort: "low", speed: "inherit" },
-      });
-    }
+    await configureWorkbenchAssistant();
     projectId = (
       await command({
         type: "project.create",

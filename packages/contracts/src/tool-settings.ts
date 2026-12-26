@@ -60,13 +60,6 @@ export const toolSettingsCommandSchemas = [
       id: z.string().min(1).max(80),
     })
     .strict(),
-  z
-    .object({
-      type: z.literal("tool.defaults"),
-      id: z.string().min(1).max(80),
-      defaults: toolDefaultsSchema,
-    })
-    .strict(),
 ] as const;
 export {
   inheritedToolDefaults,

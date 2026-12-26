@@ -96,7 +96,7 @@ for (const platform of ["darwin", "win32"] as const) {
           clearGuide() {},
         },
         "zh-CN",
-        { speed: "fast", guidance: "" },
+        { speed: "fast" },
       );
       try {
         const result = await agent.run(

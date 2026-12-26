@@ -139,11 +139,9 @@ export function CatalogUsageNotice({
           "新流程在下次选用工作台时生效。已有对话的技能和专家仍按各自的设置更新。",
         )
       : kind === "expert"
-        ? tr(
-            usage.toolOnly
-              ? "下次分配任务时使用新设置。对话中单独指定的 CLI 保持不变。"
-              : "下次调用时使用新设置。对话中单独设置的名称和 CLI 保持不变。",
-          )
+        ? locale === "en"
+          ? "Changes apply to the next task. Names and settings chosen for individual chats stay the same."
+          : "下次分配任务时使用新设置。对话中单独设置的名称和执行配置保持不变。"
         : kind === "plugin"
           ? tr("下次使用时按新的插件配置执行。调整技能引用会保留原技能。")
           : tr("下次读取时使用更新后的技能，已读取的内容保持不变。");

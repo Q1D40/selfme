@@ -260,10 +260,13 @@ export type AwakenTrace = z.infer<typeof awakenTrace>;
 export const awakenPreferences = z
   .object({
     speed: z.enum(["deliberate", "balanced", "fast"]),
-    guidance: z.string().max(600),
   })
   .strict();
 export type AwakenPreferences = z.infer<typeof awakenPreferences>;
+// Keep the pace from older local settings, stripping retired fields before IPC.
+export const storedAwakenPreferences = z
+  .object(awakenPreferences.shape)
+  .catch({ speed: "balanced" });
 export const awakenShortcutChoice = z.enum(["off", "space", "f8"]);
 export type AwakenShortcutChoice = z.infer<typeof awakenShortcutChoice>;
 // The same revision may be read ahead of the speech boundary. Only a

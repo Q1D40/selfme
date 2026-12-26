@@ -402,7 +402,6 @@ test("A focused draft gets an independent short review on both transports", asyn
     },
     checkVisibleDraft: true,
     recent: ["never-pass-the-answer"],
-    guidance: "old-guidance",
   };
   const d = await r.p.plan(check, signal);
   assert.equal(d.kind, "sendChat");
@@ -414,7 +413,7 @@ test("A focused draft gets an independent short review on both transports", asyn
   assert.doesNotMatch(JSON.stringify(request.input), /private-step/);
   assert.doesNotMatch(
     JSON.stringify(request),
-    /never-pass-the-answer|old-guidance|resp_1|设计组/,
+    /never-pass-the-answer|resp_1|设计组/,
   );
   const fallback = await decide("synthetic", check, signal, async (_, init) => {
     const body = JSON.parse(String(init?.body));

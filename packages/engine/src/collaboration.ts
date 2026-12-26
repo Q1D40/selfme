@@ -16,7 +16,7 @@ import type {
 } from "../../contracts/src/action-loop.ts";
 import type { CapabilityInvocation } from "../../contracts/src/capability-runtime.ts";
 import { expertsForTask } from "../../contracts/src/expert-membership.ts";
-import type { Run } from "../../contracts/src/contracts.ts";
+import type { Conversation, Run } from "../../contracts/src/contracts.ts";
 import type { ContextSource } from "../../contracts/src/project-context.ts";
 import {
   addressedExpertIds,
@@ -24,6 +24,8 @@ import {
   conversationExpertRole,
   expertCardSummary,
   namedExperts,
+  type AgentRoles,
+  type MemberExpert,
   roleDisplayName,
 } from "../../contracts/src/agent-roles.ts";
 import {
@@ -38,6 +40,27 @@ import { DelegationError } from "./delegation-error.ts";
 import { memorySourcePolicy, memoryStatuses } from "./project-memory.ts";
 import { referenceFields } from "./context-engineering.ts";
 import { publicReplyText } from "./public-reply.ts";
+
+// Resolve the same binding when listing available experts and dispatching them.
+// A queued expert with no pins must not pick up subsequent conversation edits.
+function taskExpertRole(
+  roles: AgentRoles,
+  preferred: AgentToolId,
+  expert: MemberExpert,
+  conversation: Conversation,
+  root: Run,
+) {
+  const frozen = Object.hasOwn(root.expertTools ?? {}, expert.id);
+  return conversationExpertRole(
+    roles,
+    preferred,
+    expert,
+    frozen ? root.expertTools : conversation.expertToolOverrides,
+    root.executionLocale,
+    frozen ? root.expertModels : conversation.expertModelOverrides,
+    frozen ? root.expertTunings : conversation.expertTuningOverrides,
+  );
+}
 
 const now = () => new Date().toISOString();
 export const agentSettled = (a: HarnessAgent) =>
@@ -303,12 +326,12 @@ export class CollaborationService {
       experts: experts.map((expert) => {
         const role =
           team?.roles.find((member) => member.id === expert.id) ??
-          conversationExpertRole(
+          taskExpertRole(
             roles,
             this.store.preferredAgentTool(),
             expert,
-            { ...conversation.expertToolOverrides, ...root.expertTools },
-            root.executionLocale,
+            conversation,
+            root,
           );
         const { id, toolId } = role;
         return {
@@ -583,12 +606,12 @@ export class CollaborationService {
         const role =
           addressed ??
           (expert &&
-            conversationExpertRole(
+            taskExpertRole(
               roles,
               this.store.preferredAgentTool(),
               expert,
-              { ...conversation.expertToolOverrides, ...root.expertTools },
-              root.executionLocale,
+              conversation,
+              root,
             ));
         if (addressed && parent.relation === "root" && !t.resultKind)
           throw new DelegationError(
@@ -1050,6 +1073,13 @@ export class CollaborationService {
         nativeThreadTool(parent.threadId),
       toolId = a.role?.toolId ?? parentTool,
       stamp = now();
+    // A named expert resolves its own model, even on the same CLI. Only
+    // unnamed subtasks inherit settings, never the parent's model receipt.
+    const inherited =
+      !a.role && toolId === parentTool
+        ? structuredClone(parent.configuration)
+        : undefined;
+    if (inherited) delete inherited.reportedModel;
     const run: Run = {
       executionLocale: root.executionLocale,
       id: a.executionRunId,
@@ -1060,10 +1090,7 @@ export class CollaborationService {
       executionEpoch: root.executionEpoch,
       toolId,
       ...(a.role ? { role: a.role } : {}),
-      configuration:
-        toolId === parentTool
-          ? structuredClone(parent.configuration)
-          : undefined,
+      configuration: inherited,
       permissionSnapshot: structuredClone(
         parent.permissionSnapshot ?? root.permissionSnapshot,
       ),

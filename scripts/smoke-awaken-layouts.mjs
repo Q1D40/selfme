@@ -179,10 +179,7 @@ app.whenReady().then(async ()=>{
           };
         },
       };
-      const agent = new AwakenVisual(io, "zh-CN", {
-        speed: "fast",
-        guidance: "",
-      });
+      const agent = new AwakenVisual(io, "zh-CN", { speed: "fast" });
       try {
         const result = await agent.run(randomUUID(), query, false);
         const actual = await page.evaluate(() => window.hits);

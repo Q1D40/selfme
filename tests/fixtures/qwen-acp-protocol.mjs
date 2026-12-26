@@ -55,6 +55,14 @@ const configOptions = (s) => [
     options: models(s).availableModels.map((m) => ({
       value: m.modelId,
       name: m.name,
+      ...(process.argv.includes("--fixture-options-only")
+        ? {
+            _meta: {
+              supportsReasoningEffort: m.modelId === s.model,
+              reasoningEfforts: ["undeclared"],
+            },
+          }
+        : {}),
     })),
   },
   {
@@ -568,7 +576,9 @@ async function handle(method, p) {
           "dontAsk",
         ].map((id) => ({ id, name: id })),
       },
-      models: models(s),
+      ...(process.argv.includes("--fixture-options-only")
+        ? {}
+        : { models: models(s) }),
       configOptions: configOptions(s),
     };
   }

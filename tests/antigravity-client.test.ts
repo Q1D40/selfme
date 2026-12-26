@@ -250,13 +250,71 @@ test("Antigravity resolves an explicitly selected model in an isolated metadata 
         model: "antigravity-fixture-flash",
       }),
     ]);
-    assert.ok(catalog.data.length > 1);
+    assert.deepEqual(
+      catalog.data.map((m: any) =>
+        m.supportedReasoningEfforts?.map((e: any) => e.reasoningEffort),
+      ),
+      [["low", "high"], undefined],
+    );
     assert.equal(selected.config.model, "antigravity-fixture-flash");
     const nativeDefault = await f.client.request<any>("config/read", {
       cwd: f.root,
     });
     assert.notEqual(nativeDefault.config.model, selected.config.model);
     assert.ok(!f.notifications.some((n) => n.method === "turn/started"));
+  } finally {
+    await f.close();
+  }
+});
+test("Antigravity reads only explicit per-model capabilities without selecting models, and maps standard speed", async () => {
+  const f = await setup(["--fixture-model-metadata"]);
+  try {
+    const catalog = await f.client.request<any>("model/list", {});
+    const original = catalog.data.find((m: any) => m.isDefault);
+    const flash = catalog.data.find((m: any) => m.model.endsWith("-flash"));
+    assert.equal(original.model, "antigravity-fixture-pro");
+    await assert.rejects(access(path.join(f.root, "native", "config-write")), {
+      code: "ENOENT",
+    });
+    assert.equal(flash.supportsSpeed, false);
+    assert.equal(
+      catalog.data.find((m: any) => m.model === "plain")
+        .supportedReasoningEfforts,
+      undefined,
+    );
+    assert.equal(
+      catalog.data.find((m: any) => m.model === "unavailable")
+        .supportedReasoningEfforts,
+      undefined,
+    );
+    assert.deepEqual(
+      flash.supportedReasoningEfforts.map((e: any) => e.reasoningEffort),
+      ["low", "medium", "high"],
+    );
+    assert.deepEqual(
+      original.serviceTiers.map((t: any) => t.id),
+      ["default", "fast"],
+    );
+    const native = await f.client.request<any>("config/read", {});
+    assert.equal(native.config.model, original.model);
+    const { thread } = await f.client.request<any>("thread/start", {
+      cwd: f.root,
+      model: original.model,
+      serviceTier: "fast",
+    });
+    const fast = await f.client.request<any>("thread/read", {
+      threadId: thread.id,
+    });
+    assert.equal(fast.serviceTier, "fast");
+    const resumed = await f.client.request<any>("thread/resume", {
+      cwd: f.root,
+      threadId: thread.id,
+      model: original.model,
+      serviceTier: "default",
+    });
+    assert.equal(resumed.serviceTier, "default");
+    assert.ok(!f.notifications.some((n) => n.method === "turn/started"));
+    assert.equal(f.requests.length, 0);
   } finally {
     await f.close();
   }
@@ -279,6 +337,7 @@ test("Antigravity ACP preserves legacy native model catalog, explicit selection,
     }>("thread/start", {
       cwd: f.root,
       model: "antigravity-fixture-flash",
+      config: { model_reasoning_effort: "low" },
       nativePermissionMode: "default",
     });
     assert.equal(nativeThreadTool(started.thread.id), "antigravity");
@@ -286,19 +345,18 @@ test("Antigravity ACP preserves legacy native model catalog, explicit selection,
     await f.client.request("turn/start", {
       threadId: started.thread.id,
       nativePermissionMode: "yolo",
+      effort: "medium",
       input: [{ type: "text", text: "hello" }],
     });
     await until(() =>
       f.notifications.some((n) => n.method === "turn/completed"),
     );
-    assert.equal(
-      (
-        await f.client.request<{ nativeMode: string }>("thread/read", {
-          threadId: started.thread.id,
-        })
-      ).nativeMode,
-      "yolo",
-    );
+    const active = await f.client.request<{
+      nativeMode: string;
+      reasoningEffort: string;
+    }>("thread/read", { threadId: started.thread.id });
+    assert.equal(active.nativeMode, "yolo");
+    assert.equal(active.reasoningEffort, "medium");
     await f.client.close();
     second = f.factory();
     await second.connect();
@@ -522,32 +580,31 @@ test("Antigravity tool settings persist and a real ACP run uses the captured mod
     await runtime.connect("antigravity");
     assert.throws(
       () =>
-        runtime.antigravityToolSettings.save({
-          model: "antigravity-fixture-pro",
-          effort: "max",
-          speed: "inherit",
-        }),
+        runtime.antigravityToolSettings.validateSelection(
+          "antigravity-fixture-pro",
+          { effort: "max" },
+        ),
       /未声明/,
     );
     assert.throws(
       () =>
-        runtime.antigravityToolSettings.save({
-          model: "antigravity-fixture-pro",
-          effort: "inherit",
-          speed: "priority",
-        }),
+        runtime.antigravityToolSettings.validateSelection(
+          "antigravity-fixture-pro",
+          { speed: "priority" },
+        ),
       /未声明/,
     );
+    await runtime.command({ type: "tool.select", id: "antigravity" });
     await runtime.command({
-      type: "tool.defaults",
-      id: "antigravity",
-      defaults: {
+      type: "role.save",
+      expectedRevision: f.store.agentRoles().revision,
+      role: {
+        ...f.store.agentRoles().assistant,
+        tool: "antigravity",
         model: "antigravity-fixture-flash",
-        effort: "inherit",
-        speed: "inherit",
+        tuning: undefined,
       },
     });
-    await runtime.command({ type: "tool.select", id: "antigravity" });
     const result = await runtime.command({
       type: "conversation.start",
       commandId: randomUUID(),
@@ -566,7 +623,7 @@ test("Antigravity tool settings persist and a real ACP run uses the captured mod
       "Antigravity CLI",
     );
     assert.equal(
-      runtime.snapshot().toolSettings?.antigravity.defaults.model,
+      runtime.snapshot().agentRoles!.assistant.model,
       "antigravity-fixture-flash",
     );
     const conversation = f.store.conversation(run.conversationId!);

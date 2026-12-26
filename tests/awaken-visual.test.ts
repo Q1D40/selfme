@@ -31,7 +31,10 @@ import { intent, utteranceCases } from "./awaken-fixture.ts";
 import { quitControl } from "../apps/desktop/src/awaken-intent.ts";
 import { AwakenService } from "../apps/desktop/src/awaken-service.ts";
 import { bindLauncher, visibleApp } from "../apps/desktop/src/awaken-routes.ts";
-import { awakenCommand } from "../packages/contracts/src/awaken.ts";
+import {
+  awakenCommand,
+  storedAwakenPreferences,
+} from "../packages/contracts/src/awaken.ts";
 const d = (
   kind: Decision["kind"],
   fields: Partial<Decision> = {},
@@ -142,10 +145,7 @@ function rig(
       guide.length = 0;
     },
   };
-  const agent = new AwakenVisual(io, "zh-CN", {
-    speed: "fast",
-    guidance: "一次只讲一步",
-  });
+  const agent = new AwakenVisual(io, "zh-CN", { speed: "fast" });
   t.after(() => agent.close());
   return {
     io,
@@ -162,6 +162,23 @@ function rig(
       agent.run(randomUUID(), text, recheck),
   };
 }
+test("Legacy Awaken settings keep only the local pace and cannot send old text", () => {
+  const begin = { type: "begin", mode: "desktop", id: randomUUID() };
+  for (const speed of ["deliberate", "balanced", "fast"]) {
+    const legacy = { speed, guidance: "private-legacy-text" };
+    const preferences = storedAwakenPreferences.parse(legacy);
+    assert.deepEqual(preferences, { speed });
+    assert.ok(awakenCommand.safeParse({ ...begin, preferences }).success);
+    assert.equal(
+      awakenCommand.safeParse({ ...begin, preferences: legacy }).success,
+      false,
+    );
+  }
+  for (const stored of [null, {}, { speed: "invalid" }])
+    assert.deepEqual(storedAwakenPreferences.parse(stored), {
+      speed: "balanced",
+    });
+});
 test("Bilingual identity and the desktop request are independent of UI locale, private bounds, credentials and model output", async () => {
   const key = "sk-" + randomUUID();
   const signal = new AbortController().signal;
@@ -176,7 +193,12 @@ test("Bilingual identity and the desktop request are independent of UI locale, p
       text: zh ? "你是谁" : "Who are you?",
       recheck: false,
     };
-    const q = decisionRequest(c);
+    const legacy = { ...c, guidance: "private-legacy-text" };
+    const q = decisionRequest(legacy);
+    assert.doesNotMatch(
+      JSON.stringify(q),
+      /private-legacy-text|personalPreferences/,
+    );
     assert.equal(q.store, false);
     assert.ok(
       q.instructions.includes("我是 SelfMe 的觉醒助手") &&

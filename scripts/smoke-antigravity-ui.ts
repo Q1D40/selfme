@@ -199,7 +199,7 @@ async function openAntigravity() {
   await clickText("#secondary-sidebar button", "AI 工具");
   await wait("document.querySelectorAll('.developer-tool-entry').length===8");
   await click('.developer-tool-entry[aria-label^="Antigravity CLI，"]');
-  await wait("!!document.querySelector('.tool-model-settings')");
+  await wait("!!document.querySelector('.developer-tool-form')");
 }
 async function checkWorkspaceConsent(conversationId: string) {
   const directories = ["project alpha", "project beta", "project gamma"].map(
@@ -511,14 +511,6 @@ try {
       }),
     );
   } else {
-    await click('.tool-model-settings .ui-select[aria-label^="模型，"]');
-    await clickText('[role="option"]', "Antigravity Fixture Flash");
-    assert.equal(
-      await evaluate(
-        "window.selfme.toolSettings.read('antigravity').defaults.model",
-      ),
-      "antigravity-fixture-flash",
-    );
     assert.ok(
       await evaluate(
         "(()=>{const m=window.selfme.toolSettings.read('antigravity').models;return m.some(x=>x.efforts?.length)&&m.every(x=>!x.speeds?.length)})()",
@@ -528,7 +520,9 @@ try {
       "native model selection persists and unsupported effort/Fast options are not invented",
     );
     await capture("antigravity-settings");
-    await selectAssistantTool("antigravity", click, evaluate, wait);
+    await selectAssistantTool("antigravity", click, evaluate, wait, {
+      model: "antigravity-fixture-flash",
+    });
     await wait(
       "document.querySelector('.composer-tool').textContent.includes('Antigravity CLI')",
     );
@@ -619,9 +613,7 @@ try {
     await launch();
     await openAntigravity();
     assert.equal(
-      await evaluate(
-        "window.selfme.toolSettings.read('antigravity').defaults.model",
-      ),
+      (await snapshot()).agentRoles!.assistant.model,
       "antigravity-fixture-flash",
     );
     assert.equal(

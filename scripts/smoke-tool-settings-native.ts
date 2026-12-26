@@ -11,6 +11,11 @@ import {
   configurationThread,
   configurationValues,
 } from "../packages/engine/src/tool-settings.ts";
+import {
+  findToolModel,
+  resolveToolEffort,
+  resolveToolSpeed,
+} from "../packages/contracts/src/tool-model-options.ts";
 import { inheritedToolDefaults } from "../packages/contracts/src/ui-services.ts";
 
 /** Native metadata acceptance only: no inference turn, credential export or CLI config write. */
@@ -38,21 +43,18 @@ try {
   await client.connect();
   await settings.refresh(client);
   assert.equal(settings.read().modelStatus, "ready");
-  const model = settings
-    .read()
-    .models.find((m) => m.value === settings.read().effective?.model);
+  const { models, effective } = settings.read();
   const choice =
-    model ?? settings.read().models.find((m) => m.source === "catalog");
+    findToolModel(models, effective?.model) ??
+    models.find((m) => m.source === "catalog");
   assert.ok(choice, "CLI 未返回可验证的模型目录。");
-  settings.save({
-    model: choice.value,
-    effort: choice.efforts?.find((e) => e.value === "high")?.value ?? "inherit",
-    speed:
-      choice.speeds?.find((s) => s.value === "priority")?.value ?? "inherit",
+  const overrides = settings.forRole(choice.value, {
+    effort: choice.efforts?.find((e) => e.value === "high")?.value,
+    speed: resolveToolSpeed(choice, "priority"),
   });
-  for (const selected of [settings.read().defaults, inheritedToolDefaults()]) {
-    settings.save(selected);
-    const config = await settings.resolve(client, tool, directory);
+  for (const selected of [overrides, inheritedToolDefaults()]) {
+    const config = await settings.resolve(client, tool, directory, selected);
+    assert.deepEqual(config.requested, selected);
     const actual = await client.request<{
       thread: { id: string };
       model: string;
@@ -70,11 +72,23 @@ try {
       12000,
     );
     opened.push(actual.thread.id);
-    assert.equal(actual.model, config.effective.model);
+    const actualModel = findToolModel(models, actual.model);
+    assert.equal(
+      actualModel?.value ?? actual.model,
+      findToolModel(models, config.effective.model)?.value ??
+        config.effective.model,
+    );
     if (config.effective.effort)
-      assert.equal(actual.reasoningEffort, config.effective.effort);
+      assert.equal(
+        resolveToolEffort(actualModel, actual.reasoningEffort) ??
+          actual.reasoningEffort,
+        config.effective.effort,
+      );
     if (config.effective.speed)
-      assert.equal(actual.serviceTier, config.effective.speed);
+      assert.equal(
+        resolveToolSpeed(actualModel, actual.serviceTier) ?? actual.serviceTier,
+        config.effective.speed,
+      );
     await client.request(
       "thread/unsubscribe",
       { threadId: actual.thread.id },

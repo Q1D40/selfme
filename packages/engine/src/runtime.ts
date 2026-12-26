@@ -71,6 +71,7 @@ import {
   resolveRoutedExpert,
   routeConversationMessage,
   routeExpertMessage,
+  updateExpertBindings,
   withoutExpertMembers,
   workbenchExpertDeletionReason,
   type ExpertRoutingScope,
@@ -90,6 +91,7 @@ import {
   validateExpertRoster,
   validateRoleMentions,
   type MessageAddress,
+  type RoleTuning,
 } from "../../contracts/src/agent-roles.ts";
 import {
   conversationApprovalPolicy,
@@ -371,6 +373,7 @@ interface Thread {
 }
 interface ThreadResponse {
   model?: string;
+  modelSource?: "configuration";
   modelProvider?: string;
   reasoningEffort?: string | null;
   serviceTier?: string | null;
@@ -870,11 +873,16 @@ export class Runtime extends EventEmitter {
           role.tool
       )
         this.assertRoleToolAvailable(role.tool);
-      const next = changeRoleToolDefaults(roles, this.preferredTool(), {
-        type: "role.save",
-        role: { ...role, id },
-        expectedRevision: roles.revision,
-      });
+      const next = changeRoleToolDefaults(
+        roles,
+        this.preferredTool(),
+        {
+          type: "role.save",
+          role: { ...role, id },
+          expectedRevision: roles.revision,
+        },
+        this.validateRoleOptions,
+      );
       this.store.putPreference("agent.roles.v1", next.roles);
       this.store.event(null, "role.save", {
         roleId: id,
@@ -1147,12 +1155,7 @@ export class Runtime extends EventEmitter {
       {
         workspaceRoot: this.workspaceRoot,
         connect: (tool) => this.connect(tool),
-        configuration: (tool, cwd) =>
-          this.settingsFor(tool).resolve(
-            this.agents.scoped(tool),
-            this.statusFor(tool),
-            cwd,
-          ),
+        configuration: (tool, cwd) => this.backgroundConfiguration(tool, cwd),
       },
       options.discussionIntakeTimeoutMs,
     );
@@ -1206,12 +1209,7 @@ export class Runtime extends EventEmitter {
         workspaceRoot: this.workspaceRoot,
         registry: this.capabilityRegistry,
         connect: (tool) => this.connect(tool),
-        configuration: (tool, cwd) =>
-          this.settingsFor(tool).resolve(
-            this.agents.scoped(tool),
-            this.statusFor(tool),
-            cwd,
-          ),
+        configuration: (tool, cwd) => this.backgroundConfiguration(tool, cwd),
         cwd: (projectId) =>
           this.store.project(projectId).directories?.[0] ??
           this.store.project(projectId).path,
@@ -1243,12 +1241,7 @@ export class Runtime extends EventEmitter {
         workspaceRoot: this.workspaceRoot,
         registry: this.capabilityRegistry,
         connect: (tool) => this.connect(tool),
-        configuration: (tool, cwd) =>
-          this.settingsFor(tool).resolve(
-            this.agents.scoped(tool),
-            this.statusFor(tool),
-            cwd,
-          ),
+        configuration: (tool, cwd) => this.backgroundConfiguration(tool, cwd),
       },
       options.compassTimeoutMs,
     );
@@ -1940,7 +1933,16 @@ export class Runtime extends EventEmitter {
         this.store.agentRoles(),
       ),
       expertMembers: command.expertMembers,
-      expertToolOverrides: command.expertToolOverrides,
+      toolOverride: command.toolOverride ?? command.toolId,
+      modelOverride: command.modelOverride,
+      tuningOverride: command.tuningOverride,
+      ...(command.expertToolOverrides &&
+        updateExpertBindings(
+          {},
+          command.expertToolOverrides,
+          command.expertModelOverrides,
+          command.expertTuningOverrides,
+        )),
     };
   }
   private messageRouting(command: CoreCommand): MessageRoleRouting | undefined {
@@ -1991,6 +1993,14 @@ export class Runtime extends EventEmitter {
       resolveRoutedExpert(roles, roster, preferred, id, routing),
     );
   }
+  private validateRoleOptions = (
+    tool: AgentToolId,
+    model?: string,
+    tuning?: RoleTuning,
+  ) => {
+    const settings = this.settingsFor(tool);
+    if (settings.hasCatalog()) settings.validateSelection(model, tuning);
+  };
   private assertRoleToolAvailable(tool: AgentToolId) {
     if (
       this.statusFor(tool).status !== "ready" &&
@@ -2171,6 +2181,20 @@ export class Runtime extends EventEmitter {
       run.threadId,
       this.runTools(run),
       { reservedMcpNames },
+    );
+  }
+  private backgroundConfiguration(tool: AgentToolId, cwd: string) {
+    const settings = this.settingsFor(tool);
+    const assistant =
+      tool === this.preferredTool()
+        ? this.store.agentRoles().assistant
+        : undefined;
+    return settings.resolveForRole(
+      this.agents.scoped(tool),
+      this.statusFor(tool),
+      cwd,
+      assistant?.model,
+      assistant?.tuning,
     );
   }
   private settingsFor(id: AgentToolId) {
@@ -3651,8 +3675,9 @@ export class Runtime extends EventEmitter {
         throw new Error("这段对话仍在工作，请结束或暂停后再切换工具。");
     }
     await this.connect(command.id);
-    if (!conversation && this.preferredTool() !== command.id)
-      this.capabilities.disconnected();
+    const changingDefault =
+      !conversation && this.preferredTool() !== command.id;
+    if (changingDefault) this.capabilities.disconnected();
     this.store.transaction(() => {
       if (conversation) {
         const latest = this.organization.conversation(conversation.id);
@@ -3662,14 +3687,25 @@ export class Runtime extends EventEmitter {
         this.store.putConversation({
           ...this.conversationWithTool(latest, command.id),
           toolOverride: command.id,
+          modelOverride:
+            latest.toolOverride === command.id
+              ? latest.modelOverride
+              : undefined,
+          tuningOverride:
+            latest.toolOverride === command.id
+              ? latest.tuningOverride
+              : undefined,
           updatedAt: timestamp(),
         });
       } else {
         this.store.putPreference("agent.default", command.id);
         const roles = this.store.agentRoles();
-        if (!roles.assistantConfigured)
+        if (!roles.assistantConfigured || changingDefault)
           this.store.putPreference("agent.roles.v1", {
             ...roles,
+            assistant: changingDefault
+              ? { ...roles.assistant, model: undefined, tuning: undefined }
+              : roles.assistant,
             assistantConfigured: true,
             revision: roles.revision + 1,
           });
@@ -4643,18 +4679,28 @@ export class Runtime extends EventEmitter {
           : c.expertToolOverrides?.[command.roleId];
         if (command.tool !== "inherit" && command.tool !== old)
           this.assertRoleToolAvailable(command.tool);
+        if (command.tool !== "inherit" && (command.model || command.tuning))
+          this.validateRoleOptions(command.tool, command.model, command.tuning);
         if (selfme) {
           this.store.putConversation({
             ...c,
             toolOverride: command.tool === "inherit" ? undefined : command.tool,
+            modelOverride:
+              command.tool === "inherit" ? undefined : command.model,
+            tuningOverride:
+              command.tool === "inherit" ? undefined : command.tuning,
             followsAssistantDefault: true,
           });
         } else {
-          const expertToolOverrides = { ...c.expertToolOverrides };
-          if (command.tool === "inherit")
-            delete expertToolOverrides[command.roleId];
-          else expertToolOverrides[command.roleId] = command.tool;
-          this.store.putConversation({ ...c, expertToolOverrides });
+          this.store.putConversation({
+            ...c,
+            ...updateExpertBindings(
+              c,
+              { [command.roleId]: command.tool },
+              command.model ? { [command.roleId]: command.model } : undefined,
+              command.tuning ? { [command.roleId]: command.tuning } : undefined,
+            ),
+          });
         }
         this.publish();
         break;
@@ -4723,13 +4769,21 @@ export class Runtime extends EventEmitter {
           this.publish();
           break;
         }
-        const expertToolOverrides = { ...conversation.expertToolOverrides };
+        const bindings = updateExpertBindings(
+          conversation,
+          overrides ?? {},
+          command.type === "conversation.experts.add"
+            ? command.expertModelOverrides
+            : undefined,
+          command.type === "conversation.experts.add"
+            ? command.expertTuningOverrides
+            : undefined,
+        );
         const roles = this.store.agentRoles();
         for (const [id, tool] of Object.entries(overrides ?? {})) {
           getJoinedExpert(roles, { ...conversation, expertIds: roleIds }, id);
-          if (expertToolOverrides[id] !== tool)
+          if (conversation.expertToolOverrides?.[id] !== tool)
             this.assertRoleToolAvailable(tool);
-          expertToolOverrides[id] = tool;
         }
         for (const id of changed) {
           getJoinedExpert(roles, { expertIds: changed }, id);
@@ -4739,7 +4793,7 @@ export class Runtime extends EventEmitter {
           this.store.putConversation({
             ...conversation,
             expertIds: [...members],
-            expertToolOverrides,
+            ...bindings,
             workbenchInvitedExperts:
               conversation.workbenchInvitedExperts?.filter(
                 (id) => !changed.includes(id),
@@ -4900,6 +4954,7 @@ export class Runtime extends EventEmitter {
             current,
             preferred,
             command,
+            this.validateRoleOptions,
           );
           if (command.type === "role.remove")
             this.assertExpertRemovable(command.roleId);
@@ -4982,11 +5037,6 @@ export class Runtime extends EventEmitter {
         await this.settingsFor(command.id).refresh(
           this.agents.scoped(command.id),
         );
-        break;
-      case "tool.defaults":
-        if (!isAgentToolId(command.id)) throw new Error("该工具接入开发中。");
-        this.settingsFor(command.id).save(command.defaults);
-        this.publish();
         break;
       case "project.add":
         projectId = await this.addProject(command.path);
@@ -5591,11 +5641,7 @@ export class Runtime extends EventEmitter {
       )
         return;
       const client = this.client!;
-      const configuration = await this.settingsFor(toolId).resolve(
-        this.agents.scoped(toolId),
-        this.statusFor(toolId),
-        job.cwd,
-      );
+      const configuration = await this.backgroundConfiguration(toolId, job.cwd);
       if (
         this.closing ||
         this.productOutline.current(job.projectId).job?.id !== job.id
@@ -7365,7 +7411,19 @@ export class Runtime extends EventEmitter {
       toolId: assistantTool,
       ...(workbench ? { workbench } : {}),
       ...(members.length ? { expertIds: [...members] } : {}),
-      ...(explicitTool ? { toolOverride: explicitTool } : {}),
+      ...(explicitTool
+        ? {
+            toolOverride: explicitTool,
+            modelOverride: roster.modelOverride,
+            tuningOverride: roster.tuningOverride,
+          }
+        : {}),
+      ...(roster.expertTuningOverrides && {
+        expertTuningOverrides: roster.expertTuningOverrides,
+      }),
+      ...(roster.expertModelOverrides && {
+        expertModelOverrides: roster.expertModelOverrides,
+      }),
       followsAssistantDefault: true,
       ...(roster.expertMembers ? { expertMembers: roster.expertMembers } : {}),
       ...(roster.expertToolOverrides
@@ -7475,7 +7533,14 @@ export class Runtime extends EventEmitter {
           ? workbenchEdition(taskWorkbench, executionLocale)
           : taskWorkbench,
       toolId,
-      role: expert ?? { ...resolveAgentRole(roles.assistant, toolId), toolId },
+      role: expert ?? {
+        ...resolveAgentRole(roles.assistant, toolId),
+        toolId,
+        ...(routing.assistantModel && { model: routing.assistantModel }),
+        ...(routing.assistantTuning && { tuning: routing.assistantTuning }),
+      },
+      ...(routing.expertModels && { expertModels: routing.expertModels }),
+      ...(routing.expertTunings && { expertTunings: routing.expertTunings }),
       ...(members.length || routing.trialExpertIds?.length
         ? { expertTools: routing.expertTools }
         : {}),
@@ -8258,10 +8323,13 @@ export class Runtime extends EventEmitter {
       if ((await realpath(cwd)) !== cwd || !(await stat(cwd)).isDirectory())
         throw new Error("项目位置已经变化，接续前需要重新确认文件夹。");
       if (!run.configuration) {
-        const configuration = await this.settingsFor(toolId).resolve(
+        const settings = this.settingsFor(toolId);
+        const configuration = await settings.resolveForRole(
           this.agents.scoped(toolId),
           this.statusFor(toolId),
           cwd,
+          run.role?.model,
+          run.role?.tuning,
         );
         if (this.closing) return;
         run = this.change(runId, "configuration.captured", {}, (value) => {
@@ -9097,8 +9165,9 @@ export class Runtime extends EventEmitter {
   }
 
   private verifyConfiguration(run: Run, response: ThreadResponse): void {
-    const requested = run.configuration?.requested;
-    if (!requested) return;
+    if (!run.configuration) return;
+    const { requested, effective } = run.configuration;
+    const settings = this.settingsFor(this.runTool(run));
     for (const [key, actual, label] of [
       ["model", response.model, "模型"],
       ["effort", response.reasoningEffort, "推理强度"],
@@ -9107,8 +9176,8 @@ export class Runtime extends EventEmitter {
       if (
         requested[key] !== "inherit" &&
         actual !== undefined &&
-        actual !== requested[key] &&
-        actual !== run.configuration?.effective[key]
+        !settings.matches(effective.model, key, actual, requested[key]) &&
+        !settings.matches(effective.model, key, actual, effective[key])
       )
         throw new Error(
           `${agentToolName(this.runTool(run))} 返回的${label}与所选配置不一致，请检查 AI 工具设置后重试。`,
@@ -9118,12 +9187,20 @@ export class Runtime extends EventEmitter {
   private recordConfiguration(run: Run, response: ThreadResponse): void {
     if (!run.configuration) return;
     const effective = run.configuration.effective;
-    if (typeof response.model === "string") effective.model = response.model;
+    if (typeof response.model === "string") {
+      effective.model = response.model;
+      if (response.modelSource !== "configuration")
+        run.configuration.reportedModel = response.model;
+      else delete run.configuration.reportedModel;
+    }
     if (typeof response.modelProvider === "string")
       effective.provider = response.modelProvider;
     if ("reasoningEffort" in response)
       effective.effort = response.reasoningEffort;
     if ("serviceTier" in response) effective.speed = response.serviceTier;
+    run.configuration.effective = this.settingsFor(this.runTool(run)).normalize(
+      effective,
+    );
   }
 
   private resolveComposerCapabilities(
@@ -12008,12 +12085,20 @@ export class Runtime extends EventEmitter {
     if (message.method === "agent/configuration") {
       this.change(runId, "configuration.native", {}, (run) => {
         if (!run.configuration) return;
-        if (typeof params.model === "string")
+        if (typeof params.model === "string") {
           run.configuration.effective.model = params.model;
-        if (typeof params.effort === "string")
+          run.configuration.reportedModel = params.model;
+        }
+        if (typeof params.effort === "string" || params.effort === null)
           run.configuration.effective.effort = params.effort;
-        if (typeof params.serviceTier === "string")
+        if (
+          typeof params.serviceTier === "string" ||
+          params.serviceTier === null
+        )
           run.configuration.effective.speed = params.serviceTier;
+        run.configuration.effective = this.settingsFor(
+          this.runTool(run),
+        ).normalize(run.configuration.effective);
       });
       return;
     }

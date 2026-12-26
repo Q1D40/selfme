@@ -112,11 +112,19 @@ test("Kimi discovers declared thinking choices per model and restores the exact 
       model: "kimi-fixture-pro",
       config: { model_reasoning_effort: "off" },
     };
-    const { thread } = await f.client.request<any>("thread/start", params);
+    const { thread, reasoningEffort } = await f.client.request<any>(
+      "thread/start",
+      {
+        ...params,
+        config: { model_reasoning_effort: "on" },
+      },
+    );
+    assert.equal(reasoningEffort, "on");
     assert.equal(nativeThreadTool(thread.id), "kimi");
     assert.match(thread.id, /^kimi:session_/);
     await f.client.request("turn/start", {
       threadId: thread.id,
+      effort: "off",
       input: [{ type: "text", text: "hello" }],
     });
     await until(() => f.ended() === 1);
@@ -134,6 +142,16 @@ test("Kimi discovers declared thinking choices per model and restores the exact 
     assert.equal(restored.thread.id, thread.id);
     assert.equal(restored.thread.turns.length, 1);
     assert.equal(restored.reasoningEffort, "off");
+    await next.request("turn/start", {
+      threadId: thread.id,
+      model: "kimi-fixture-basic",
+      input: [{ type: "text", text: "no thinking option" }],
+    });
+    const basic = await next.request<any>("thread/read", {
+      threadId: thread.id,
+    });
+    assert.equal(basic.model, "kimi-fixture-basic");
+    assert.equal(basic.reasoningEffort, null);
     await assert.rejects(
       next.request("thread/start", {
         cwd: f.root,
@@ -409,34 +427,32 @@ test("Kimi Runtime preserves the selected model, file diffs, artifacts and indep
   });
   try {
     await runtime.connect("kimi");
+    await runtime.command({ type: "tool.select", id: "kimi" });
     await runtime.command({
-      type: "tool.defaults",
-      id: "kimi",
-      defaults: {
+      type: "role.save",
+      expectedRevision: f.store.agentRoles().revision,
+      role: {
+        ...f.store.agentRoles().assistant,
+        tool: "kimi",
         model: "kimi-fixture-pro",
-        effort: "off",
-        speed: "inherit",
+        tuning: { effort: "off" },
       },
     });
     assert.throws(
       () =>
-        runtime.kimiToolSettings.save({
-          model: "kimi-fixture-pro",
+        runtime.kimiToolSettings.validateSelection("kimi-fixture-pro", {
           effort: "ultra",
-          speed: "inherit",
         }),
       /未声明/,
     );
     assert.throws(
       () =>
-        runtime.kimiToolSettings.save({
-          model: "kimi-fixture-pro",
+        runtime.kimiToolSettings.validateSelection("kimi-fixture-pro", {
           effort: "off",
           speed: "priority",
         }),
       /未声明/,
     );
-    await runtime.command({ type: "tool.select", id: "kimi" });
     const started = await runtime.command({
       type: "conversation.start",
       commandId: randomUUID(),
@@ -612,6 +628,25 @@ test("Kimi reloads CLI-owned defaults for new work and refreshes without changin
   }
 });
 
+test("Kimi omits a rejected model without losing the other models and their independent thinking choices", async () => {
+  const f = await setup();
+  try {
+    await writeFile(
+      path.join(f.root, "native/model-defaults.json"),
+      JSON.stringify({ rejectedModel: "kimi-fixture-flash" }),
+    );
+    const catalog = await f.client.request<any>("model/list", {});
+    assert.deepEqual(
+      catalog.data.map((model: any) => model.model),
+      ["kimi-fixture-pro", "kimi-fixture-basic"],
+    );
+    assert.equal(catalog.data[0].supportedReasoningEfforts.length, 2);
+    assert.equal(catalog.data[1].supportedReasoningEfforts, undefined);
+  } finally {
+    await f.close();
+  }
+});
+
 test("Kimi executable detection validates the native program and distinguishes a missing binary from a broken installation", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "selfme-kimi-path-"));
   try {
@@ -648,16 +683,17 @@ test("Kimi does not apply another model's inherited thinking setting to a model 
   });
   try {
     await runtime.connect("kimi");
+    await runtime.command({ type: "tool.select", id: "kimi" });
     await runtime.command({
-      type: "tool.defaults",
-      id: "kimi",
-      defaults: {
+      type: "role.save",
+      expectedRevision: f.store.agentRoles().revision,
+      role: {
+        ...f.store.agentRoles().assistant,
+        tool: "kimi",
         model: "kimi-fixture-basic",
-        effort: "inherit",
-        speed: "inherit",
+        tuning: undefined,
       },
     });
-    await runtime.command({ type: "tool.select", id: "kimi" });
     const started = await runtime.command({
       type: "conversation.start",
       text: "hello",

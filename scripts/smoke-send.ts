@@ -219,7 +219,6 @@ try {
   store.putPreference("tool-settings.v1", {
     mode: "manual",
     path: wrapper,
-    defaults: { model: "inherit", effort: "inherit", speed: "inherit" },
   });
   store.close();
   await writeFile(

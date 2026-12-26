@@ -20,6 +20,7 @@ import {
   configurationValues,
   configurationTurn,
 } from "../packages/engine/src/tool-settings.ts";
+import type { RoleTuning } from "../packages/contracts/src/agent-roles.ts";
 import { rendererCommandSchema } from "../packages/contracts/src/contracts.ts";
 import { createToolSettingsClient } from "../packages/contracts/src/tool-settings-client.ts";
 import { inheritedToolDefaults } from "../packages/contracts/src/ui-services.ts";
@@ -124,6 +125,18 @@ async function setup() {
     },
   };
 }
+async function configureAssistant(
+  runtime: Runtime,
+  model?: string,
+  tuning?: RoleTuning,
+) {
+  const { assistant, revision } = runtime.snapshot().agentRoles!;
+  await runtime.command({
+    type: "role.save",
+    expectedRevision: revision,
+    role: { ...assistant, tool: "codex", model, tuning },
+  });
+}
 async function until(runtime: Runtime, id: string, status: string) {
   const deadline = Date.now() + 5000;
   for (;;) {
@@ -161,7 +174,7 @@ test("native model metadata supplies versioned IDs, exact efforts and real servi
     store.close();
   }
 });
-test("an active legacy preference survives a failed catalogue without making old IDs selectable", async () => {
+test("legacy preferences cannot override the native model or make old IDs selectable after a failed refresh", async () => {
   const store = new Store(":memory:"),
     rpc = new SettingsRPC();
   const activeModel = "relay/private-2.7";
@@ -188,72 +201,202 @@ test("an active legacy preference survives a failed catalogue without making old
       view.models.map((m) => m.value),
       models.map((m) => m.model),
     );
-    assert.deepEqual(view.defaults, saved.defaults);
+    assert.ok(!("defaults" in view));
     assert.deepEqual(store.preference("tool-settings.v1"), saved);
-    const resolved = await s.resolve(rpc, tool, "/project");
-    assert.equal(resolved.effective.model, activeModel);
+    const resolved = await s.resolve(rpc, tool, "/project", s.forRole());
+    assert.deepEqual(resolved.requested, inheritedToolDefaults());
+    assert.equal(resolved.effective.model, nativeModel);
     assert.equal(resolved.effective.provider, "relay");
-    s.save(inheritedToolDefaults());
-    assert.equal(
-      (await s.resolve(rpc, tool, "/project")).effective.model,
-      nativeModel,
+    assert.throws(
+      () => s.validateSelection(activeModel),
+      /不在 CLI 的模型列表/,
     );
-    assert.throws(() => s.save(saved.defaults), /不在 CLI 的模型列表/);
+    assert.throws(() => s.forRole(activeModel), /未列出/);
   } finally {
     await rpc.close();
     store.close();
   }
 });
-test("save rejects unlisted models and undeclared parameters atomically", async () => {
+test("role selection rejects unlisted models and undeclared parameters without mutating tool settings", async () => {
   const store = new Store(":memory:"),
     rpc = new SettingsRPC(),
     s = new ToolSettingsService(store, () => {});
   try {
     await s.refresh(rpc);
-    const original = s.read().defaults;
+    const original = s.read();
     assert.throws(
-      () =>
-        s.save({ model: models[1].model, effort: "high", speed: "inherit" }),
+      () => s.validateSelection(models[1].model, { effort: "high" }),
       /推理强度/,
     );
     assert.throws(
-      () =>
-        s.save({ model: models[0].model, effort: "inherit", speed: "turbo" }),
+      () => s.validateSelection(models[0].model, { speed: "turbo" }),
       /速度/,
     );
     assert.throws(
-      () => s.save({ ...inheritedToolDefaults(), model: "unlisted-model" }),
+      () => s.validateSelection("unlisted-model"),
       /不在 CLI 的模型列表/,
     );
-    assert.deepEqual(s.read().defaults, original);
-    assert.throws(() =>
-      s.save({ model: "bad model", effort: "inherit", speed: "inherit" }),
-    );
-    s.save({ model: models[0].model, effort: "ultra", speed: "priority" });
-    assert.deepEqual(
-      new ToolSettingsService(store, () => {}).read().defaults,
-      s.read().defaults,
-    );
+    assert.throws(() => s.validateSelection("bad model"));
+    s.validateSelection(models[0].model, {
+      effort: "ultra",
+      speed: "priority",
+    });
+    assert.deepEqual(s.read(), original);
+    assert.deepEqual(s.forRole(), inheritedToolDefaults());
   } finally {
     store.close();
   }
 });
-test("refresh preserves explicit choices when a model disappears and prevents unsupported new executions", async () => {
+test("rejected role changes preserve the last working selection and revision across scopes", async () => {
+  const f = await setup();
+  try {
+    await configureAssistant(f.runtime, models[0].model, { effort: "high" });
+    const before = f.store.agentRoles();
+    await assert.rejects(
+      configureAssistant(f.runtime, models[1].model, { effort: "high" }),
+      /未声明支持该推理强度/,
+    );
+    await assert.rejects(
+      f.runtime.command({
+        type: "role.expert-default",
+        expectedRevision: before.revision,
+        tool: "codex",
+        model: "unlisted-model",
+      }),
+      /不在 CLI 的模型列表/,
+    );
+    assert.deepEqual(f.store.agentRoles(), before);
+    await configureAssistant(f.runtime);
+    const { assistant } = f.store.agentRoles();
+    assert.equal(assistant.model, undefined);
+    assert.equal(assistant.tuning, undefined);
+    assert.equal(
+      f.runtime.toolSettings.read().effective?.model,
+      models[0].model,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("a role drops only incompatible tuning and refuses unlisted pins without changing the native model", async () => {
   const store = new Store(":memory:"),
     rpc = new SettingsRPC(),
     s = new ToolSettingsService(store, () => {});
   try {
     await s.refresh(rpc);
-    s.save({ model: models[0].model, effort: "high", speed: "priority" });
+    const native = s.read().effective;
+    const other = s.forRole(models[1].model, {
+      effort: "high",
+      speed: "priority",
+    });
+    assert.deepEqual(other, {
+      model: models[1].model,
+      effort: "inherit",
+      speed: "priority",
+    });
+    assert.deepEqual(s.read().effective, native);
+    rpc.listed = [models[0]];
+    await s.refresh(rpc);
+    assert.throws(() => s.forRole(models[1].model), /模型未列出/);
+    assert.deepEqual(s.forRole(), inheritedToolDefaults());
+  } finally {
+    store.close();
+  }
+});
+
+test("concurrent role overrides reach the native thread and turn without changing the shared CLI defaults", async () => {
+  const store = new Store(":memory:"),
+    rpc = new SettingsRPC(),
+    s = new ToolSettingsService(store, () => {});
+  try {
+    await rpc.connect();
+    await s.refresh(rpc);
+    const native = s.read().effective;
+    const [assistant, expert] = await Promise.all([
+      s.resolve(
+        rpc,
+        tool,
+        "/project",
+        s.forRole(undefined, { effort: "ultra", speed: "priority" }),
+      ),
+      s.resolve(
+        rpc,
+        tool,
+        "/project",
+        s.forRole(models[1].model, { effort: "low", speed: "default" }),
+      ),
+    ]);
+    assert.deepEqual(assistant.requested, {
+      model: "inherit",
+      effort: "ultra",
+      speed: "priority",
+    });
+    assert.deepEqual(configurationTurn(assistant), {
+      model: models[0].model,
+      effort: "ultra",
+      serviceTier: "priority",
+    });
+    assert.deepEqual(configurationThread(expert), {
+      model: models[1].model,
+      modelProvider: "relay",
+      serviceTier: "default",
+    });
+    assert.deepEqual(configurationValues(expert), {
+      model_reasoning_effort: "low",
+    });
+    assert.deepEqual(configurationTurn(expert), {
+      model: models[1].model,
+      effort: "low",
+      serviceTier: "default",
+    });
+    const probe = rpc.calls.find(
+      (call) => call.method === "thread/start",
+    )!.params;
+    assert.equal(probe.ephemeral, true);
+    assert.equal(probe.serviceTier, "default");
+    assert.deepEqual(probe.config, { model_reasoning_effort: "low" });
+    const inherited = s.forRole();
+    inherited.effort = "low";
+    assert.deepEqual(s.read().effective, native);
+    assert.deepEqual(s.forRole(), inheritedToolDefaults());
+    assert.deepEqual(s.forRole(undefined, { speed: "default" }), {
+      ...inheritedToolDefaults(),
+      speed: "default",
+    });
+    assert.deepEqual(s.forRole(models[1].model, { effort: "ultra" }), {
+      model: models[1].model,
+      effort: "inherit",
+      speed: "inherit",
+    });
+  } finally {
+    await rpc.close();
+    store.close();
+  }
+});
+
+test("refresh cannot rewrite a captured role and prevents unsupported new executions when the model disappears", async () => {
+  const store = new Store(":memory:"),
+    rpc = new SettingsRPC(),
+    s = new ToolSettingsService(store, () => {});
+  try {
+    await s.refresh(rpc);
+    const captured = s.forRole(models[0].model, {
+      effort: "high",
+      speed: "priority",
+    });
     rpc.listed = [];
     await s.refresh(rpc);
-    assert.equal(s.read().defaults.effort, "high");
     assert.deepEqual(s.read().models, []);
-    assert.equal(s.read().defaults.model, models[0].model);
-    await assert.rejects(s.resolve(rpc, tool, "/project"), /推理强度/);
-    s.save({ model: models[0].model, effort: "inherit", speed: "inherit" });
+    assert.equal(captured.effort, "high");
+    assert.equal(captured.model, models[0].model);
+    assert.throws(() => s.forRole(models[0].model), /未列出/);
+    await assert.rejects(
+      s.resolve(rpc, tool, "/project", captured),
+      /推理强度/,
+    );
     assert.equal(
-      (await s.resolve(rpc, tool, "/project")).effective.model,
+      (await s.resolve(rpc, tool, "/project", s.forRole())).effective.model,
       models[0].model,
     );
   } finally {
@@ -267,7 +410,7 @@ test("implicit native defaults are resolved by the CLI without guessing the prov
   try {
     delete rpc.config.model;
     await rpc.connect();
-    const r = await s.resolve(rpc, tool, "/project");
+    const r = await s.resolve(rpc, tool, "/project", s.forRole());
     assert.equal(r.effective.model, "native-implicit");
     assert.equal(r.effective.provider, "relay");
     assert.ok(
@@ -305,7 +448,11 @@ test("catalogue paging filters hidden/invalid entries and accepts new native eff
               data: [
                 {
                   model: "model-next",
-                  supportedReasoningEfforts: [{ reasoningEffort: "deep" }],
+                  supportedReasoningEfforts: [
+                    { reasoningEffort: "deep" },
+                    { reasoningEffort: "persistent" },
+                    { reasoningEffort: "level_2", displayName: "Level II" },
+                  ],
                   serviceTiers: [{ id: "tier-next", name: "Next tier" }],
                 },
               ],
@@ -325,7 +472,15 @@ test("catalogue paging filters hidden/invalid entries and accepts new native eff
       s.read().models.map((m) => m.value),
       ["model-next"],
     );
-    s.save({ model: "model-next", effort: "deep", speed: "tier-next" });
+    assert.deepEqual(
+      s.read().models[0].efforts?.map(({ value, label }) => [value, label]),
+      [
+        ["deep", "Deep"],
+        ["persistent", "Persistent"],
+        ["level_2", "Level II"],
+      ],
+    );
+    s.validateSelection("model-next", { effort: "deep", speed: "tier-next" });
   } finally {
     store.close();
   }
@@ -382,17 +537,12 @@ test("real Runtime sends selected model/effort/tier, retains a running work and 
       effort: "high",
       speed: "priority",
     };
-    await f.runtime.command({
-      type: "tool.defaults",
-      id: "codex",
-      defaults: selected,
+    await configureAssistant(f.runtime, selected.model, {
+      effort: selected.effort,
+      speed: selected.speed,
     });
     f.rpc.turnHook = async () => {
-      await f.runtime.command({
-        type: "tool.defaults",
-        id: "codex",
-        defaults: inheritedToolDefaults(),
-      });
+      await configureAssistant(f.runtime);
     };
     const started = await f.runtime.command({
       type: "run.start",
@@ -436,10 +586,9 @@ test("real Runtime sends selected model/effort/tier, retains a running work and 
 test("Runtime propagates the same captured configuration through automatic continuation turns", async () => {
   const f = await setup();
   try {
-    await f.runtime.command({
-      type: "tool.defaults",
-      id: "codex",
-      defaults: { model: models[1].model, effort: "low", speed: "priority" },
+    await configureAssistant(f.runtime, models[1].model, {
+      effort: "low",
+      speed: "priority",
     });
     const s = await f.runtime.command({
       type: "run.start",
@@ -462,19 +611,9 @@ test("Runtime propagates the same captured configuration through automatic conti
 test("unsupported tools never configure successfully and command validation rejects unsafe paths/values", async () => {
   const f = await setup();
   try {
-    for (const type of [
-      "tool.detect",
-      "tool.models.refresh",
-      "tool.defaults",
-    ]) {
+    for (const type of ["tool.detect", "tool.models.refresh"]) {
       await assert.rejects(
-        f.runtime.command({
-          type,
-          id: "future-tool",
-          ...(type === "tool.defaults"
-            ? { defaults: inheritedToolDefaults() }
-            : {}),
-        }),
+        f.runtime.command({ type, id: "future-tool" }),
         /开发中/,
       );
     }
@@ -490,20 +629,24 @@ test("unsupported tools never configure successfully and command validation reje
       rendererCommandSchema.safeParse({
         type: "tool.defaults",
         id: "codex",
-        defaults: { model: "a\nb", effort: "inherit", speed: "inherit" },
+        defaults: inheritedToolDefaults(),
       }).success,
+      false,
+    );
+    const role = {
+      type: "role.expert-default",
+      expectedRevision: 0,
+      tool: "codex",
+    };
+    assert.equal(rendererCommandSchema.safeParse(role).success, true);
+    assert.equal(
+      rendererCommandSchema.safeParse({ ...role, model: "a\nb" }).success,
       false,
     );
     assert.equal(
       rendererCommandSchema.safeParse({
-        type: "tool.defaults",
-        id: "codex",
-        defaults: {
-          model: "a",
-          effort: "inherit",
-          speed: "inherit",
-          apiKey: "secret",
-        },
+        ...role,
+        tuning: { effort: "high", apiKey: "secret" },
       }).success,
       false,
     );
@@ -656,22 +799,18 @@ test("preload cache preserves snapshot semantics and exposes real failures inste
     let changed = 0;
     const off = client.service.onChange(() => changed++);
     const copy = client.service.read("codex");
-    copy.defaults.model = "mutated";
-    assert.equal(client.service.read("codex").defaults.model, "inherit");
+    copy.models.length = 0;
+    assert.equal(client.service.read("codex").models.length, models.length);
+    assert.ok(!("saveDefaults" in client.service));
     assert.equal(client.service.read("antigravity").status, "unconfigured");
     assert.equal(client.service.read("dsh").status, "unconfigured");
     assert.equal(client.service.read("qwen").status, "unconfigured");
-    assert.equal(
-      (
-        await client.service.saveDefaults("codex", {
-          model: models[0].model,
-          effort: "high",
-          speed: "priority",
-        })
-      ).ok,
-      true,
+    f.rpc.listed = [models[1]];
+    assert.equal((await client.service.refreshModels("codex")).ok, true);
+    assert.deepEqual(
+      client.service.read("codex").models.map((x) => x.value),
+      [models[1].model],
     );
-    assert.equal(client.service.read("codex").defaults.effort, "high");
     assert.equal((await client.service.refreshModels("future-tool")).ok, false);
     assert.ok(changed > 0);
     off();
@@ -679,24 +818,25 @@ test("preload cache preserves snapshot semantics and exposes real failures inste
     await f.close();
   }
 });
-test("tool settings persist in the SelfMe database and leave unrelated preferences untouched", async () => {
+test("assistant settings persist in the role database and leave unrelated preferences untouched", async () => {
   const f = await setup();
   const database = path.join(f.directory, "data.sqlite");
   try {
     f.store.putPreference("other", { keep: true });
-    await f.runtime.command({
-      type: "tool.defaults",
-      id: "codex",
-      defaults: {
-        model: models[1].model,
-        effort: "inherit",
-        speed: "inherit",
-      },
-    });
+    await configureAssistant(f.runtime, models[1].model, { effort: "low" });
+    const { assistant } = f.store.agentRoles();
+    assert.equal(assistant.model, models[1].model);
+    assert.deepEqual(assistant.tuning, { effort: "low" });
     assert.deepEqual(f.store.preference("other"), { keep: true });
     assert.ok((await readFile(database)).byteLength > 0);
     assert.deepEqual(configurationThread(undefined), {});
-    const c = await f.runtime.toolSettings.resolve(f.rpc, tool, f.directory);
+    const settings = f.runtime.toolSettings;
+    const c = await settings.resolve(
+      f.rpc,
+      tool,
+      f.directory,
+      settings.forRole(assistant.model, assistant.tuning),
+    );
     assert.equal(configurationTurn(c).model, models[1].model);
   } finally {
     await f.close();
@@ -730,6 +870,44 @@ test("a disconnect during catalogue loading cannot return a successful connectio
     await runtime.close();
   }
 });
+test("a native receipt using the other Fast spelling stays canonical through every turn", async () => {
+  const f = await setup();
+  const original = f.rpc.request.bind(f.rpc);
+  f.rpc.request = async <T = unknown>(
+    method: string,
+    raw: unknown,
+    timeout?: number,
+  ): Promise<T> => {
+    const result = await original<T>(method, raw, timeout);
+    return method === "thread/start" &&
+      !(raw as { ephemeral?: boolean }).ephemeral
+      ? ({ ...result, reasoningEffort: "HIGH", serviceTier: "fast" } as T)
+      : result;
+  };
+  try {
+    await configureAssistant(f.runtime, models[0].model, {
+      effort: "high",
+      speed: "priority",
+    });
+    const started = await f.runtime.command({
+      type: "run.start",
+      projectId: f.projectId,
+      text: "continue",
+      commandId: randomUUID(),
+    });
+    const run = await until(f.runtime, started.runId!, "completed");
+    assert.equal(run.configuration?.effective.speed, "priority");
+    assert.equal(run.configuration?.effective.effort, "high");
+    const turns = f.rpc.calls.filter((c) => c.method === "turn/start");
+    assert.equal(turns.length, 2);
+    for (const { params } of turns) {
+      assert.equal(params.serviceTier, "priority");
+      assert.equal(params.effort, "high");
+    }
+  } finally {
+    await f.close();
+  }
+});
 test("a native model mismatch stops the work before any inference turn", async () => {
   const f = await setup();
   const original = f.rpc.request.bind(f.rpc);
@@ -745,10 +923,9 @@ test("a native model mismatch stops the work before any inference turn", async (
       : result;
   };
   try {
-    await f.runtime.command({
-      type: "tool.defaults",
-      id: "codex",
-      defaults: { model: models[0].model, effort: "high", speed: "priority" },
+    await configureAssistant(f.runtime, models[0].model, {
+      effort: "high",
+      speed: "priority",
     });
     const started = await f.runtime.command({
       type: "run.start",
@@ -772,14 +949,14 @@ test("out-of-order IPC replies cannot replace a newer tool settings revision", a
     }));
     const old = f.runtime.snapshot();
     c.accept(old);
-    await f.runtime.command({
-      type: "tool.defaults",
-      id: "codex",
-      defaults: { model: models[1].model, effort: "low", speed: "priority" },
-    });
+    f.rpc.listed = [models[1]];
+    await f.runtime.command({ type: "tool.models.refresh", id: "codex" });
     c.accept(f.runtime.snapshot());
     c.accept(old);
-    assert.equal(c.service.read("codex").defaults.model, models[1].model);
+    assert.deepEqual(
+      c.service.read("codex").models.map((x) => x.value),
+      [models[1].model],
+    );
   } finally {
     await f.close();
   }
@@ -812,14 +989,15 @@ test("aliases share capabilities, native descriptions survive and unrelated tool
     );
     assert.equal(s.read().models[0].speeds![1].description, "Native quota");
     assert.equal(s.read().models[1].speeds, undefined);
-    s.save({ model: "inherit", effort: "high", speed: "fast" });
-    s.save({ model: "opus", effort: "high", speed: "fast" });
+    const tuning = { effort: "high", speed: "fast" };
+    s.validateSelection(undefined, tuning);
+    s.validateSelection("opus", tuning);
     assert.equal(s.read().models.length, 2);
-    const c = await s.resolve(rpc, tool, "/project");
+    const c = await s.resolve(rpc, tool, "/project", s.forRole("opus", tuning));
     assert.equal(c.effective.model, "claude-opus");
     assert.equal(
       rpc.calls.findLast((c) => c.method === "config/read")!.params.model,
-      "opus",
+      "claude-opus",
     );
   } finally {
     store.close();
@@ -856,8 +1034,12 @@ test("selecting a different Codex model resolves its native defaults without bor
   };
   try {
     await s.refresh(rpc);
-    s.save({ model: models[1].model, effort: "inherit", speed: "inherit" });
-    const c = await s.resolve(rpc, tool, "/project");
+    const c = await s.resolve(
+      rpc,
+      tool,
+      "/project",
+      s.forRole(models[1].model),
+    );
     assert.equal(c.effective.effort, "low");
     assert.equal(c.effective.speed, null);
     assert.deepEqual(configurationThread(c), {
@@ -894,4 +1076,158 @@ test("unknown native effort and speed stay absent on the wire, including custom 
   });
   assert.deepEqual(configurationValues(c), {});
   assert.deepEqual(configurationTurn(c), { model: "custom" });
+});
+
+test("native Fast round trips through refresh, workspace defaults and receipts without pinning the role", async () => {
+  const store = new Store(":memory:"),
+    rpc = new SettingsRPC(),
+    s = new ToolSettingsService(store, () => {});
+  try {
+    rpc.listed = [{ ...models[0], aliases: ["native"] }];
+    rpc.config.service_tier = "fast";
+    rpc.config.model_reasoning_effort = "HIGH";
+    await s.refresh(rpc);
+    const view = s.read();
+    assert.equal(view.effective?.speed, "priority");
+    assert.equal(view.effective?.effort, "high");
+    const run = await s.resolveForRole(rpc, tool, "/project");
+    assert.deepEqual(run.requested, inheritedToolDefaults());
+    assert.equal(configurationThread(run).serviceTier, "priority");
+    assert.equal(configurationTurn(run).serviceTier, "priority");
+    assert.equal(configurationValues(run).model_reasoning_effort, "high");
+    assert.ok(s.matches(models[0].model, "speed", "fast", "priority"));
+    assert.ok(s.matches(models[0].model, "model", "native", models[0].model));
+    assert.ok(!s.matches(models[0].model, "speed", null, "priority"));
+    assert.ok(!s.matches(models[0].model, "speed", "unlisted", "unknown"));
+    assert.ok(!s.matches(models[0].model, "effort", "high", "ultra"));
+    rpc.config.service_tier = "priority";
+    rpc.config.model_reasoning_effort = "low";
+    rpc.listed = [
+      { ...models[0], serviceTiers: [{ id: "fast", name: "Fast" }] },
+    ];
+    rpc.failList = true;
+    await assert.rejects(s.refresh(rpc));
+    assert.deepEqual(s.read().effective, view.effective);
+    assert.deepEqual(s.read().models, view.models);
+    rpc.failList = false;
+    await s.refresh(rpc);
+    assert.equal(s.read().effective?.speed, "fast");
+    assert.equal(s.read().effective?.effort, "low");
+    const pinned = await s.resolveForRole(
+      rpc,
+      tool,
+      "/project",
+      models[0].model,
+      { speed: "priority" },
+    );
+    assert.equal(pinned.requested.speed, "fast");
+    assert.equal(configurationTurn(pinned).serviceTier, "fast");
+  } finally {
+    store.close();
+  }
+});
+test("automatic models reconcile role options against the project model even when global capabilities differ", async () => {
+  const store = new Store(":memory:"),
+    rpc = new SettingsRPC(),
+    s = new ToolSettingsService(store, () => {});
+  try {
+    rpc.listed = [
+      models[0],
+      {
+        model: "limited",
+        supportedReasoningEfforts: [{ reasoningEffort: "low" }],
+      },
+    ];
+    const tuning = { speed: "fast", effort: "high" };
+    await s.refresh(rpc);
+    rpc.config.model = "limited";
+    rpc.config.service_tier = null;
+    const limited = await s.resolveForRole(
+      rpc,
+      tool,
+      "/project",
+      undefined,
+      tuning,
+    );
+    assert.deepEqual(limited.requested, inheritedToolDefaults());
+    assert.deepEqual(configurationTurn(limited), {
+      model: "limited",
+      effort: "low",
+    });
+    await s.refresh(rpc);
+    rpc.config.model = models[0].model;
+    const full = await s.resolveForRole(
+      rpc,
+      tool,
+      "/project",
+      undefined,
+      tuning,
+    );
+    assert.deepEqual(full.requested, {
+      model: "inherit",
+      effort: "high",
+      speed: "priority",
+    });
+    assert.deepEqual(configurationTurn(full), {
+      model: models[0].model,
+      effort: "high",
+      serviceTier: "priority",
+    });
+    assert.deepEqual(tuning, { speed: "fast", effort: "high" });
+  } finally {
+    store.close();
+  }
+});
+test("catalog options ignore reserved, malformed and duplicate entries without dropping supported values", async () => {
+  const store = new Store(":memory:"),
+    rpc = new SettingsRPC(),
+    s = new ToolSettingsService(store, () => {});
+  try {
+    rpc.listed = [
+      { model: "inherit" },
+      {
+        model: "one",
+        displayName: null,
+        supportedReasoningEfforts: [
+          null,
+          {},
+          { reasoningEffort: "inherit" },
+          { reasoningEffort: "X".repeat(81) },
+          { reasoningEffort: "persistent", displayName: "persistent" },
+          { reasoningEffort: "persistent" },
+        ],
+        serviceTiers: [
+          { id: "priority", name: "Fast" },
+          { id: "priority", name: "duplicate" },
+          null,
+          { id: "inherit" },
+          { id: "default" },
+        ],
+      },
+      {
+        model: "two",
+        serviceTiers: [{ id: "default", name: "Standard" }],
+        additionalSpeedTiers: ["fast"],
+      },
+      { model: "three", supportsSpeed: false, additionalSpeedTiers: ["fast"] },
+    ];
+    await s.refresh(rpc);
+    const choices = s.read().models;
+    assert.deepEqual(
+      choices.map((m) => m.value),
+      ["one", "two", "three"],
+    );
+    assert.deepEqual(
+      choices[0].efforts?.map((e) => [e.value, e.label]),
+      [["persistent", "Persistent"]],
+    );
+    for (const m of choices.slice(0, 2))
+      assert.deepEqual(
+        m.speeds?.map((x) => x.value),
+        ["default", "priority"],
+      );
+    assert.equal(choices[2].speeds, undefined);
+  } finally {
+    store.close();
+  }
 });

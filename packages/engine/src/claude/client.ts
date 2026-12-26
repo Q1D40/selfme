@@ -1,4 +1,5 @@
 import { executionCapabilities } from "../execution-capabilities.ts";
+import { sessionDefaultsForModel } from "../tool-settings.ts";
 import { additionalNativePermissionMode } from "../../../contracts/src/permission-modes.ts";
 import { mcpToolResult } from "../tool-content.ts";
 import { spawn } from "node:child_process";
@@ -1236,9 +1237,9 @@ export class ClaudeClient extends EventEmitter implements AgentClient {
     );
     const raw = object(resolved),
       alias = requestedModel || text(raw.model);
-    const model = this.models.find(
-      (m) => m.value === alias || m.resolvedModel === alias,
-    );
+    const model =
+      this.models.find((m) => m.resolvedModel === alias) ??
+      this.models.find((m) => m.value === alias);
     return {
       model:
         model?.resolvedModel ||
@@ -1288,9 +1289,10 @@ export class ClaudeClient extends EventEmitter implements AgentClient {
           })
           .map((m) => ({
             model: m.resolvedModel || m.value,
-            displayName: m.resolvedModel
-              ? `${m.displayName} · ${m.resolvedModel}`
-              : m.displayName,
+            displayName:
+              m.resolvedModel && m.displayName !== m.resolvedModel
+                ? `${m.displayName} · ${m.resolvedModel}`
+                : m.displayName,
             aliases: this.models
               .filter(
                 (alias) =>
@@ -1308,7 +1310,14 @@ export class ClaudeClient extends EventEmitter implements AgentClient {
         nextCursor: null,
       };
     } else if (method === "config/read") {
-      await this.metadataSession();
+      const session = await this.metadataSession();
+      // Resolve native aliases against the current SDK catalog, not the
+      // previous refresh. A concrete model ID always wins over an alias.
+      if (!text(p.cwd))
+        this.models = await this.deadline(
+          session.q!.supportedModels(),
+          "Claude Code 模型列表读取超时。",
+        );
       result = {
         config: await this.effective(
           text(p.cwd) || this.metadata!.cwd,
@@ -1402,6 +1411,8 @@ export class ClaudeClient extends EventEmitter implements AgentClient {
           status: { type: "idle" },
         },
         model: p.model ?? config.model,
+        // The actual runtime model arrives with the init or assistant event.
+        modelSource: "configuration",
         modelProvider: "claude",
         reasoningEffort:
           object(p.config).model_reasoning_effort ??
@@ -1440,8 +1451,9 @@ export class ClaudeClient extends EventEmitter implements AgentClient {
       if (!s || s.closed) throw new Error("Claude Code 会话尚未恢复。");
       if (s.turn) throw new Error("Claude Code 已有工作正在执行。");
       const previous = JSON.stringify(s.params);
+      const defaults = sessionDefaultsForModel(s.params, p.model);
       s.params = {
-        ...s.params,
+        ...defaults,
         ...(typeof p.model === "string" ? { model: p.model } : {}),
         ...(p.serviceTier !== undefined ? { serviceTier: p.serviceTier } : {}),
         ...(p.nativePermissionMode
@@ -1449,7 +1461,7 @@ export class ClaudeClient extends EventEmitter implements AgentClient {
           : {}),
         ...(p.readOnly !== undefined ? { readOnly: p.readOnly } : {}),
         config: {
-          ...object(s.params.config),
+          ...object(defaults.config),
           ...(typeof p.effort === "string"
             ? { model_reasoning_effort: p.effort }
             : {}),

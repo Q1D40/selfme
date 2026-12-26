@@ -4,6 +4,7 @@ import {
   type AwakenShortcutChoice,
   awakenKey,
   awakenPreferences,
+  storedAwakenPreferences,
   type AwakenPreferences,
   type AwakenFailure,
   type AwakenHost,
@@ -271,8 +272,7 @@ const preferenceKey = "selfme.awaken.preferences.v1";
 function readPreferences(
   ui: ReturnType<typeof useUIPreferences>,
 ): AwakenPreferences {
-  const result = awakenPreferences.safeParse(ui.read(preferenceKey, null));
-  return result.success ? result.data : { speed: "balanced", guidance: "" };
+  return storedAwakenPreferences.parse(ui.read(preferenceKey, null));
 }
 const shortcutKey = "selfme.awaken.shortcut.v1";
 function shortcutChoice(ui: ReturnType<typeof useUIPreferences>) {
@@ -355,63 +355,35 @@ function AwakenShortcutRow({ zh, host }: { zh: boolean; host: AwakenHost }) {
 function AwakenOptions({ zh, host }: { zh: boolean; host: AwakenHost }) {
   const ui = useUIPreferences();
   const [options, update] = useState(() => readPreferences(ui));
-  const change = (delta: Partial<AwakenPreferences>) => {
-    const value = { ...options, ...delta };
+  const change = (speed: string) => {
+    const value = awakenPreferences.parse({ speed });
     update(value);
     ui.write(preferenceKey, value);
   };
-  const id = useId();
+  const title = zh ? "操作节奏" : "Action pace";
   return (
     <div className="ui-group aw-options">
       <div className="ui-setting-row">
         <div>
-          <span className="ui-setting-title">
-            {zh ? "操作速度" : "Action speed"}
-          </span>
+          <span className="ui-setting-title">{title}</span>
           <p className="ui-hint">
             {zh
-              ? "调整指针移动和操作间的停顿。"
-              : "Adjust pointer movement and pauses between actions."}
+              ? "调整指针移动速度和操作之间的停顿时长。"
+              : "Adjust pointer speed and the pause between actions."}
           </p>
         </div>
         <SettingSelect
-          label={zh ? "操作速度" : "Action speed"}
+          label={title}
           value={options.speed}
           options={[
             { value: "deliberate", label: zh ? "慢速" : "Deliberate" },
             { value: "balanced", label: zh ? "均衡" : "Balanced" },
             { value: "fast", label: zh ? "快速" : "Fast" },
           ]}
-          onSelect={(value) =>
-            change({ speed: value as AwakenPreferences["speed"] })
-          }
+          onSelect={change}
         />
       </div>
       <AwakenShortcutRow zh={zh} host={host} />
-      <div className="ui-setting-row aw-guidance">
-        <div>
-          <label htmlFor={id} className="ui-setting-title">
-            {zh ? "个人偏好" : "Personal preferences"}
-          </label>
-          <p className="ui-hint">
-            {zh
-              ? "仅用于觉醒，会随请求发送给 OpenAI。请勿填写敏感信息。"
-              : "Applies to Awaken only. Sent to OpenAI with requests. Leave out sensitive information."}
-          </p>
-          <textarea
-            id={id}
-            rows={2}
-            maxLength={600}
-            placeholder={
-              zh
-                ? "例如，教我操作时，一次只说一步。"
-                : "For example, guide me one step at a time."
-            }
-            value={options.guidance}
-            onChange={(e) => change({ guidance: e.target.value })}
-          />
-        </div>
-      </div>
     </div>
   );
 }

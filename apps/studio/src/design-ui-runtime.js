@@ -21,8 +21,8 @@
       tooltipTimer = null,
       tooltipPendingTarget = null,
       tooltipElement = null;
-    function blocked() {
-      return !!(options.blocked && options.blocked());
+    function blocked(target) {
+      return !!(options.blocked && options.blocked(target));
     }
     function notify() {
       if (options.change)
@@ -68,7 +68,7 @@
 
     function scheduleTooltip(target, delay) {
       hideTooltip();
-      if (blocked() || !target || target.disabled) return;
+      if (!target || target.disabled || blocked(target)) return;
       var dialog = target.closest("dialog"),
         host = dialog || document.body;
       if (dialog && !dialog.open) return;
@@ -81,7 +81,7 @@
         if (
           !target.isConnected ||
           target.disabled ||
-          blocked() ||
+          blocked(target) ||
           (target.closest("dialog") || document.body) !== host ||
           (dialog && !dialog.open)
         )

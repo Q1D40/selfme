@@ -52,18 +52,17 @@ import {
   directExpertId,
   conversationExpertChoices,
   conversationExpertRole,
-  expertDefinitionId,
   expertDefinitionIdentity,
   expertIdsForDefinition,
   filterExpertMembers,
   historicalRoleIdentity,
-  isBuiltinExpert,
   matchesMessageRecipient,
   recentMentionedExpertIds,
   renameExpertMember,
   roleDisplayName,
   type AgentRoleBinding,
   type MemberExpert,
+  type RoleTuning,
 } from "../../../packages/contracts/src/agent-roles.ts";
 import {
   ConversationExperts,
@@ -81,7 +80,10 @@ import {
   scanRoleMentions,
   type MentionRole,
 } from "./role-mentions.tsx";
-import { expertRemovalInSnapshot } from "../../../packages/contracts/src/expert-membership.ts";
+import {
+  expertRemovalInSnapshot,
+  updateExpertBindings,
+} from "../../../packages/contracts/src/expert-membership.ts";
 import {
   expertUpdateAnchor,
   publishedExpertReply,
@@ -268,7 +270,7 @@ import { ProjectSidebar, type SidebarDrop } from "./ProjectSidebar.tsx";
 import { PreviewPanel, type PreviewDocument } from "./PreviewPanel.tsx";
 import { outlineSourceIdentity } from "./preview-documents.ts";
 import { SearchDialog } from "./SearchDialog.tsx";
-import { ToolPicker } from "./ToolPicker.tsx";
+import { RoleConfiguration } from "./RoleConfiguration.tsx";
 import { PermissionPicker } from "./PermissionPicker.tsx";
 import { SettingsPage, type SettingsSection } from "./SettingsPage.tsx";
 import {
@@ -753,6 +755,8 @@ function Application() {
         : id;
     }) ?? [];
   const stagedTools = drafts[draftKey]?.expertToolOverrides;
+  const stagedModels = drafts[draftKey]?.expertModelOverrides;
+  const stagedTunings = drafts[draftKey]?.expertTuningOverrides;
   const expertToolOverrides = useMemo(
     () => ({ ...currentConversation?.expertToolOverrides, ...stagedTools }),
     [currentConversation?.expertToolOverrides, stagedTools],
@@ -773,6 +777,16 @@ function Application() {
     ? (currentConversation.toolOverride ?? legacyAssistantTool)
     : drafts[draftKey]?.toolOverride;
   const assistantTool = assistantOverride ?? defaultTool;
+  const assistantModel = assistantOverride
+    ? currentConversation
+      ? currentConversation.modelOverride
+      : drafts[draftKey]?.modelOverride
+    : roles.assistant.model;
+  const assistantTuning = assistantOverride
+    ? currentConversation
+      ? currentConversation.tuningOverride
+      : drafts[draftKey]?.tuningOverride
+    : roles.assistant.tuning;
   const currentExecution =
     !!run &&
     !run.localDiscussion &&
@@ -1924,6 +1938,14 @@ function Application() {
     invitedRole?: string,
   ) {
     if (readOnly) return;
+    const pinnedMembers = drafts[draftKey]?.expertToolOverrides
+      ? [
+          ...members,
+          ...roleMentionsIn(text, mentionRoles, marks).map(
+            (mark) => mark.roleId,
+          ),
+        ]
+      : [];
     setDrafts((previous) => ({
       ...previous,
       [draftKey]: {
@@ -1936,14 +1958,17 @@ function Application() {
         pendingText: undefined,
         ...(previous[draftKey]?.expertToolOverrides
           ? {
+              expertTuningOverrides: draftExpertTools(
+                previous[draftKey].expertTuningOverrides,
+                pinnedMembers,
+              ),
+              expertModelOverrides: draftExpertTools(
+                previous[draftKey].expertModelOverrides,
+                pinnedMembers,
+              ),
               expertToolOverrides: draftExpertTools(
                 previous[draftKey].expertToolOverrides,
-                [
-                  ...members,
-                  ...roleMentionsIn(text, mentionRoles, marks).map(
-                    (mark) => mark.roleId,
-                  ),
-                ],
+                pinnedMembers,
               ),
             }
           : {}),
@@ -2041,6 +2066,8 @@ function Application() {
   async function setRoleTool(
     role: MemberExpert | null,
     tool: AgentRoleBinding,
+    model?: string,
+    tuning?: RoleTuning,
   ) {
     if (composerInputDisabled) return false;
     if (currentConversation && (!role || members.includes(role.id)))
@@ -2049,20 +2076,30 @@ function Application() {
         conversationId: currentConversation.id,
         roleId: role?.id ?? ASSISTANT_ROLE_ID,
         tool,
+        model,
+        ...(tuning && { tuning }),
       }));
     // A draft and an expert mentioned before joining acquire their persisted scope on send.
     setDrafts((previous) => {
       const record = previous[draftKey] ?? { text: "" };
       const next = { ...record, pendingId: undefined, pendingText: undefined };
       if (role) {
-        const tools = { ...record.expertToolOverrides };
-        if (tool === "inherit") delete tools[role.id];
-        else tools[role.id] = tool;
-        next.expertToolOverrides = Object.keys(tools).length
-          ? tools
+        const bindings = updateExpertBindings(
+          record,
+          { [role.id]: tool },
+          model ? { [role.id]: model } : undefined,
+          tuning ? { [role.id]: tuning } : undefined,
+        );
+        next.expertToolOverrides = Object.keys(bindings.expertToolOverrides)
+          .length
+          ? bindings.expertToolOverrides
           : undefined;
+        next.expertModelOverrides = bindings.expertModelOverrides;
+        next.expertTuningOverrides = bindings.expertTuningOverrides;
       } else {
         next.toolOverride = tool === "inherit" ? undefined : tool;
+        next.modelOverride = tool === "inherit" ? undefined : model;
+        next.tuningOverride = tool === "inherit" ? undefined : tuning;
       }
       return { ...previous, [draftKey]: next };
     });
@@ -2073,11 +2110,15 @@ function Application() {
     ids: string[],
   ) {
     const overrides = draftExpertTools(stagedTools, ids);
+    const models = draftExpertTools(stagedModels, ids);
+    const tunings = draftExpertTools(stagedTunings, ids);
     await capabilityCommand({
       type: "conversation.experts.add",
       conversationId,
       roleIds: ids,
       ...(overrides ? { expertToolOverrides: overrides } : {}),
+      ...(models && { expertModelOverrides: models }),
+      ...(tunings && { expertTuningOverrides: tunings }),
     });
     if (overrides)
       setDrafts((previous) => {
@@ -2085,22 +2126,48 @@ function Application() {
         if (!record?.expertToolOverrides) return previous;
         const remaining = { ...record.expertToolOverrides };
         for (const [id, tool] of Object.entries(overrides))
-          if (remaining[id] === tool) delete remaining[id];
+          if (
+            remaining[id] === tool &&
+            record.expertModelOverrides?.[id] === models?.[id] &&
+            record.expertTuningOverrides?.[id]?.effort ===
+              tunings?.[id]?.effort &&
+            record.expertTuningOverrides?.[id]?.speed === tunings?.[id]?.speed
+          )
+            delete remaining[id];
         return {
           ...previous,
-          [draftKey]: { ...record, expertToolOverrides: remaining },
+          [draftKey]: {
+            ...record,
+            expertToolOverrides: remaining,
+            expertTuningOverrides: draftExpertTools(
+              record.expertTuningOverrides,
+              Object.keys(remaining),
+            ),
+            expertModelOverrides: draftExpertTools(
+              record.expertModelOverrides,
+              Object.keys(remaining),
+            ),
+          },
         };
       });
   }
   function renderRoleTool(role: MemberExpert | null, rosterId?: string) {
     const roleId = role?.id ?? ASSISTANT_ROLE_ID;
-    const tool = role
-      ? conversationExpertRole(roles, defaultTool, role, expertToolOverrides)
-          .toolId
-      : assistantTool;
-    const base = role
-      ? conversationExpertRole(roles, defaultTool, role).toolId
-      : defaultTool;
+    const effectiveRole = role
+      ? conversationExpertRole(
+          roles,
+          defaultTool,
+          role,
+          expertToolOverrides,
+          locale,
+          stagedTools?.[roleId]
+            ? stagedModels
+            : currentConversation?.expertModelOverrides,
+          stagedTools?.[roleId]
+            ? stagedTunings
+            : currentConversation?.expertTuningOverrides,
+        )
+      : undefined;
     const binding =
       (role
         ? Object.hasOwn(expertToolOverrides, roleId)
@@ -2108,27 +2175,22 @@ function Application() {
           : undefined
         : assistantOverride) ?? "inherit";
     return (
-      <ToolPicker
+      <RoleConfiguration
         key={draftKey + ":" + roleId}
+        scope={rosterId ? "member" : "chat"}
         roleId={roleId}
-        roleName={role ? displayExpert(role) : ASSISTANT_NAME}
         rosterId={rosterId}
-        selected={tool}
-        defaultTool={base}
+        name={role ? displayExpert(role) : ASSISTANT_NAME}
         binding={binding}
+        tool={effectiveRole?.toolId ?? assistantTool}
+        model={effectiveRole ? effectiveRole.model : assistantModel}
+        tuning={effectiveRole ? effectiveRole.tuning : assistantTuning}
         tools={snapshot.tools}
+        settings={snapshot.toolSettings}
         coordinating={
           !rosterId &&
           !role &&
           addressedExpertIds({ roleMentions: draftMentions }).length > 0
-        }
-        configuration={
-          currentExecution &&
-          !run?.retiredTool &&
-          run?.configuration?.tool === tool &&
-          directExpertId(run) === role?.id
-            ? run?.configuration
-            : undefined
         }
         running={
           currentExecution &&
@@ -2138,27 +2200,9 @@ function Application() {
             run?.status === "recoverable")
         }
         disabled={composerInputDisabled}
-        onSelect={(value) => setRoleTool(role, value)}
-        manageLabel={
-          role
-            ? isBuiltinExpert(role)
-              ? "查看专家"
-              : "配置此专家"
-            : "设置 SelfMe 默认 CLI"
+        onSelect={(value, model, tuning) =>
+          setRoleTool(role, value, model, tuning)
         }
-        onManage={() => {
-          if (role) {
-            setExpertCategory("all");
-            setExpertEditor({
-              id: expertDefinitionId(role),
-              stamp: crypto.randomUUID(),
-            });
-            setView("experts");
-          } else {
-            setSettingsDestination("assistant-tool");
-            setView("settings");
-          }
-        }}
       />
     );
   }
@@ -3472,8 +3516,22 @@ function Application() {
               ...initialMembers,
             ]),
             ...(cached.toolOverride
-              ? { toolOverride: cached.toolOverride }
+              ? {
+                  toolOverride: cached.toolOverride,
+                  modelOverride: cached.modelOverride,
+                  ...(cached.tuningOverride && {
+                    tuningOverride: cached.tuningOverride,
+                  }),
+                }
               : {}),
+            expertTuningOverrides: draftExpertTools(
+              cached.expertTuningOverrides,
+              initialMembers,
+            ),
+            expertModelOverrides: draftExpertTools(
+              cached.expertModelOverrides,
+              initialMembers,
+            ),
             expertToolOverrides: draftExpertTools(
               cached.expertToolOverrides,
               initialMembers,
@@ -4484,6 +4542,7 @@ function Application() {
           key={owner.id}
           owner={owner}
           coordinatorApproval={promptSource(owner, true)}
+          toolSettings={snapshot.toolSettings}
           experts={roles.experts}
           executions={snapshot.agentRuns ?? []}
           sourceTarget={sourceTarget}
@@ -5238,7 +5297,13 @@ function Application() {
         <strong title={source || undefined}>{name}</strong>
         {owner &&
           !owner.localDiscussion &&
-          (owner.retiredTool ?? <RoleTool id={actualTool(owner)} />)}
+          (owner.retiredTool ?? (
+            <RoleTool
+              id={actualTool(owner)}
+              configuration={owner.configuration}
+              toolSettings={snapshot.toolSettings}
+            />
+          ))}
         {owner &&
           directExpertId(owner) &&
           (owner.permissionSnapshot?.policy.readOnly ||

@@ -316,7 +316,7 @@ async function scenario(page: Page, reverse: boolean, mode: Route) {
       return { stamp: f.stamp };
     },
   };
-  const agent = new AwakenVisual(io, "zh-CN", { speed: "fast", guidance: "" });
+  const agent = new AwakenVisual(io, "zh-CN", { speed: "fast" });
   const start = performance.now();
   try {
     if (mode === "managed") {

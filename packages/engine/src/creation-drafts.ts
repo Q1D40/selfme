@@ -434,13 +434,15 @@ export class CreationDrafts {
         .agentRoles()
         .experts.find((role) => role.id === id);
       if (!entry) throw Error(catalogRemoved);
-      const { name, summary, instructions, tool } = entry;
+      const { name, summary, instructions, tool, model, tuning } = entry;
       const content = creationContentSchema.parse({
         kind,
         name,
         summary,
         instructions,
         tool,
+        ...(model && { model }),
+        ...(tuning && { tuning }),
       });
       return {
         data: { content, assets: [], skills: {} },

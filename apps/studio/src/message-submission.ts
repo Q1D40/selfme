@@ -142,6 +142,10 @@ export function finishSubmission(
     expertIds: _members,
     expertMembers: _memberNames,
     toolOverride: _assistantTool,
+    modelOverride: _assistantModel,
+    tuningOverride: _assistantTuning,
+    expertTuningOverrides: _expertTuning,
+    expertModelOverrides: _expertModels,
     expertToolOverrides: _expertTools,
     ...content
   } = remaining;

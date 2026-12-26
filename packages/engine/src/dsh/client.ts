@@ -64,7 +64,7 @@ const errorText = (e: unknown) =>
 const sessionShape = (p: Value) =>
   JSON.stringify({
     model: p.model ?? null,
-    effort: object(p.config).model_reasoning_effort ?? p.effort ?? null,
+    effort: p.effort ?? object(p.config).model_reasoning_effort ?? null,
     mode: p.nativePermissionMode ?? null,
     readOnly: p.readOnly === true,
     config: p.config ?? {},
@@ -242,6 +242,15 @@ export class DshClient extends EventEmitter implements AgentClient {
   }
   private async configure(s: Session, p: Value) {
     const desired = this.desiredMode(p);
+    // Both flags are fixed by the SDK handshake. A changed role must resume first.
+    if (text(p.model) && p.model !== s.effective.model)
+      throw new Error("DeepSeek Harness 会话的模型已变化，请恢复会话后重试。");
+    const effort =
+      text(p.effort) || text(object(p.config).model_reasoning_effort);
+    if (effort && effort !== s.effective.model_reasoning_effort)
+      throw new Error(
+        "DeepSeek Harness 会话的推理强度已变化，请恢复会话后重试。",
+      );
     if (p.serviceTier && p.serviceTier !== "default")
       throw new Error("当前 DeepSeek Harness 未声明所选速度模式。");
     const policy = await s.policy.wait();
@@ -279,8 +288,8 @@ export class DshClient extends EventEmitter implements AgentClient {
     );
     const route = dshRoute(text(config.model), text(config.model_provider));
     const effort =
-      text(object(params.config).model_reasoning_effort) ||
       text(params.effort) ||
+      text(object(params.config).model_reasoning_effort) ||
       text(config.model_reasoning_effort);
     const sid = id ? nativeId(id) : randomUUID(),
       policy = new DshPolicyBridge(sid);
@@ -934,6 +943,8 @@ export class DshClient extends EventEmitter implements AgentClient {
         status: { type: s.turn ? "active" : "idle" },
       },
       model: s.effective.model,
+      // The launch route is resolved locally before opening the session.
+      modelSource: "configuration",
       modelProvider: s.effective.model_provider,
       reasoningEffort: s.effective.model_reasoning_effort,
       serviceTier: null,

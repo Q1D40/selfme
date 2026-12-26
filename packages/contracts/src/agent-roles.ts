@@ -1,6 +1,7 @@
 import type { AppLocale } from "./language.ts";
 import { englishExpertInstructions } from "./expert-instructions.en.ts";
 import { z } from "zod";
+import { toolDefaultsSchema } from "./tool-settings.ts";
 import type { RunView, UserInput } from "./contracts.ts";
 import { AGENT_TOOL_IDS, type AgentToolId } from "./ui-services.ts";
 import { translateAppText } from "./localization.ts";
@@ -13,6 +14,32 @@ export const agentRoleIdSchema = z
   .min(1)
   .max(64)
   .regex(/^[a-z0-9-]+$/);
+// Explicit options belong to one CLI. Omitted fields follow its defaults.
+export const roleModelSchema = toolDefaultsSchema.shape.model.refine(
+  (value) => value !== "inherit",
+);
+export const roleTuningSchema = z
+  .object({
+    effort: toolDefaultsSchema.shape.effort
+      .refine((value) => value !== "inherit")
+      .optional(),
+    speed: toolDefaultsSchema.shape.speed
+      .refine((value) => value !== "inherit")
+      .optional(),
+  })
+  .strict();
+export type RoleTuning = z.infer<typeof roleTuningSchema>;
+
+/** Snapshot the explicit fields only, so later edits cannot change queued work. */
+export function copyRoleTuning(tuning?: RoleTuning): RoleTuning | undefined {
+  if (!tuning) return;
+  const { effort, speed } = tuning;
+  const copy: RoleTuning = {};
+  if (effort && effort !== "inherit") copy.effort = effort;
+  if (speed && speed !== "inherit") copy.speed = speed;
+  return copy.effort || copy.speed ? copy : undefined;
+}
+
 const binding = z.enum(["inherit", ...AGENT_TOOL_IDS]);
 const builtinExpertId = z.enum([
   "research",
@@ -69,6 +96,8 @@ const editableRoleSchema = z
     summary: z.string().trim().min(1).max(EXPERT_SUMMARY_LIMIT).optional(),
     instructions: z.string().trim().max(EXPERT_INSTRUCTIONS_LIMIT),
     tool: binding,
+    model: roleModelSchema.optional(),
+    tuning: roleTuningSchema.optional(),
   })
   .strict();
 const roleSchema = editableRoleSchema.extend({
@@ -91,6 +120,8 @@ const rolesSchema = z
     catalogVersion: z.number().int().nonnegative().default(1),
     assistantConfigured: z.boolean().default(false),
     expertDefaultTool: binding.default("inherit"),
+    expertDefaultModel: roleModelSchema.optional(),
+    expertDefaultTuning: roleTuningSchema.optional(),
     assistant: roleSchema,
     experts: z.array(roleSchema),
   })
@@ -120,6 +151,8 @@ export type AgentRoleExecution = Pick<
   | "member"
 > & {
   toolId: AgentToolId;
+  model?: string;
+  tuning?: RoleTuning;
   workMethod?: string;
 };
 
@@ -445,16 +478,28 @@ function legacySummary(role: Pick<AgentRole, "instructions" | "name">): string {
     : firstLine;
 }
 
+/** Replace the whole binding so changing or unpinning a CLI clears its options. */
+function withRoleBinding(
+  role: AgentRole,
+  { tool, model, tuning }: Pick<AgentRole, "tool" | "model" | "tuning"> = role,
+): AgentRole {
+  const updated = { ...role, tool };
+  if (tool !== "inherit" && model) updated.model = model;
+  else delete updated.model;
+  const options = tool !== "inherit" && copyRoleTuning(tuning);
+  if (options) updated.tuning = options;
+  else delete updated.tuning;
+  return updated;
+}
+
 function upgradeExperts(stored: StoredRole[], version: number): AgentRole[] {
   const presetsToAppend: AgentRole[] = [];
   const experts = stored.map(({ methodId, ...role }): AgentRole => {
     if (role.builtin)
-      return {
-        ...presetsById.get(role.builtin)!,
-        id: role.id,
-        name: role.name,
-        tool: role.tool,
-      };
+      return withRoleBinding(
+        { ...presetsById.get(role.builtin)!, id: role.id, name: role.name },
+        role,
+      );
     const preset =
       !role.sourceRoleId && version < 5
         ? legacyPresetsById.get(role.id)
@@ -469,7 +514,7 @@ function upgradeExperts(stored: StoredRole[], version: number): AgentRole[] {
         role.instructions === oldDuty &&
         (!role.summary || role.summary === preset.summary)
       )
-        return { ...preset, tool: role.tool };
+        return withRoleBinding(preset, role);
 
       // Existing conversations and mentions keep this ID, including ones that
       // previously addressed it by its localized English name.
@@ -603,12 +648,26 @@ export function resolveAgentRole(
   };
 }
 
+export function expertDefaultModel(roles: AgentRoles) {
+  return roles.expertDefaultTool === "inherit"
+    ? roles.assistant.model
+    : roles.expertDefaultModel;
+}
+
+export function expertDefaultTuning(roles: AgentRoles) {
+  return roles.expertDefaultTool === "inherit"
+    ? roles.assistant.tuning
+    : roles.expertDefaultTuning;
+}
+
 export function conversationExpertRole(
   roles: AgentRoles,
   selfmeTool: AgentToolId,
   expert: MemberExpert,
   overrides?: Record<string, AgentToolId>,
   locale: AppLocale = "zh-CN",
+  models?: Record<string, string>,
+  expertTuningOverrides?: Record<string, RoleTuning>,
 ): AgentRoleExecution {
   const resolved = resolveAgentRole(
     expert,
@@ -618,9 +677,23 @@ export function conversationExpertRole(
     resolved.instructions = expertInstructions(expert, locale);
     resolved.summary = translateAppText(expertCardSummary(expert), locale);
   }
-  return overrides && Object.hasOwn(overrides, expert.id)
-    ? { ...resolved, toolId: overrides[expert.id] }
-    : resolved;
+  const pinned = overrides && Object.hasOwn(overrides, expert.id);
+  const model = pinned
+    ? models?.[expert.id]
+    : expert.tool === "inherit"
+      ? expertDefaultModel(roles)
+      : expert.model;
+  const tuning = copyRoleTuning(
+    pinned
+      ? expertTuningOverrides?.[expert.id]
+      : expert.tool === "inherit"
+        ? expertDefaultTuning(roles)
+        : expert.tuning,
+  );
+  if (pinned) resolved.toolId = overrides[expert.id];
+  if (model) resolved.model = model;
+  if (tuning) resolved.tuning = tuning;
+  return resolved;
 }
 
 export function directExpertId(run: {
@@ -858,6 +931,8 @@ export const agentRoleCommands = [
       type: z.literal("role.expert-default"),
       expectedRevision: z.number().int().nonnegative(),
       tool: binding,
+      model: roleModelSchema.optional(),
+      tuning: roleTuningSchema.optional(),
     })
     .strict(),
   z
@@ -892,7 +967,15 @@ export function changeAgentRoles(
     throw Error("角色配置已经变化，请重新打开后再编辑。");
   const revision = current.revision + 1;
   if (command.type === "role.expert-default")
-    return { ...current, revision, expertDefaultTool: command.tool };
+    return {
+      ...current,
+      revision,
+      expertDefaultTool: command.tool,
+      expertDefaultModel:
+        command.tool === "inherit" ? undefined : command.model,
+      expertDefaultTuning:
+        command.tool === "inherit" ? undefined : copyRoleTuning(command.tuning),
+    };
   const roleId =
     command.type === "role.remove" ? command.roleId : command.role.id;
   const existing = current.experts.find((role) => role.id === roleId);
@@ -912,7 +995,7 @@ export function changeAgentRoles(
       revision,
       experts: current.experts.map((expert) =>
         expert.id === existing.id
-          ? { ...existing, tool: command.role.tool }
+          ? withRoleBinding(expert, command.role)
           : expert,
       ),
     };
@@ -925,7 +1008,7 @@ export function changeAgentRoles(
       experts: current.experts.filter((role) => role.id !== command.roleId),
     };
   }
-  let role: AgentRole = command.role;
+  let role = withRoleBinding(command.role);
   if (command.type === "role.clone") {
     const source = current.experts.find(
       (expert) => expert.id === command.sourceRoleId,
@@ -934,8 +1017,17 @@ export function changeAgentRoles(
     if (!origin) throw Error("找不到可复制的专家。");
     if (existing || role.id === ASSISTANT_ROLE_ID || presetsById.has(role.id))
       throw Error("专家标识已被使用，请重新创建副本。");
-    const { id, name, summary, instructions, tool } = command.role;
-    role = { id, name, summary, instructions, tool, sourceRoleId: origin };
+    const { id, name, summary, instructions, tool, model, tuning } = role;
+    role = {
+      id,
+      name,
+      summary,
+      instructions,
+      tool,
+      ...(model && { model }),
+      ...(tuning && { tuning }),
+      sourceRoleId: origin,
+    };
   } else {
     if (
       role.builtin ||
@@ -957,7 +1049,7 @@ export function changeAgentRoles(
       ...current,
       revision,
       assistantConfigured: true,
-      assistant: { ...current.assistant, tool: role.tool },
+      assistant: withRoleBinding(current.assistant, role),
     };
   if (!role.instructions.trim()) throw Error("请填写工作指令。");
   if (!role.summary?.trim()) {
@@ -988,11 +1080,47 @@ export function changeRoleToolDefaults(
   current: AgentRoles,
   selectedTool: AgentToolId,
   command: z.infer<(typeof agentRoleCommands)[number]>,
+  validate?: (tool: AgentToolId, model?: string, tuning?: RoleTuning) => void,
 ) {
   const roles = changeAgentRoles(current, command);
+  // Settings, expert profiles and saved drafts share this boundary. Renaming
+  // an expert must remain possible even when a provider retired its model.
+  if (validate && command.type !== "role.remove") {
+    const selection =
+      command.type === "role.expert-default" ? command : command.role;
+    if (selection.tool !== "inherit" && (selection.model || selection.tuning)) {
+      const previous =
+        command.type === "role.expert-default"
+          ? {
+              tool: current.expertDefaultTool,
+              model: current.expertDefaultModel,
+              tuning: current.expertDefaultTuning,
+            }
+          : command.role.id === ASSISTANT_ROLE_ID
+            ? { ...current.assistant, tool: selectedTool }
+            : current.experts.find((r) => r.id === command.role.id);
+      if (
+        previous?.tool !== selection.tool ||
+        previous.model !== selection.model ||
+        previous.tuning?.effort !== selection.tuning?.effort ||
+        previous.tuning?.speed !== selection.tuning?.speed
+      )
+        validate(selection.tool, selection.model, selection.tuning);
+    }
+  }
   // Accept an older client's SelfMe-only command without persisting a second
   // source for the assistant default in the new catalog.
   if (command.type === "role.save" && command.role.id === ASSISTANT_ROLE_ID) {
+    // Editing options of the current default must not pin experts
+    // which follow SelfMe. Keep the legacy migration for a CLI change.
+    if (command.role.tool === selectedTool)
+      return {
+        selectedTool,
+        roles: {
+          ...roles,
+          assistant: { ...roles.assistant, tool: "inherit" as const },
+        },
+      };
     if (command.role.tool === "inherit")
       return {
         selectedTool: expertDefaultTool(current, selectedTool),

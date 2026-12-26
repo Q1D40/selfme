@@ -36,7 +36,32 @@ const models = (s) => ({
   currentModelId: s.model,
   availableModels: [
     { modelId: "antigravity-fixture-pro", name: "Antigravity Fixture Pro" },
-    { modelId: "antigravity-fixture-flash", name: "Antigravity Fixture Flash" },
+    ...(process.argv.includes("--fixture-model-metadata")
+      ? [
+          {
+            modelId: "unavailable",
+            name: "Unavailable",
+            _meta: {
+              supportsReasoningEffort: false,
+              reasoningEfforts: ["low"],
+            },
+          },
+          { modelId: "plain", name: "Plain" },
+          { modelId: "plain-high", name: "Plain High" },
+        ]
+      : []),
+    {
+      modelId: "antigravity-fixture-flash",
+      name: "Antigravity Fixture Flash",
+      ...(process.argv.includes("--fixture-model-metadata")
+        ? {
+            _meta: {
+              supportsReasoningEffort: true,
+              reasoningEfforts: ["low", "medium", "high"].map((id) => ({ id })),
+            },
+          }
+        : {}),
+    },
   ],
 });
 const configOptions = (s) => [
@@ -51,17 +76,36 @@ const configOptions = (s) => [
       name: m.name,
     })),
   },
-  {
-    type: "select",
-    category: "thought_level",
-    id: "thought_level",
-    name: "Thinking level",
-    currentValue: s.effort,
-    options: (s.model.endsWith("-flash")
-      ? ["low", "medium", "high"]
-      : ["low", "high"]
-    ).map((value) => ({ value, name: value })),
-  },
+  ...(process.argv.includes("--fixture-model-metadata") &&
+  s.model.endsWith("-pro")
+    ? [
+        {
+          type: "select",
+          category: "speed",
+          id: "speed",
+          currentValue: s.speed || "standard",
+          options: ["standard", "fast"].map((value) => ({
+            value,
+            name: value,
+          })),
+        },
+      ]
+    : []),
+  ...(s.model.startsWith("plain")
+    ? []
+    : [
+        {
+          type: "select",
+          category: "thought_level",
+          id: "thought_level",
+          name: "Thinking level",
+          currentValue: s.effort,
+          options: (s.model.endsWith("-flash")
+            ? ["low", "medium", "high"]
+            : ["low", "high"]
+          ).map((value) => ({ value, name: value })),
+        },
+      ]),
   {
     type: "select",
     category: "mode",
@@ -442,6 +486,9 @@ async function handle(method, p) {
     const option = configOptions(s).find((o) => o.id === p.configId);
     if (!option?.options.some((o) => o.value === p.value))
       throw new Error("Option unavailable");
+    if (process.argv.includes("--fixture-model-metadata"))
+      await writeFile(path.join(root, "config-write"), p.configId);
+    if (p.configId === "speed") s.speed = p.value;
     if (p.configId === "model") s.model = p.value;
     if (p.configId === "mode") s.mode = p.value;
     if (p.configId === "thought_level") s.effort = p.value;

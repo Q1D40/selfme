@@ -35,7 +35,7 @@ const nativeSessionShape = (params: Value) =>
     backgroundText: params.backgroundText === true,
     model: params.model ?? null,
     effort:
-      object(params.config).model_reasoning_effort ?? params.effort ?? null,
+      params.effort ?? object(params.config).model_reasoning_effort ?? null,
     roots:
       object(params.config)["sandbox_workspace_write.writable_roots"] ?? [],
     mcp: Object.entries(object(params.config))
@@ -352,7 +352,7 @@ export class QwenClient extends EventEmitter implements AgentClient {
     }
     if (text(params.model)) args.push("--model", text(params.model));
     const effort =
-      text(object(params.config).model_reasoning_effort) || text(params.effort);
+      text(params.effort) || text(object(params.config).model_reasoning_effort);
     if (effort) args.push("--reasoning-effort", effort);
     if (params.nativePermissionMode || this.readOnly(params)) {
       const requested = text(params.nativePermissionMode);
@@ -621,7 +621,7 @@ export class QwenClient extends EventEmitter implements AgentClient {
         "Qwen Code 未采用所选模型，请核对本机 Qwen 支持的模型 ID。",
       );
     const effort =
-      text(object(params.config).model_reasoning_effort) || text(params.effort);
+      text(params.effort) || text(object(params.config).model_reasoning_effort);
     if (effort) {
       const o = this.modelOption(s, "thought_level");
       if (
@@ -989,25 +989,49 @@ export class QwenClient extends EventEmitter implements AgentClient {
       result = { account: { type: "native" }, requiresOpenaiAuth: false };
     } else if (method === "model/list") {
       const s = await this.metadataSession(undefined, [], true);
+      const legacy = list(object(s.data.models).availableModels).map(object);
+      const modelOptions = this.optionValues(
+        this.modelOption(s, "model") ?? {},
+      );
+      const models = legacy.length
+        ? legacy
+        : modelOptions.map((entry): Value => ({
+            ...entry,
+            modelId: entry.value,
+          }));
+      const byId = new Map(
+        modelOptions.map((entry) => [text(entry.value), entry]),
+      );
       result = {
-        data: list(object(s.data.models).availableModels)
-          .map(object)
+        data: models
           .filter((m) => text(m.modelId))
-          .map((m) => ({
-            model: m.modelId,
-            displayName: m.name || m.modelId,
-            isDefault: m.modelId === this.selectedModel(s),
-            supportsSpeed: false,
-            // ACP declares effort values for the selected model; do not apply them to other models.
-            ...(m.modelId === this.selectedModel(s) &&
-            this.modelOption(s, "thought_level")
-              ? {
-                  supportedReasoningEfforts: this.optionValues(
-                    this.modelOption(s, "thought_level")!,
-                  ).map((e) => ({ reasoningEffort: e.value })),
-                }
-              : {}),
-          })),
+          .map((m) => {
+            const current = m.modelId === this.selectedModel(s);
+            // Only the active session reports its actual options. For other
+            // models, trust their own capability declarations, never the active one.
+            const option = current && this.modelOption(s, "thought_level");
+            const meta = object(m._meta ?? byId.get(text(m.modelId))?._meta);
+            const efforts = option
+              ? this.optionValues(option).map((e) => text(e.value))
+              : !current && meta.supportsReasoningEffort === true
+                ? list(meta.reasoningEfforts).map(
+                    (e) =>
+                      text(object(e).id) || text(object(e).value) || text(e),
+                  )
+                : [];
+            const supported = [...new Set(efforts.filter(Boolean))].map(
+              (reasoningEffort) => ({ reasoningEffort }),
+            );
+            return {
+              model: m.modelId,
+              displayName: m.name || m.modelId,
+              isDefault: current,
+              supportsSpeed: false,
+              ...(supported.length
+                ? { supportedReasoningEfforts: supported }
+                : {}),
+            };
+          }),
         nextCursor: null,
       };
     } else if (method === "config/read")

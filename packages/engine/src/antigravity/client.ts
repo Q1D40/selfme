@@ -1,4 +1,5 @@
 import { executionCapabilities } from "../execution-capabilities.ts";
+import { sessionDefaultsForModel } from "../tool-settings.ts";
 import { additionalNativePermissionMode } from "../../../contracts/src/permission-modes.ts";
 import { mcpToolResult } from "../tool-content.ts";
 import { EventEmitter } from "node:events";
@@ -58,6 +59,10 @@ function selectOptions(option?: Value) {
     .flatMap((entry) =>
       Array.isArray(entry.options) ? entry.options.map(object) : [entry],
     );
+}
+// SelfMe represents the standard speed as "default". Keep all other ACP IDs intact.
+function speedId(value: string) {
+  return value === "standard" ? "default" : value;
 }
 function normalizeCall(call: Value, bridgeName?: string): Value {
   const input = object(call.rawInput);
@@ -610,7 +615,7 @@ export class AntigravityClient extends EventEmitter implements AgentClient {
       model_provider: "antigravity",
       model_reasoning_effort:
         text(this.modelOption(s, "thought_level")?.currentValue) || null,
-      service_tier: text(this.speedOption(s)?.currentValue) || null,
+      service_tier: speedId(text(this.speedOption(s)?.currentValue)) || null,
       nativePermissionMode: this.mode(s),
     };
   }
@@ -633,6 +638,75 @@ export class AntigravityClient extends EventEmitter implements AgentClient {
         .some((entry) => entry.id === option.id && entry.currentValue === value)
     )
       throw new Error("Antigravity CLI 没有接受所选会话配置。");
+  }
+  private modelCapabilities(s: Session) {
+    const efforts = selectOptions(this.modelOption(s, "thought_level"))
+      .filter((o) => text(o.value))
+      .map((o) => ({
+        reasoningEffort: text(o.value),
+        displayName: text(o.name),
+      }));
+    const tiers = selectOptions(this.speedOption(s))
+      .filter((o) => text(o.value))
+      .map((o) => ({
+        id: speedId(text(o.value)),
+        name: text(o.name) || text(o.value),
+      }));
+    // The shared picker always offers Standard. Do not advertise a speed
+    // switch if the ACP session has no mapped standard setting to return to.
+    const supportsSpeed =
+      tiers.some((o) => o.id === "default") &&
+      tiers.some((o) => o.id !== "default");
+    return {
+      supportsSpeed,
+      ...(supportsSpeed ? { serviceTiers: tiers } : {}),
+      ...(efforts.length ? { supportedReasoningEfforts: efforts } : {}),
+    };
+  }
+  private modelCatalog(s: Session) {
+    // A catalogue read must never change a CLI's selected model, even in a
+    // metadata session. Never infer reasoning tiers from a model name.
+    const active = this.selectedModel(s);
+    const legacy = list(object(s.data.models).availableModels).map(object);
+    const byId = new Map(legacy.map((entry) => [text(entry.modelId), entry]));
+    const options = selectOptions(this.modelOption(s, "model"));
+    const values = options.length ? options : legacy;
+    return {
+      data: values.flatMap((entry) => {
+        const id = text(entry.value) || text(entry.modelId);
+        if (!id) return [];
+        const same = byId.get(id);
+        const meta = object(entry._meta ?? same?._meta);
+        const effortIds =
+          id !== active && meta.supportsReasoningEffort === true
+            ? list(meta.reasoningEfforts)
+                .map(
+                  (e) => text(object(e).id) || text(object(e).value) || text(e),
+                )
+                .filter(Boolean)
+            : [];
+        return [
+          {
+            model: id,
+            displayName: text(entry.name) || text(same?.name) || id,
+            isDefault: id === active,
+            ...(id === active
+              ? this.modelCapabilities(s)
+              : {
+                  supportsSpeed: false,
+                  ...(effortIds.length
+                    ? {
+                        supportedReasoningEfforts: [...new Set(effortIds)].map(
+                          (reasoningEffort) => ({ reasoningEffort }),
+                        ),
+                      }
+                    : {}),
+                }),
+          },
+        ];
+      }),
+      nextCursor: null,
+    };
   }
   private async configure(s: Session, params: Value) {
     const desiredMode = this.readOnly(params)
@@ -666,7 +740,7 @@ export class AntigravityClient extends EventEmitter implements AgentClient {
         throw new Error("Antigravity CLI 未接受所选模型。");
     }
     const effort =
-      text(object(params.config).model_reasoning_effort) || text(params.effort);
+      text(params.effort) || text(object(params.config).model_reasoning_effort);
     if (effort) {
       const o = this.modelOption(s, "thought_level");
       if (!o || !selectOptions(o).some((v) => v.value === effort))
@@ -676,12 +750,11 @@ export class AntigravityClient extends EventEmitter implements AgentClient {
     const speed = text(params.serviceTier);
     if (speed) {
       const option = this.speedOption(s);
-      if (
-        option &&
-        selectOptions(option).some((value) => value.value === speed)
-      )
-        await this.choose(s, option, speed);
-      else if (speed !== "default")
+      const native = selectOptions(option).find(
+        (o) => speedId(text(o.value)) === speed,
+      );
+      if (option && native) await this.choose(s, option, text(native.value));
+      else if (speed !== "default" || option)
         throw new Error("当前 Antigravity CLI 未声明支持所选速度模式。");
     }
   }
@@ -1089,55 +1162,9 @@ export class AntigravityClient extends EventEmitter implements AgentClient {
       await this.metadataSession();
       result = { account: { type: "native" }, requiresOpenaiAuth: false };
     } else if (method === "model/list") {
-      const s = await this.metadataSession(undefined, [], true),
-        model = this.modelOption(s, "model"),
-        efforts = this.modelOption(s, "thought_level");
-      const legacy = list(object(s.data.models).availableModels).map(object);
-      const values = model
-        ? selectOptions(model).map((o) => ({ id: o.value, name: o.name }))
-        : legacy.map((o) => ({ id: o.modelId, name: o.name }));
-      result = {
-        data: values
-          .map((v) => ({ id: text(v.id), name: text(v.name) }))
-          .filter(({ id }) => !!id)
-          .map(({ id, name }) => {
-            const current = id === this.selectedModel(s);
-            const supported =
-              current && efforts
-                ? selectOptions(efforts).map((o) => ({
-                    reasoningEffort: text(o.value),
-                    displayName: text(o.name),
-                  }))
-                : legacy.flatMap((entry) => {
-                    const native = text(entry.modelId);
-                    const suffix = native.startsWith(id + "-")
-                      ? native.slice(id.length + 1)
-                      : "";
-                    return /^(?:low|medium|high|xhigh|max)$/.test(suffix)
-                      ? [{ reasoningEffort: suffix }]
-                      : [];
-                  });
-            const tiers = current ? selectOptions(this.speedOption(s)) : [];
-            return {
-              model: id,
-              displayName: name || id,
-              isDefault: current,
-              supportsSpeed: tiers.length > 1,
-              ...(tiers.length > 1
-                ? {
-                    serviceTiers: tiers.map((o) => ({
-                      id: text(o.value),
-                      name: text(o.name) || text(o.value),
-                    })),
-                  }
-                : {}),
-              ...(supported.length
-                ? { supportedReasoningEfforts: supported }
-                : {}),
-            };
-          }),
-        nextCursor: null,
-      };
+      result = this.modelCatalog(
+        await this.metadataSession(undefined, [], true),
+      );
     } else if (method === "config/read") {
       const s = await this.metadataSession(text(p.cwd) || undefined, [], true);
       if (text(p.model)) await this.configure(s, { model: text(p.model) });
@@ -1239,7 +1266,10 @@ export class AntigravityClient extends EventEmitter implements AgentClient {
       const s = this.sessions.get(text(p.threadId));
       if (!s || s.closed) throw new Error("Antigravity CLI 会话尚未恢复。");
       if (s.turn) throw new Error("Antigravity CLI 已有工作正在执行。");
-      await this.configure(s, { ...s.params, ...p });
+      await this.configure(s, {
+        ...sessionDefaultsForModel(s.params, p.model),
+        ...p,
+      });
       const turn = {
         id: randomUUID(),
         status: "inProgress",

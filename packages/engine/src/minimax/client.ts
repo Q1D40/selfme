@@ -5,6 +5,7 @@ import {
   recordAcpItem,
 } from "../acp/activity.ts";
 import { executionCapabilities } from "../execution-capabilities.ts";
+import { sessionDefaultsForModel } from "../tool-settings.ts";
 import { mcpToolResult } from "../tool-content.ts";
 import { EventEmitter } from "node:events";
 import { approvalPresentation } from "../../../contracts/src/approval.ts";
@@ -572,7 +573,7 @@ export class MiniMaxClient extends EventEmitter implements AgentClient {
         throw new Error("MiniMax Code 未确认采用所选模型。");
     }
     const effort =
-      text(object(params.config).model_reasoning_effort) || text(params.effort);
+      text(params.effort) || text(object(params.config).model_reasoning_effort);
     if (effort) {
       const option = this.modelOption(s, "thought_level");
       if (!option || !this.optionValues(option).some((v) => v.value === effort))
@@ -939,6 +940,7 @@ export class MiniMaxClient extends EventEmitter implements AgentClient {
       try {
         for (const m of models) {
           let thinking: Value | undefined;
+          let rejected = false;
           if (m.value === this.selectedModel(s))
             thinking = this.modelOption(s, "thought_level");
           else if (models.length <= 12) {
@@ -946,15 +948,18 @@ export class MiniMaxClient extends EventEmitter implements AgentClient {
               await this.setOption(s, "model", text(m.value));
               if (this.selectedModel(s) === m.value)
                 thinking = this.modelOption(s, "thought_level");
+              else rejected = true;
             } catch (error) {
-              // Some native catalog entries reject their own variant. Keep the advertised
-              // identity, but do not borrow parameters from the previously selected model.
               if (!(error instanceof MiniMaxRequestError) || s.closed)
                 throw error;
+              rejected = true;
             }
           }
           data.push({
             model: m.value,
+            // Preserve the native ID in the raw catalogue, but do not offer an
+            // option the CLI just rejected. A refresh probes it again.
+            ...(rejected && { hidden: true }),
             displayName: m.name || m.value,
             isDefault: m.value === original,
             supportsSpeed: false,
@@ -1086,7 +1091,10 @@ export class MiniMaxClient extends EventEmitter implements AgentClient {
       const s = this.sessions.get(text(p.threadId));
       if (!s || s.closed) throw new Error("MiniMax Code 会话尚未恢复。");
       if (s.turn) throw new Error("MiniMax Code 已有工作正在执行。");
-      await this.configure(s, { ...s.params, ...p });
+      await this.configure(s, {
+        ...sessionDefaultsForModel(s.params, p.model),
+        ...p,
+      });
       await s.fileChanges.capture(
         s.cwd,
         list(

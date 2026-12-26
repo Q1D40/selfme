@@ -406,7 +406,7 @@ async function run(page: Page, task: Task, reverse: boolean) {
       });
     },
   };
-  const visual = new AwakenVisual(io, "zh-CN", { speed: "fast", guidance: "" });
+  const visual = new AwakenVisual(io, "zh-CN", { speed: "fast" });
   try {
     const r = literal
       ? await replay(visual, literal.parts)

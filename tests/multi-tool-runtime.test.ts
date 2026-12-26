@@ -48,6 +48,7 @@ import {
   agentRoles,
   roleDisplayName,
   type AgentRole,
+  type RoleTuning,
 } from "../packages/contracts/src/agent-roles.ts";
 import {
   LOCAL_ATTACHMENTS_HEADER,
@@ -94,6 +95,7 @@ class NativeFixture extends CodexRPC {
   waitForSteerReceipt?: Promise<void>;
   closed = 0;
   mismatchReceipt = false;
+  extraModels: string[] = [];
   constructor(readonly tool: AgentToolId) {
     super(process.execPath, []);
   }
@@ -192,9 +194,19 @@ class NativeFixture extends CodexRPC {
     else if (method === "model/list")
       value = {
         data: [
+          ...this.extraModels.map((model) => ({
+            model,
+            supportedReasoningEfforts:
+              this.tool === "kimi"
+                ? [{ reasoningEffort: "on" }, { reasoningEffort: "off" }]
+                : [{ reasoningEffort: "low" }],
+          })),
           {
             model: this.tool + "-model",
-            supportedReasoningEfforts: [{ reasoningEffort: "high" }],
+            supportedReasoningEfforts: [
+              { reasoningEffort: "high" },
+              { reasoningEffort: "low" },
+            ],
             serviceTiers: [
               {
                 id: this.tool === "claude" ? "fast" : "priority",
@@ -247,6 +259,9 @@ class NativeFixture extends CodexRPC {
           status: { type: "idle" },
         },
         model: p.model ?? this.tool + "-model",
+        ...(["claude", "dsh"].includes(this.tool) && {
+          modelSource: "configuration",
+        }),
         modelProvider: this.tool,
         reasoningEffort: p.config?.model_reasoning_effort ?? "high",
         serviceTier: p.serviceTier ?? "default",
@@ -265,7 +280,7 @@ class NativeFixture extends CodexRPC {
                     : p.sandbox === "read-only"
                       ? "readOnly"
                       : "workspaceWrite",
-                writableRoots: [p.cwd],
+                ...(p.sandbox !== "read-only" && { writableRoots: [p.cwd] }),
                 networkAccess: this.networkAccess,
               },
             }),
@@ -476,6 +491,174 @@ async function callNativeTool(
     contentItems: { text: string }[];
   };
 }
+
+test("assistant and direct experts pin different models on every CLI, without mutating its defaults", async () => {
+  const f = await setup();
+  try {
+    for (const tool of AGENT_TOOL_IDS) {
+      const cli = f.fixtures[tool];
+      cli.extraModels = [tool + "-one", tool + "-two"];
+      await f.runtime.connect(tool);
+      const thinking = tool === "kimi";
+      const task = await f.runtime.command({
+        type: "conversation.start",
+        projectId: f.projectId,
+        toolOverride: tool,
+        modelOverride: tool + "-one",
+        ...(thinking && { tuningOverride: { effort: "on" } }),
+        expertIds: ["research"],
+        expertToolOverrides: { research: tool },
+        expertModelOverrides: { research: tool + "-two" },
+        ...(thinking && {
+          expertTuningOverrides: { research: { effort: "off" } },
+        }),
+        text: "第一项",
+        commandId: randomUUID(),
+      });
+      const finish = async (id: string, model: string, effort?: string) => {
+        await until(
+          () => !!f.store.run(id).turnId || f.store.run(id).status === "failed",
+        );
+        const run = f.store.run(id);
+        assert.equal(run.status, "running", tool + " " + run.error);
+        assert.equal(run.configuration?.effective.model, model);
+        if (tool === "claude" || tool === "dsh") {
+          assert.equal(run.configuration?.reportedModel, undefined);
+          if (tool === "claude") {
+            cli.emit("notification", {
+              method: "agent/configuration",
+              params: { threadId: run.threadId, model },
+            });
+            await until(
+              () => f.store.run(id).configuration?.reportedModel === model,
+            );
+          }
+        } else assert.equal(run.configuration?.reportedModel, model);
+        const turn = cli.calls.findLast((c) => c.method === "turn/start")!.p;
+        assert.equal(turn.model, model);
+        if (effort) assert.equal(turn.effort, effort);
+        await cli.finish(run.threadId!, "已完成", run.revision);
+        await until(() => f.store.run(id).status === "completed");
+      };
+      await finish(task.runId!, tool + "-one", thinking ? "on" : undefined);
+      const conversationId = task.conversationId!;
+      const direct = await f.runtime.command({
+        type: "conversation.message",
+        conversationId,
+        expertRoleId: "research",
+        text: "请检查",
+        commandId: randomUUID(),
+      });
+      await finish(direct.runId!, tool + "-two", thinking ? "off" : undefined);
+      await f.runtime.command({
+        type: "conversation.role-tool",
+        conversationId,
+        roleId: "assistant",
+        tool,
+      });
+      const follow = await f.runtime.command({
+        type: "conversation.message",
+        conversationId,
+        text: "总结",
+        commandId: randomUUID(),
+      });
+      await finish(follow.runId!, tool + "-model");
+      assert.deepEqual(f.store.run(follow.runId!).configuration?.requested, {
+        model: "inherit",
+        effort: "inherit",
+        speed: "inherit",
+      });
+      assert.equal(
+        f.store.run(task.runId!).configuration?.effective.model,
+        tool + "-one",
+      );
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test("the global model follows the CLI until pinned and separates expert defaults without stale crossover", async () => {
+  const f = await setup();
+  try {
+    f.codex.extraModels = ["primary", "secondary"];
+    await f.runtime.connect("codex");
+    const defaults = {
+      model: "codex-model",
+      effort: "high",
+      speed: "priority",
+    };
+    await f.runtime.command({
+      type: "role.save",
+      role: {
+        ...f.store.agentRoles().assistant,
+        tool: "codex",
+        model: defaults.model,
+        tuning: { effort: defaults.effort, speed: defaults.speed },
+      },
+      expectedRevision: f.store.agentRoles().revision,
+    });
+    const save = (role: AgentRole) =>
+      f.runtime.command({
+        type: "role.save",
+        role,
+        expectedRevision: f.store.agentRoles().revision,
+      });
+    await save({
+      ...f.store.agentRoles().assistant,
+      tool: "codex",
+      model: "primary",
+      tuning: { effort: "low" },
+    });
+    const base = f.store.agentRoles();
+    assert.equal(base.expertDefaultTool, "inherit");
+    await save({
+      ...base.experts.find((role) => role.id === "research")!,
+      tool: "codex",
+      model: "secondary",
+    });
+    const task = await f.runtime.command({
+      type: "conversation.start",
+      projectId: f.projectId,
+      expertIds: ["research", "verification"],
+      text: "第一项",
+      commandId: randomUUID(),
+    });
+    await until(() => !!f.store.run(task.runId!).turnId);
+    const run = f.store.run(task.runId!);
+    assert.equal(run.role?.model, "primary");
+    assert.deepEqual(run.role?.tuning, { effort: "low" });
+    assert.deepEqual(run.expertTunings, { verification: { effort: "low" } });
+    // The new model supports the role's effort, but lacks a speed control.
+    assert.deepEqual(run.configuration?.requested, {
+      model: "primary",
+      effort: "low",
+      speed: "inherit",
+    });
+    const turn = f.codex.calls.findLast((c) => c.method === "turn/start")!.p;
+    assert.equal(turn.effort, "low");
+    assert.equal(turn.serviceTier, "default");
+    assert.equal("defaults" in f.runtime.snapshot().toolSettings!.codex, false);
+    assert.deepEqual(run.expertModels, {
+      research: "secondary",
+      verification: "primary",
+    });
+    await f.codex.finish(run.threadId!, "已完成", run.revision);
+    await until(() => f.store.run(task.runId!).status === "completed");
+    await f.runtime.command({ type: "tool.select", id: "claude" });
+    const next = f.store.agentRoles();
+    assert.equal(next.assistant.model, undefined);
+    assert.equal(next.assistant.tuning, undefined);
+    assert.equal(
+      next.experts.find((r) => r.id === "research")?.model,
+      "secondary",
+    );
+    assert.equal(next.expertDefaultTool, "inherit");
+    assert.equal(f.store.run(task.runId!).role?.model, "primary");
+  } finally {
+    await f.close();
+  }
+});
 
 test("all CLI adapters receive the shared reply language rules and current interface fallback", async () => {
   let locale: AppLocale = "en";
@@ -1591,6 +1774,69 @@ test("all adapters offer draft experts on demand for queued trials without chang
   }
 });
 
+test("expert drafts validate new tool parameters before saving without blocking unrelated edits after a catalog change", async () => {
+  const f = await setup();
+  try {
+    const root = await f.runtime.command({
+      type: "conversation.start",
+      toolId: "codex",
+      projectId: f.projectId,
+      text: "创建核查专家",
+      commandId: randomUUID(),
+    });
+    const run = () => f.store.run(root.runId!);
+    await until(() => !!run().turnId && run().status === "running");
+    const response = await callCreation(f.codex, run(), {
+      action: "stage",
+      draft: {
+        kind: "expert",
+        name: "记录核查",
+        summary: "核对引文",
+        instructions: "核对来源并标记存疑条目。",
+        tool: "inherit",
+      },
+    });
+    assert.ok(response.success, response.contentItems[0].text);
+    const draft = JSON.parse(
+      response.contentItems[0].text,
+    ) as CreationDraftDetail;
+    assert.ok(draft.content.kind === "expert");
+    const role = { ...draft.content, tool: "codex" as const };
+    const save = (model: string) =>
+      f.runtime.command({
+        type: "creation.save",
+        id: draft.id,
+        revision: draft.revision,
+        content: { ...role, model },
+      });
+    const before = f.store.agentRoles();
+    await assert.rejects(save("retired-model"), /不在 CLI 的模型列表/);
+    assert.deepEqual(f.store.agentRoles(), before);
+    const success = await save("codex-model");
+    const current = f.store.agentRoles();
+    const saved = current.experts.find(
+      (r) => r.id === success.creationDraft?.savedId,
+    );
+    assert.equal(saved?.model, "codex-model");
+    assert.ok(saved);
+    const old = { ...saved, model: "retired-model" };
+    f.store.putPreference("agent.roles.v1", {
+      ...current,
+      experts: current.experts.map((r) => (r.id === saved.id ? old : r)),
+    });
+    await f.runtime.command({
+      type: "role.save",
+      expectedRevision: current.revision,
+      role: { ...old, name: "核查引用" },
+    });
+    const edited = f.store.agentRoles().experts.find((r) => r.id === saved.id);
+    assert.equal(edited?.name, "核查引用");
+    assert.equal(edited?.model, "retired-model");
+  } finally {
+    await f.close();
+  }
+});
+
 test("a late expert collision rolls back the entire workbench save including skill files", async () => {
   const f = await setup();
   try {
@@ -2491,9 +2737,16 @@ test("all CLI adapters can revise a saved catalog item in place or make a distin
       if (content.kind === "expert") {
         const roles = f.store.agentRoles();
         const inCatalog = roles.experts.find(({ id }) => id === savedId)!;
+        const tuning = { effort: "low", speed: "priority" };
         await f.runtime.command({
           type: "role.save",
-          role: { ...inCatalog, instructions: "A newer manual instruction." },
+          role: {
+            ...inCatalog,
+            instructions: "A newer manual instruction.",
+            tool: "codex",
+            model: "codex-model",
+            tuning,
+          },
           expectedRevision: roles.revision,
         });
         await assert.rejects(save(proposal), /原条目已有修改/);
@@ -2509,6 +2762,10 @@ test("all CLI adapters can revise a saved catalog item in place or make a distin
           "A newer manual instruction.",
         );
         proposal = await result(stage(update, current));
+        assert.deepEqual(
+          proposal.content.kind === "expert" && proposal.content.tuning,
+          tuning,
+        );
       }
 
       const revised = (await save(proposal)).creationDraft!;
@@ -2562,6 +2819,14 @@ test("all CLI adapters can revise a saved catalog item in place or make a distin
         )
       ).creationDraft!;
       assert.notEqual(copied.savedId, savedId);
+      if (copied.content.kind === "expert") {
+        for (const id of [savedId, copied.savedId]) {
+          const entry = f.store
+            .agentRoles()
+            .experts.find((role) => role.id === id);
+          assert.deepEqual(entry?.tuning, { effort: "low", speed: "priority" });
+        }
+      }
       if (copied.content.kind === "plugin") {
         assert.deepEqual(
           f.runtime.capabilities.get(copied.savedId!).skillRefs,
@@ -2862,10 +3127,13 @@ test("direct, addressed and delegatable experts resolve their own defaults indep
   try {
     await f.runtime.connect("claude");
     const members = ["research", "verification", "requirements"];
+    const researchTuning = { effort: "low", speed: "priority" };
+    const verificationTuning = { effort: "low", speed: "fast" };
     const setExperts = (tool: AgentRole["tool"]) =>
       f.runtime.command({
         type: "role.expert-default",
         tool,
+        tuning: tool === "inherit" ? undefined : researchTuning,
         expectedRevision: f.store.agentRoles().revision,
       });
     // Pin experts to the same CLI the app currently uses, then change only SelfMe.
@@ -2879,6 +3147,7 @@ test("direct, addressed and delegatable experts resolve their own defaults indep
       role: {
         ...roles.experts.find((entry) => entry.id === "verification")!,
         tool: "claude",
+        tuning: verificationTuning,
       },
     });
     const direct = await f.runtime.command({
@@ -2898,6 +3167,10 @@ test("direct, addressed and delegatable experts resolve their own defaults indep
     const conversationId = direct.conversationId!;
     assert.equal(f.store.run(direct.runId!).role?.toolId, "codex");
     await finish(direct.runId!);
+    assert.deepEqual(f.store.run(direct.runId!).configuration?.requested, {
+      model: "inherit",
+      ...researchTuning,
+    });
     await f.runtime.command({
       type: "tool.select",
       conversationId,
@@ -2929,7 +3202,73 @@ test("direct, addressed and delegatable experts resolve their own defaults indep
       ["codex", "claude", "codex"],
     );
     // Also freeze unmentioned members in case the coordinator delegates later.
-    assert.equal(f.store.run(team.runId!).expertTeam?.roles[0].toolId, "codex");
+    await until(() => !!f.store.run(team.runId!).turnId);
+    const root = f.store.run(team.runId!);
+    assert.equal(root.expertTeam?.roles[0].toolId, "codex");
+    assert.deepEqual(root.expertTunings, {
+      research: researchTuning,
+      verification: verificationTuning,
+      requirements: researchTuning,
+    });
+    assert.equal(root.role?.tuning, undefined);
+    const context = f.runtime.collaboration.delegationContext(root.id);
+    const reply = await callNativeTool(
+      f.fixtures.kimi,
+      root,
+      "selfme_agents_delegate",
+      {
+        basisRunRevision: context.basisRunRevision,
+        basisProjectRevision: context.basisProjectRevision,
+        completeWithReplies: true,
+        tasks: root.expertTeam!.roles.map(({ id, name }) => ({
+          key: id,
+          roleId: id,
+          title: name,
+          task: "分别给出建议。",
+          verification: "给出文字答复。",
+          access: "read",
+          resultKind: "reply",
+          sources: [context.availableInputs.at(-1)],
+        })),
+      },
+    );
+    assert.ok(reply.success, reply.contentItems[0]?.text);
+    const turn = f.fixtures.kimi.turns.get(root.threadId!)!;
+    turn.status = "completed";
+    f.fixtures.kimi.emit("notification", {
+      method: "turn/completed",
+      params: { threadId: root.threadId, turn },
+    });
+    for (const role of root.expertTeam!.roles) {
+      const child = () =>
+        f.store
+          .runs()
+          .find(
+            (run) =>
+              run.agent?.rootRunId === root.id && run.role?.id === role.id,
+          );
+      await until(() => {
+        const run = child();
+        return (
+          !!run &&
+          (!!run.turnId || !["starting", "running"].includes(run.status))
+        );
+      });
+      const run = child()!;
+      assert.equal(run.status, "running", run.error ?? role.id);
+      const expected =
+        role.id === "research" ? researchTuning : verificationTuning;
+      assert.deepEqual(run.configuration?.requested, {
+        model: "inherit",
+        ...expected,
+      });
+      const params = f.fixtures[role.toolId].calls.find(
+        (call) =>
+          call.method === "turn/start" && call.p.threadId === run.threadId,
+      )!.p;
+      assert.equal(params.effort, expected.effort);
+      assert.equal(params.serviceTier, expected.speed);
+    }
   } finally {
     await f.close();
   }
@@ -2940,6 +3279,9 @@ test("conversation role tools stay local across direct delivery, future delegati
   try {
     for (const tool of ["codex", "kimi", "claude", "qwen"] as const)
       await f.runtime.connect(tool);
+    const native = f.runtime.snapshot().toolSettings!.claude.effective;
+    const assistantTuning = { speed: "fast" };
+    const expertTuning = { effort: "low", speed: "priority" };
     const members = ["research", "verification"];
     const baseline = await f.runtime.command({
       type: "conversation.start",
@@ -2947,17 +3289,24 @@ test("conversation role tools stay local across direct delivery, future delegati
       toolOverride: "kimi",
       expertIds: members,
       expertToolOverrides: { research: "claude" },
+      expertTuningOverrides: { research: { effort: "high" } },
       text: "First task",
       commandId: randomUUID(),
     });
     const conversationId = baseline.conversationId!;
     const root = () => f.store.run(baseline.runId!);
-    const bind = (roleId: string, tool: AgentRole["tool"]) =>
+    const bind = (
+      roleId: string,
+      tool: AgentRole["tool"],
+      tuning?: RoleTuning,
+    ) =>
       f.runtime.command({
         type: "conversation.role-tool",
         conversationId,
         roleId,
         tool,
+        model: tool === "inherit" ? undefined : tool + "-model",
+        tuning,
       });
     const finish = async (id: string) => {
       await until(() => !!f.store.run(id).turnId);
@@ -2971,9 +3320,11 @@ test("conversation role tools stay local across direct delivery, future delegati
       research: "claude",
       verification: "codex",
     });
+    assert.deepEqual(root().expertTunings, { research: { effort: "high" } });
     await assert.rejects(bind("review", "qwen"), /专家/);
     await bind("research", "qwen");
-    await bind("assistant", "claude");
+    await bind("assistant", "claude", assistantTuning);
+    await bind("verification", "codex", expertTuning);
     assert.equal(f.store.conversation(conversationId).toolId, "kimi");
     assert.equal(
       f.runtime.collaboration
@@ -2986,17 +3337,30 @@ test("conversation role tools stay local across direct delivery, future delegati
       text: "Check this",
       expertRoleId: "research",
     });
+    const verify = queueMessage(f.runtime, baseline, "Verify this", {
+      text: "Verify this",
+      expertRoleId: "verification",
+    });
     // Mutate before intake finishes, as a user may do while the messages are being saved.
     await bind("assistant", "inherit");
     await bind("research", "inherit");
-    await Promise.all([next.saved, expert.saved]);
-    for (const msg of [next, expert]) {
+    await bind("verification", "inherit");
+    await Promise.all([next.saved, expert.saved, verify.saved]);
+    for (const msg of [next, expert, verify]) {
       const pending = f.store.pendingRunningMessage(msg.command.commandId)!;
       assert.equal(pending.routing?.assistantTool, "claude");
+      assert.equal(pending.routing?.assistantModel, "claude-model");
+      assert.deepEqual(pending.routing?.assistantTuning, assistantTuning);
+      assert.deepEqual(pending.routing?.expertTunings, {
+        verification: expertTuning,
+      });
+      assert.equal(pending.routing?.expertModels?.research, "qwen-model");
       assert.equal(pending.routing?.expertTools.research, "qwen");
     }
     const live = f.store.conversation(conversationId);
     assert.equal(live.toolOverride, undefined);
+    assert.equal(live.tuningOverride, undefined);
+    assert.equal(live.expertTuningOverrides, undefined);
     assert.deepEqual(live.expertToolOverrides, {});
     assert.equal(f.store.preferredAgentTool(), "codex");
     assert.equal(f.store.agentRoles().expertDefaultTool, "inherit");
@@ -3004,6 +3368,7 @@ test("conversation role tools stay local across direct delivery, future delegati
     await until(() => !!f.store.input(next.command.commandId));
     const second = f.store.run(f.store.input(next.command.commandId)!.runId);
     assert.equal(second.role?.toolId, "claude");
+    assert.equal(second.role?.model, "claude-model");
     assert.equal(
       f.runtime.collaboration
         .delegationContext(second.id)
@@ -3011,11 +3376,35 @@ test("conversation role tools stay local across direct delivery, future delegati
       "qwen",
     );
     await finish(second.id);
+    assert.deepEqual(f.store.run(second.id).configuration?.requested, {
+      model: "claude-model",
+      effort: "inherit",
+      ...assistantTuning,
+    });
+    const queuedTurn = f.claude.calls.findLast(
+      (call) => call.method === "turn/start",
+    )!.p;
+    assert.equal(queuedTurn.effort, native!.effort);
+    assert.equal(queuedTurn.serviceTier, "fast");
+    assert.deepEqual(
+      f.runtime.snapshot().toolSettings!.claude.effective,
+      native,
+    );
     await until(() => !!f.store.input(expert.command.commandId));
     const third = f.store.run(f.store.input(expert.command.commandId)!.runId);
     assert.equal(third.role?.id, "research");
     assert.equal(third.toolId, "qwen");
+    assert.equal(third.role?.model, "qwen-model");
+    assert.equal(third.role?.tuning, undefined);
     await finish(third.id);
+    await until(() => !!f.store.input(verify.command.commandId));
+    const fourth = f.store.run(f.store.input(verify.command.commandId)!.runId);
+    assert.deepEqual(fourth.role?.tuning, expertTuning);
+    await finish(fourth.id);
+    assert.deepEqual(f.store.run(fourth.id).configuration?.requested, {
+      model: "codex-model",
+      ...expertTuning,
+    });
     await assert.rejects(
       f.runtime.command({
         type: "conversation.experts.add",
@@ -3035,11 +3424,31 @@ test("conversation role tools stay local across direct delivery, future delegati
       conversationId,
       roleIds: ["implementation"],
       expertToolOverrides: { implementation: "claude" },
+      expertTuningOverrides: {
+        implementation: { effort: "high", speed: "fast" },
+      },
     });
     assert.equal(
       f.store.conversation(conversationId).expertToolOverrides?.implementation,
       "claude",
     );
+    const staged = await f.runtime.command({
+      type: "conversation.message",
+      conversationId,
+      text: "Review the implementation",
+      expertRoleId: "implementation",
+      commandId: randomUUID(),
+    });
+    await finish(staged.runId!);
+    assert.equal(
+      f.store.run(staged.runId!).configuration?.effective.model,
+      "claude-model",
+    );
+    assert.deepEqual(f.store.run(staged.runId!).configuration?.requested, {
+      model: "inherit",
+      effort: "high",
+      speed: "fast",
+    });
     await f.runtime.command({
       type: "conversation.expert",
       conversationId,
@@ -3050,6 +3459,10 @@ test("conversation role tools stay local across direct delivery, future delegati
       f.store.conversation(conversationId).expertToolOverrides?.implementation,
       undefined,
     );
+    assert.equal(
+      f.store.conversation(conversationId).expertTuningOverrides,
+      undefined,
+    );
     const after = await f.runtime.command({
       type: "conversation.message",
       conversationId,
@@ -3057,6 +3470,12 @@ test("conversation role tools stay local across direct delivery, future delegati
       commandId: randomUUID(),
     });
     assert.equal(f.store.run(after.runId!).toolId, "codex");
+    await finish(after.runId!);
+    assert.deepEqual(f.store.run(after.runId!).configuration?.requested, {
+      model: "inherit",
+      effort: "inherit",
+      speed: "inherit",
+    });
     const elsewhere = await f.runtime.command({
       type: "conversation.start",
       projectId: f.projectId,
@@ -4946,14 +5365,25 @@ test("each CLI owns its connection failure and reconciles on the same tool when 
 test("switching away from paused work cannot accidentally resume it with the other tool or its permissions", async () => {
   const f = await setup();
   try {
+    const tuning = { effort: "low", speed: "fast" };
     const a = await f.runtime.command({
       type: "conversation.start",
       text: "Pause this work",
       toolId: "claude",
+      tuningOverride: tuning,
       commandId: randomUUID(),
     });
     await until(
       () => !!f.runtime.snapshot().runs.find((r) => r.id === a.runId)?.turnId,
+    );
+    const initial = f.store.run(a.runId!);
+    assert.deepEqual(initial.configuration?.requested, {
+      model: "inherit",
+      ...tuning,
+    });
+    assert.deepEqual(
+      f.store.conversation(a.conversationId!).tuningOverride,
+      tuning,
     );
     await f.runtime.command({
       type: "run.pause",
@@ -4970,6 +5400,10 @@ test("switching away from paused work cannot accidentally resume it with the oth
       id: "codex",
       conversationId: a.conversationId,
     });
+    assert.equal(
+      f.store.conversation(a.conversationId!).tuningOverride,
+      undefined,
+    );
     await assert.rejects(
       f.runtime.command({
         type: "run.resume",
@@ -4992,12 +5426,27 @@ test("switching away from paused work cannot accidentally resume it with the oth
       runId: a.runId!,
       commandId: randomUUID(),
     });
-    await until(
-      () =>
-        f.runtime.snapshot().runs.find((r) => r.id === a.runId)?.status ===
-        "running",
-    );
+    await until(() => {
+      const current = f.store.run(a.runId!);
+      return (
+        current.status === "running" &&
+        !!current.turnId &&
+        current.turnId !== initial.turnId
+      );
+    });
     assert.equal(f.store.conversation(a.conversationId!).toolId, "claude");
+    assert.deepEqual(
+      f.store.run(a.runId!).configuration,
+      initial.configuration,
+    );
+    const starts = f.claude.calls.filter(
+      (call) => call.method === "turn/start",
+    );
+    assert.equal(starts.length, 2);
+    for (const { p } of starts) {
+      assert.equal(p.effort, tuning.effort);
+      assert.equal(p.serviceTier, tuning.speed);
+    }
   } finally {
     await f.close();
   }

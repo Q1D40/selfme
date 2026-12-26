@@ -1,5 +1,6 @@
 import { PERSONAL_MEMORY_TOOL_NAME } from "../../../contracts/src/personal-memory.ts";
 import { executionCapabilities } from "../execution-capabilities.ts";
+import { sessionDefaultsForModel } from "../tool-settings.ts";
 import { mcpToolResult } from "../tool-content.ts";
 import { EventEmitter } from "node:events";
 import { approvalPresentation } from "../../../contracts/src/approval.ts";
@@ -598,7 +599,7 @@ export class KimiClient extends EventEmitter implements AgentClient {
         throw new Error("Kimi Code 未确认采用所选模型。");
     }
     const effort =
-      text(object(params.config).model_reasoning_effort) || text(params.effort);
+      text(params.effort) || text(object(params.config).model_reasoning_effort);
     if (effort) {
       const option = this.modelOption(s, "thought_level");
       if (!option || !this.optionValues(option).some((v) => v.value === effort))
@@ -1005,7 +1006,15 @@ export class KimiClient extends EventEmitter implements AgentClient {
           if (m.value === this.selectedModel(s))
             thinking = this.modelOption(s, "thought_level");
           else if (models.length <= 12) {
-            await this.setOption(s, "model", text(m.value));
+            try {
+              await this.setOption(s, "model", text(m.value));
+            } catch (error) {
+              // A catalog may include a model this session cannot select.
+              // Never reuse the previous model's thinking controls for it.
+              if (!(error instanceof KimiRequestError) || s.closed) throw error;
+              continue;
+            }
+            if (m.value !== this.selectedModel(s)) continue;
             thinking = this.modelOption(s, "thought_level");
           }
           data.push({
@@ -1136,7 +1145,10 @@ export class KimiClient extends EventEmitter implements AgentClient {
       const s = this.sessions.get(text(p.threadId));
       if (!s || s.closed) throw new Error("Kimi Code 会话尚未恢复。");
       if (s.turn) throw new Error("Kimi Code 已有工作正在执行。");
-      await this.configure(s, { ...s.params, ...p });
+      await this.configure(s, {
+        ...sessionDefaultsForModel(s.params, p.model),
+        ...p,
+      });
       await s.fileChanges.capture(
         s.cwd,
         list(

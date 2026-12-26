@@ -47,6 +47,8 @@ import { toolSettingsCommandSchemas } from "./tool-settings.ts";
 import {
   agentRoleCommands,
   agentRoleIdSchema,
+  roleModelSchema,
+  roleTuningSchema,
   expertMemberIdSchema,
   expertMemberNameSchema,
   expertMembersSchema,
@@ -55,6 +57,7 @@ import {
   type AgentRoleExecution,
   type ExpertMembers,
   type RoleMention,
+  type RoleTuning,
 } from "./agent-roles.ts";
 import {
   workbenchSampleMaterialsSchema,
@@ -221,8 +224,12 @@ export interface Conversation {
   toolId?: AgentToolId;
   /** The CLI chosen for SelfMe in this conversation, independent of the active native session. */
   toolOverride?: AgentToolId;
+  modelOverride?: string;
+  tuningOverride?: RoleTuning;
   followsAssistantDefault?: true;
   expertToolOverrides?: Record<string, AgentToolId>;
+  expertModelOverrides?: Record<string, string>;
+  expertTuningOverrides?: Record<string, RoleTuning>;
   nativeSessions?: Partial<Record<AgentToolId, string>>;
   nativePermissions?: Partial<Record<AgentToolId, ConversationPermissionState>>;
   id: string;
@@ -576,6 +583,8 @@ export interface Run {
   expertTeam?: { roles: AgentRoleExecution[]; retried?: true };
   /** Joined experts’ effective tools when this task was sent, including potential delegates. */
   expertTools?: Record<string, AgentToolId>;
+  expertModels?: Record<string, string>;
+  expertTunings?: Record<string, RoleTuning>;
   /** Extra members of this draft trial only. Never written to the chat roster. */
   trialExpertIds?: string[];
   expertMembers?: ExpertMembers;
@@ -660,7 +669,11 @@ export type MessageRoleRouting = {
   workbench?: WorkbenchBinding | null;
   trialExpertIds?: string[];
   assistantTool: AgentToolId;
+  assistantModel?: string;
+  assistantTuning?: RoleTuning;
   expertTools: Record<string, AgentToolId>;
+  expertModels?: Record<string, string>;
+  expertTunings?: Record<string, RoleTuning>;
   expertMembers?: ExpertMembers;
   permissionChoice?: PermissionMode;
 };
@@ -819,6 +832,11 @@ const directory = z.string().trim().min(1).max(16000);
 const organizationScope = z.enum(["pinned", "projects", "conversations"]);
 const entryKey = z.string().regex(/^(project|conversation):[0-9a-f-]{36}$/i);
 const permissionMode = z.enum(PERMISSION_MODES);
+const expertModelOverridesSchema = z.record(agentRoleIdSchema, roleModelSchema);
+const expertTuningOverridesSchema = z.record(
+  agentRoleIdSchema,
+  roleTuningSchema,
+);
 const expertToolOverridesSchema = z.record(
   agentRoleIdSchema,
   z.enum(AGENT_TOOL_IDS),
@@ -872,6 +890,8 @@ export const rendererCommandSchema = z.discriminatedUnion("type", [
       conversationId: id,
       roleId: agentRoleIdSchema,
       tool: z.enum(["inherit", ...AGENT_TOOL_IDS]),
+      model: roleModelSchema.optional(),
+      tuning: roleTuningSchema.optional(),
     })
     .strict(),
   z
@@ -888,6 +908,8 @@ export const rendererCommandSchema = z.discriminatedUnion("type", [
       conversationId: id,
       roleIds: z.array(agentRoleIdSchema).min(1),
       expertToolOverrides: expertToolOverridesSchema.optional(),
+      expertModelOverrides: expertModelOverridesSchema.optional(),
+      expertTuningOverrides: expertTuningOverridesSchema.optional(),
     })
     .strict(),
   z
@@ -1221,7 +1243,11 @@ export const rendererCommandSchema = z.discriminatedUnion("type", [
       sampleMaterials: workbenchSampleMaterialsSchema.optional(),
       toolId: z.enum(AGENT_TOOL_IDS).optional(),
       toolOverride: z.enum(AGENT_TOOL_IDS).optional(),
+      modelOverride: roleModelSchema.optional(),
+      tuningOverride: roleTuningSchema.optional(),
       expertToolOverrides: expertToolOverridesSchema.optional(),
+      expertModelOverrides: expertModelOverridesSchema.optional(),
+      expertTuningOverrides: expertTuningOverridesSchema.optional(),
       projectId: id.nullable().optional(),
       cwd: directory.optional(),
       permissionMode: permissionMode.optional(),

@@ -46,7 +46,7 @@ declare global {
       resizeTextarea(input: HTMLTextAreaElement): void;
       tooltips: {
         create(options: {
-          blocked(): boolean;
+          blocked(target: HTMLElement): boolean;
           change(state: TooltipState): void;
         }): Controller;
       };
@@ -61,7 +61,10 @@ export function useSharedTooltips() {
     let state: TooltipState = { target: null, pending: null, element: null },
       suppressed: HTMLElement | null = null;
     const controller = window.SelfMeUIRuntime.tooltips.create({
-      blocked: () =>
+      blocked: (target) =>
+        !(
+          target.hasAttribute("data-popup-hint") && target.closest(".ui-popup")
+        ) &&
         !!Array.from(document.querySelectorAll<HTMLElement>(".ui-popup")).find(
           (e) => !e.hidden && e.getClientRects().length,
         ),

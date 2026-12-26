@@ -48,7 +48,7 @@ const clone = (current: AgentRoles, role = personal) =>
     role,
   });
 
-test("only the execution tool is editable on the verification original", () => {
+test("only the tool and model are editable on the verification original", () => {
   const revision = original.revision;
   const switched = changeAgentRoles(original, {
     type: "role.save",
@@ -66,11 +66,21 @@ test("only the execution tool is editable on the verification original", () => {
     ).toolId,
     "kimi",
   );
-  const reset = changeAgentRoles(switched, {
+  const pinned = changeAgentRoles(switched, {
     type: "role.save",
-    role: { ...verifier, tool: "inherit" },
+    role: { ...verifier, tool: "kimi", model: "pinned" },
     expectedRevision: switched.revision,
   });
+  assert.equal(
+    agentRoles(pinned).experts.find(isBuiltinVerification)?.model,
+    "pinned",
+  );
+  const reset = changeAgentRoles(pinned, {
+    type: "role.save",
+    role: { ...verifier, tool: "inherit" },
+    expectedRevision: pinned.revision,
+  });
+  assert.deepEqual(reset.experts.find(isBuiltinVerification), verifier);
   assert.equal(
     resolveAgentRole(reset.experts.find(isBuiltinVerification)!, "claude")
       .toolId,

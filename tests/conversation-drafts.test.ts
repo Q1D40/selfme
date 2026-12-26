@@ -109,6 +109,20 @@ test("unsent role tool choices persist per draft and only invited experts go int
       projectId: "p",
       text: "",
       toolOverride: "qwen",
+      modelOverride: "qwen/test",
+      tuningOverride: { effort: "high" },
+      expertTuningOverrides: {
+        research: { effort: "low", speed: "priority" },
+        verification: { effort: "inherit" },
+        invalid: { effort: "high" },
+        removed: { speed: "default" },
+      },
+      expertModelOverrides: {
+        research: "claude-mini",
+        verification: "invalid model",
+        invalid: "wrong",
+        removed: "other",
+      },
       expertToolOverrides: {
         research: "claude",
         verification: "kimi",
@@ -121,6 +135,16 @@ test("unsent role tool choices persist per draft and only invited experts go int
   assert.equal(selection.draftKey, "draft:prepared");
   const draft = selection.drafts[selection.draftKey];
   assert.equal(draft.toolOverride, "qwen");
+  assert.equal(draft.modelOverride, "qwen/test");
+  assert.deepEqual(draft.tuningOverride, { effort: "high" });
+  assert.deepEqual(draft.expertTuningOverrides, {
+    research: { effort: "low", speed: "priority" },
+  });
+  assert.equal(
+    draftExpertTools(draft.expertTuningOverrides, ["verification"]),
+    undefined,
+  );
+  assert.deepEqual(draft.expertModelOverrides, { research: "claude-mini" });
   assert.deepEqual(draft.expertToolOverrides, {
     research: "claude",
     verification: "kimi",

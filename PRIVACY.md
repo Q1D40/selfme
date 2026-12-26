@@ -25,7 +25,7 @@ SelfMe 在你的电脑上保存项目和对话，在对话中通过你选择的�
 
 **开启后，OpenAI 会接收你的语音、发送的文字和觉醒标志所在的整块屏幕画面。**画面可能包含其他应用、通知和桌面内容。请先收起敏感信息。切换显示器时，共享范围会跟随标志移动。
 
-执行任务时，SelfMe 还会发送当前画面、前台应用和可见的应用图标名称、你设置的偏好、近期对话及操作摘要。追问时会带上当前任务的要求、已完成步骤和你的补充。同一任务中，窗口和焦点保持不变时，觉醒可以在同一连接上引用上一次视觉判断，并附上新画面。切换任务后不会沿用该判断的标识。如果你明确要求在 SelfMe 中查找项目或对话，发送的画面可能包含主窗口中可见的对话内容。
+执行任务时，SelfMe 还会发送当前画面、前台应用和可见的应用图标名称、近期对话及操作摘要。操作节奏只在本机生效。追问时会带上当前任务的要求、已完成步骤和你的补充。同一任务中，窗口和焦点保持不变时，觉醒可以在同一连接上引用上一次视觉判断，并附上新画面。切换任务后不会沿用该判断的标识。如果你明确要求在 SelfMe 中查找项目或对话，发送的画面可能包含主窗口中可见的对话内容。
 
 **关闭麦克风后，屏幕仍在共享。** 关麦会停止收音并释放设备。需要你接手时，觉醒会暂停声音、画面和操作，恢复后重新查看屏幕。语音连接中断且无法自行恢复时，觉醒停止当前操作。你可以继续打字，也可以点击麦克风重新连接。重连不会重放上条指令。结束觉醒会断开连接并清空本次临时记录。放入 SelfMe 对话的文字会作为草稿保留，发送后按普通消息处理。
 
@@ -98,7 +98,7 @@ Awaken uses a separate OpenAI API key. A connection test sends a preset question
 
 **When you start Awaken, OpenAI receives your voice, the text you send and the entire display with the Awaken icon.** Other apps, notifications and desktop content may be visible. Hide sensitive content first. If the icon moves to another display, sharing follows it.
 
-To carry out a request, SelfMe also sends a current screenshot, the names of the foreground app and visible app icons, your Awaken preferences, recent conversation context and a summary of actions. Follow-up requests include the current task, completed steps and your replies. If the window and focus stay the same during a task, Awaken may reference the preceding visual response on the same connection and include a new screenshot. It does not carry that response ID over to another task. When you explicitly ask Awaken to find a project or conversation in SelfMe, the screenshot may include chat content visible in the main window.
+To carry out a request, SelfMe also sends a current screenshot, the names of the foreground app and visible app icons, recent conversation context and a summary of actions. The action pace setting stays on your device. Follow-up requests include the current task, completed steps and your replies. If the window and focus stay the same during a task, Awaken may reference the preceding visual response on the same connection and include a new screenshot. It does not carry that response ID over to another task. When you explicitly ask Awaken to find a project or conversation in SelfMe, the screenshot may include chat content visible in the main window.
 
 **Screen sharing continues when you mute the microphone.** Muting stops audio capture and releases the device. When Awaken hands a step back to you, it suspends audio, video and input. It checks the screen again when you resume. If the voice connection drops and cannot recover, Awaken stops the current action. You can keep typing or click the microphone to reconnect. Reconnecting does not replay the last request. Ending Awaken closes the connection and clears the temporary session history. Text you insert into a SelfMe conversation stays in the composer until you send it.
 

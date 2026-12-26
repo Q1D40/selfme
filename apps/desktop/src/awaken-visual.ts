@@ -1016,7 +1016,6 @@ export class AwakenVisual {
       webNavigation: !!this.io.web,
       interrupted,
       recentlySubmitted: this.drafts.recentlySubmitted,
-      guidance: this.prefs?.guidance,
       locale: this.locale,
       platform: this.io.platform,
       recheck,

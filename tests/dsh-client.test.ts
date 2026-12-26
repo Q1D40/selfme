@@ -88,6 +88,7 @@ async function start(
   p: Value = {},
 ) {
   const r = await f.client.request<Value>("thread/start", { cwd: f.cwd, ...p });
+  assert.equal(r.modelSource, "configuration");
   await f.client.request("turn/start", {
     threadId: r.thread.id,
     input: [{ type: "text", text }],
@@ -121,6 +122,38 @@ test("DeepSeek identity, native model choices and exact per-model efforts are ve
       `#!${process.execPath}\nif(process.argv.includes('--version'))console.log('0.2.2');else console.log('distributed shell');`,
     );
     await assert.rejects(findDsh(f.wrapper), /不是 DeepSeek Harness/);
+  } finally {
+    await f.close();
+  }
+});
+
+test("DSH resumes a native session with the role’s new effort before admitting a turn", async () => {
+  const f = await fixture();
+  try {
+    await f.client.connect();
+    const { thread, reasoningEffort } = await f.client.request<Value>(
+      "thread/start",
+      {
+        cwd: f.cwd,
+        config: { model_reasoning_effort: "max" },
+      },
+    );
+    assert.equal(reasoningEffort, "max");
+    const turn = {
+      threadId: thread.id,
+      effort: "off",
+      input: [{ type: "text", text: "hello" }],
+    };
+    await assert.rejects(f.client.request("turn/start", turn), /推理强度/);
+    const resumed = await f.client.request<Value>("thread/resume", {
+      cwd: f.cwd,
+      threadId: thread.id,
+      config: { model_reasoning_effort: "off" },
+    });
+    assert.equal(resumed.thread.id, thread.id);
+    assert.equal(resumed.reasoningEffort, "off");
+    await f.client.request("turn/start", turn);
+    await wait(() => f.finished.length === 1);
   } finally {
     await f.close();
   }
@@ -615,17 +648,19 @@ test("Runtime persists DSH settings and can switch between distinct native CLI b
       ).length,
       1,
     );
+    await runtime.command({ type: "tool.select", id: "dsh" });
     await runtime.command({
-      type: "tool.defaults",
-      id: "dsh",
-      defaults: {
+      type: "role.save",
+      expectedRevision: f.store.agentRoles().revision,
+      role: {
+        ...f.store.agentRoles().assistant,
+        tool: "dsh",
         model: settings.models[1].value,
-        effort: "max",
-        speed: "inherit",
+        tuning: { effort: "max" },
       },
     });
     assert.equal(
-      runtime.snapshot().toolSettings!.dsh.defaults.model,
+      runtime.snapshot().agentRoles!.assistant.model,
       settings.models[1].value,
     );
   } finally {

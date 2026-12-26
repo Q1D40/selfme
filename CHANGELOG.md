@@ -4,6 +4,12 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
+## [0.1.12](https://github.com/Q1D40/selfme/releases/tag/v0.1.12)
+
+- **模型与参数**　在「设置 → AI 工具」分别设置 SelfMe 和专家使用的工具与模型。也可以只为一位专家或当前对话的某位成员调整推理强度、思考模式或速度。可选项取决于工具和模型。
+- **跟随默认值**　选择「自动」让工具决定单项参数，用「恢复默认」撤销整组单独设置。修复了 Codex 启用 Fast 后界面未能识别的问题。已保存的工具偏好会迁移到使用它们的角色和对话。
+- **觉醒（Beta）**　保留快捷键和操作节奏，移除个人偏好输入框。操作节奏只在本机生效。
+
 ## [0.1.11](https://github.com/Q1D40/selfme/releases/tag/v0.1.11)
 
 - **觉醒（Beta）**　普通操作遇阻时会重新查看画面。需要补充信息时，直接说或打字回答。本人验证后点一次「继续」，觉醒会先核对结果，避免重复操作。
@@ -91,6 +97,12 @@
 ## English
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### [0.1.12](https://github.com/Q1D40/selfme/releases/tag/v0.1.12)
+
+- **Models and options**　Set defaults for SelfMe and experts in Settings → AI tools. Override them for one expert or for a single member in a chat. Reasoning effort, thinking mode and speed depend on the tool and model.
+- **Following defaults**　Auto lets the tool choose one option. Reset clears the whole override. SelfMe now recognizes Codex Fast mode after a refresh. Existing tool preferences carry over to the roles and chats that use them.
+- **Awaken (Beta)**　The shortcut and action pace remain available. The personal preference field has been removed. Action pace stays on your device.
 
 ### [0.1.11](https://github.com/Q1D40/selfme/releases/tag/v0.1.11)
 

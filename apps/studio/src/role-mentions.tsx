@@ -168,6 +168,10 @@ export function detachDraftExpert(
     return draft;
   const tools = { ...draft.expertToolOverrides };
   delete tools[roleId];
+  const models = { ...draft.expertModelOverrides };
+  delete models[roleId];
+  const tunings = { ...draft.expertTuningOverrides };
+  delete tunings[roleId];
   const shift = (index: number) =>
     index - signs.filter((sign) => sign < index).length;
   const rebase = <T extends { start: number; end: number }>(range: T) => ({
@@ -188,6 +192,8 @@ export function detachDraftExpert(
       draft.expertRoleId === roleId ? undefined : draft.expertRoleId,
     invitedExpertIds: draft.invitedExpertIds?.filter((id) => id !== roleId),
     expertToolOverrides: tools,
+    expertModelOverrides: Object.keys(models).length ? models : undefined,
+    expertTuningOverrides: Object.keys(tunings).length ? tunings : undefined,
     roleMentions: marks.filter((mark) => mark.roleId !== roleId).map(rebase),
     references: draft.references?.map(rebase),
     ...(text === draft.text

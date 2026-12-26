@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { chooseRoleSetting, type RoleSetting } from "./ui-role-settings.ts";
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -233,7 +234,7 @@ async function directExpertUI(projectId: string) {
   );
   await click(".composer-tool");
   await wait(
-    'document.querySelector(".composer-tool-menu")?.textContent.includes("查看专家")',
+    `document.querySelector(".role-config-panel")?.getAttribute("aria-label")===${JSON.stringify("验收专家")} && document.querySelector(".role-config-head small")?.textContent==="仅此对话" && !!document.querySelector(".role-config-panel [data-field=model]")`,
   );
   await click(".composer-tool");
   await writeComposer("请 @验收专家 direct-expert-fixture approval");
@@ -449,6 +450,126 @@ async function selectConversation(
 const scopedApproval = "@验收专家 direct-expert-fixture scoped approval";
 const scopedQueued = "@验收专家 核对上次变更的范围";
 
+const roleTrigger = (scope: string) => `[data-role-config="${scope}"]`;
+const configurationChoice = (field: RoleSetting, value: string) =>
+  chooseRoleSetting(field, value, click, wait);
+async function closeConfig(scope: string) {
+  await click(roleTrigger(scope));
+  await wait("!document.querySelector('.role-config-panel')");
+}
+async function roleModelSettingsUI() {
+  const submit = 'dialog[open] [data-custom-expert] button[type="submit"]';
+  const shown = (scope: string, label: string) =>
+    wait(
+      `document.querySelector('${roleTrigger(scope)}:not(:disabled)')?.getAttribute('aria-label').includes('${label}')`,
+    );
+  const tools = async () => {
+    await click('.activity-rail .rail-item[aria-label="设置"]');
+    await click('[data-settings-section="tools"]');
+  };
+  await tools();
+  await click(roleTrigger("assistant"));
+  await wait(
+    `document.querySelector('.role-config-panel [data-field=model]')?.disabled && document.querySelector('.role-config-notice')?.textContent.includes("刷新")`,
+  );
+  await configurationChoice("tool", "qwen");
+  await shown("assistant", "Qwen Code");
+  await configurationChoice("model", "qwen-fixture-flash");
+  await shown("experts", "Qwen Fixture Flash");
+  await shown("experts", "使用 SelfMe 的设置");
+  assert.equal(
+    (await snapshot()).agentRoles!.assistant.model,
+    "qwen-fixture-flash",
+  );
+  await closeConfig("assistant");
+  await click(roleTrigger("experts"));
+  await configurationChoice("model", "qwen-fixture-pro");
+  await shown("experts", "Qwen Fixture Pro");
+  await capture("model-role-defaults");
+  await closeConfig("experts");
+  const defaults = (await snapshot()).agentRoles;
+  await click('.activity-rail .rail-item[aria-label="SelfMe"]');
+  await click('button[aria-label="在Field Notes中新建对话"]');
+  await click(roleTrigger("chat"));
+  await click(".role-config-panel [data-field=model]");
+  await wait(
+    `!!document.querySelector('.role-config-options [data-option-value="qwen-fixture-flash"][aria-checked=true]')`,
+  );
+  await capture("model-composer-inherited");
+  await click('.role-config-options [data-option-value="qwen-fixture-pro"]');
+  await shown("chat", "Qwen Fixture Pro");
+  await click(".role-config-panel [data-field=model]");
+  await wait(
+    `!!document.querySelector('.role-config-options [data-option-value="qwen-fixture-pro"][aria-checked=true]')`,
+  );
+  await click(".role-config-panel [data-field=model]");
+  await click(".role-config-head button");
+  await shown("chat", "Qwen Fixture Flash");
+  await shown("chat", "使用 SelfMe 的设置");
+  await closeConfig("chat");
+  assert.deepEqual((await snapshot()).agentRoles, defaults);
+  checked(
+    "draft overrides restore SelfMe’s model without changing global defaults",
+  );
+  await tools();
+  await click(roleTrigger("assistant"));
+  await configurationChoice("tool", "codex");
+  await shown("assistant", "Codex");
+  await closeConfig("assistant");
+  const settings = (await snapshot()).agentRoles!;
+  assert.equal(settings.assistant.model, undefined);
+  assert.equal(settings.expertDefaultTool, "qwen");
+  assert.equal(settings.expertDefaultModel, "qwen-fixture-pro");
+  await click('.activity-rail .rail-item[aria-label="专家"]');
+  await click('[data-expert-role="diagnosis"]');
+  await shown("profile", "使用专家的统一设置");
+  await shown("profile", "Qwen Fixture Pro");
+  await click(roleTrigger("profile"));
+  await click(".role-config-panel [data-field=model]");
+  await wait("!!document.querySelector('.role-config-options')");
+  await capture("model-expert-profile");
+  await click('.role-config-options [data-option-value="qwen-fixture-flash"]');
+  await shown("profile", "Qwen Fixture Flash");
+  await closeConfig("profile");
+  await click('dialog[open] [data-action="clone-expert"]');
+  await shown("profile", "Qwen Fixture Flash");
+  await capture("model-expert-copy");
+  await click(submit);
+  await wait("!document.querySelector('dialog[open]')");
+  const copy = (await snapshot()).agentRoles!.experts.find(
+    (role) => role.sourceRoleId === "diagnosis",
+  );
+  assert.equal(copy?.model, "qwen-fixture-flash");
+  assert.equal(copy.tool, "qwen");
+  await click(`[data-expert-role="${copy.id}"]`);
+  await click(roleTrigger("profile"));
+  await configurationChoice("tool", "codex");
+  await shown("profile", "Codex");
+  await configurationChoice("tool", "qwen");
+  await configurationChoice("model", "qwen-fixture-pro");
+  await closeConfig("profile");
+  await click(submit);
+  await wait("!document.querySelector('dialog[open]')");
+  await click(`[data-expert-role="${copy.id}"]`);
+  await shown("profile", "Qwen Fixture Pro");
+  await click(roleTrigger("profile"));
+  await click(".role-config-head button");
+  await shown("profile", "使用专家的统一设置");
+  await closeConfig("profile");
+  await click('dialog[open] [aria-label="关闭窗口"]');
+  await click("dialog[open][role=alertdialog] .ui-button--danger");
+  await wait("!document.querySelector('dialog[open]')");
+  await tools();
+  await click(roleTrigger("experts"));
+  await click(".role-config-head button");
+  await shown("experts", "使用 SelfMe 的设置");
+  await shown("experts", "Codex");
+  await closeConfig("experts");
+  assert.equal((await snapshot()).agentRoles!.expertDefaultModel, undefined);
+  checked(
+    "unavailable models, inherited and fixed role models, tool resets and saved or discarded expert copies",
+  );
+}
 async function conversationRoleToolUI() {
   const initial = await snapshot();
   const menu = (role: string) => `[data-role-tool-menu="${role}"]`;
@@ -459,7 +580,11 @@ async function conversationRoleToolUI() {
     await click(`[data-member-id="${role}"] [data-action="role-tool"]`);
   };
   const choose = async (role: string, value: string) => {
-    const selector = `${menu(role)} [data-tool-choice="${value}"]`;
+    if (value !== "inherit") await click(`${menu(role)} [data-field="tool"]`);
+    const selector =
+      value === "inherit"
+        ? `${menu(role)} .role-config-head button`
+        : `${menu(role)} [data-option-value="${value}"]`;
     await wait(`(() => {
       const option = document.querySelector(${JSON.stringify(selector)});
       if (!option || option.disabled) return false;
@@ -467,6 +592,10 @@ async function conversationRoleToolUI() {
       return option.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
     })()`);
     await click(selector);
+    await wait(
+      `!!document.querySelector('${menu(role)} .role-config-panel:not([aria-busy=true])')&&!document.querySelector('.role-config-options')`,
+    );
+    await click("[data-role-config][aria-expanded=true]");
     await wait(`!document.querySelector('${menu(role)}')`);
   };
   const closeMembers = async () => {
@@ -483,6 +612,8 @@ async function conversationRoleToolUI() {
   await click('.composer-add-popup [data-action="add-experts"]');
   await fromMembers("verification");
   await capture("scoped-member-cli");
+  await choose("verification", "qwen");
+  await fromMembers("verification");
   await choose("verification", "codex");
   await closeMembers();
   assert.equal(
@@ -802,6 +933,16 @@ async function checkReopenedSidebarMembership(
 
 async function reopened() {
   const state = await snapshot();
+  assert.equal(
+    state.agentRoles!.experts.find((role) => role.builtin === "diagnosis")
+      ?.model,
+    "qwen-fixture-flash",
+  );
+  assert.equal(
+    state.agentRoles!.experts.find((role) => role.sourceRoleId === "diagnosis")
+      ?.model,
+    "qwen-fixture-pro",
+  );
   const scoped = state.runs.find((run) => run.goal === scopedApproval)!;
   const scopedConversation = state.conversations.find(
     (c) => c.id === scoped.conversationId,
@@ -935,23 +1076,22 @@ async function reopened() {
   assert.equal(state.agentRoles!.expertDefaultTool, "codex");
   await click(".rail-settings");
   await click('[data-settings-section="tools"]');
-  const selfmeDefault = '[data-assistant-cli] button[aria-haspopup="listbox"]';
-  const expertsDefault =
-    '[data-expert-default-cli] button[aria-haspopup="listbox"]';
   await wait(
-    `document.querySelector('${expertsDefault}')?.textContent.trim() === "Codex"`,
+    `document.querySelector('${roleTrigger("experts")}')?.textContent.includes("Codex")`,
   );
-  await click(selfmeDefault);
-  await click('[role="option"][data-option-value="qwen"]');
+  await click(roleTrigger("assistant"));
+  await configurationChoice("tool", "qwen");
   await wait(
     "window.selfme.send({type:'snapshot'}).then(({value}) => value.snapshot.selectedTool === 'qwen')",
   );
   assert.equal((await snapshot()).agentRoles!.expertDefaultTool, "codex");
-  await click(expertsDefault);
-  await click('[role="option"][data-option-value="inherit"]');
+  await closeConfig("assistant");
+  await click(roleTrigger("experts"));
+  await click(".role-config-head button");
   await wait(
-    `document.querySelector('${expertsDefault}')?.textContent.includes("跟随 SelfMe（Qwen Code）")`,
+    `document.querySelector('${roleTrigger("experts")}[data-inherited=true]')?.textContent.includes("Qwen Code") && document.querySelector('${roleTrigger("experts")}')?.getAttribute("aria-label").includes("使用 SelfMe 的设置")`,
   );
+  await closeConfig("experts");
   assert.equal((await snapshot()).agentRoles!.expertDefaultTool, "inherit");
   assert.deepEqual(
     (await snapshot()).agentRoles!.experts,
@@ -961,12 +1101,12 @@ async function reopened() {
   await click('.activity-rail .rail-item[aria-label="专家"]');
   await click('[data-expert-role="requirements"]');
   await wait(
-    `document.querySelector('dialog[open] [aria-haspopup="listbox"]')?.textContent.includes("使用专家默认值（Qwen Code）")`,
+    `document.querySelector('dialog[open] [data-role-config=profile][data-inherited=true]')?.textContent.includes("Qwen Code") && document.querySelector('dialog[open] [data-role-config=profile]')?.getAttribute("aria-label").includes("使用专家的统一设置")`,
   );
   await click('dialog[open] [aria-label="关闭窗口"]');
   await click('[data-expert-role="research"]');
   await wait(
-    `document.querySelector('dialog[open] [aria-haspopup="listbox"]')?.textContent.trim() === "Codex"`,
+    `document.querySelector('dialog[open] [data-role-config=profile]')?.textContent.includes("Codex")`,
   );
   checked(
     "expert group pin survives restart and changing SelfMe; restoring follow updates inherited expert profiles and preserves individual pins",
@@ -995,6 +1135,13 @@ async function run() {
   const original = (await snapshot()).agentRoles!.experts.find(
     (role) => role.builtin === copySource,
   )!;
+  const qwenReady = await evaluate<{ ok: boolean; error?: string }>(
+    `window.selfme.toolSettings.detect('qwen',${JSON.stringify(f.qwen)})`,
+  );
+  assert.ok(
+    qwenReady.ok,
+    qwenReady.error || "Qwen fixture configuration failed",
+  );
   const { copyId, customId } = await verifyExpertForms(window);
   const catalog = (await snapshot()).agentRoles!.experts;
   assert.deepEqual(
@@ -1188,7 +1335,7 @@ async function run() {
     );
     await click(".composer-tool");
     await wait(
-      'document.querySelector(".composer-tool-menu")?.textContent.includes("配置此专家")',
+      `document.querySelector(".role-config-panel")?.getAttribute("aria-label")===${JSON.stringify(name)} && document.querySelector(".role-config-head small")?.textContent==="仅此对话" && !!document.querySelector(".role-config-panel [data-field=model]")`,
     );
     await click(".composer-tool");
     await writeComposer("@" + name + " direct-expert-fixture " + marker);
@@ -1433,33 +1580,30 @@ async function run() {
   }
   await nativeActivity(p.projectId!, "complete");
   await nativeActivity(p.projectId!, "partial");
-  const qwenReady = await evaluate<{ ok: boolean; error?: string }>(
-    `window.selfme.toolSettings.detect('qwen',${JSON.stringify(f.qwen)})`,
-  );
-  assert.ok(
-    qwenReady.ok,
-    qwenReady.error || "Qwen fixture configuration failed",
-  );
   await nativeActivity(p.projectId!, "qwen");
   await nativeWebApprovals(p.projectId!);
   await conversationRoleToolUI();
+  await roleModelSettingsUI();
   const beforeOverride = await snapshot();
   assert.equal(beforeOverride.selectedTool, "codex");
   assert.equal(beforeOverride.agentRoles!.expertDefaultTool, "inherit");
-  await click('.activity-rail .rail-item[aria-label="设置"]');
-  await click('[data-settings-section="tools"]');
-  await click('[data-expert-default-cli] button[aria-haspopup="listbox"]');
-  assert.equal(
-    await evaluate(
-      `document.querySelector('[role="option"][data-option-value="inherit"]')?.getAttribute("aria-selected")`,
-    ),
-    "true",
+  await click(roleTrigger("experts"));
+  await wait(
+    `!!document.querySelector('${roleTrigger("experts")}[data-inherited=true]') && !document.querySelector('.role-config-head button')`,
   );
   assert.equal(
     (await snapshot()).agentRoles!.revision,
     beforeOverride.agentRoles!.revision,
   );
-  await click('[role="option"][data-option-value="codex"]');
+  await configurationChoice("tool", "codex");
+  assert.deepEqual(
+    (await snapshot()).agentRoles,
+    beforeOverride.agentRoles,
+    "A click on the selected tool must not pin a group that inherits SelfMe",
+  );
+  await configurationChoice("tool", "qwen");
+  await configurationChoice("tool", "codex");
+  await closeConfig("experts");
   await wait(
     "window.selfme.send({type:'snapshot'}).then(({value}) => value.snapshot.agentRoles.expertDefaultTool === 'codex')",
   );
@@ -1469,7 +1613,7 @@ async function run() {
   );
   await capture("cli-role-defaults-fixed");
   checked(
-    "experts can explicitly pin the same CLI used by SelfMe; opening the menu alone changes nothing",
+    "choosing the current tool preserves inheritance, and switching tools pins the expert group independently",
   );
   assert.deepEqual(errors, []);
   console.log(

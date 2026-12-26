@@ -9,10 +9,6 @@
   flex: 1;
   min-width: 0;
 }
-.app-settings-popup.tool-model-popup {
-  min-width: 226px;
-  max-width: min(350px, calc(100vw - 24px));
-}
 .app-settings-popup .setting-option-content {
   flex: 1;
 }
@@ -179,42 +175,51 @@
   min-width: 0;
 }
 .role-defaults .ui-setting-row {
-  display: grid;
-  grid-template-columns: minmax(max-content, 1fr) minmax(0, 256px);
   min-height: 56px;
-  gap: 14px;
   margin-inline: 18px;
   padding-block: 10px;
 }
 .role-defaults .ui-setting-title {
   margin: 0;
 }
-.role-defaults .ui-select {
-  min-width: 0;
-  width: 100%;
-  gap: 8px;
-}
-.role-defaults [data-select-label],
-.expert-profile-dialog .role-editor-tool [data-select-label] {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-@container (max-width: 370px) {
-  .role-defaults .ui-setting-row {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-  }
-}
 .role-settings-dialog {
   overflow: visible;
 }
-.role-editor-tool {
+.role-defaults .ui-setting-row,
+.expert-profile-dialog .role-editor-tool {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 6px 14px;
+  min-width: 0;
+}
+.role-configuration-slot {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+  max-width: 100%;
+}
+.role-defaults .ui-setting-row > .ui-setting-title,
+.role-editor-tool > :first-child {
+  flex: none;
+}
+@container (max-width: 426px) {
+  .role-defaults .ui-setting-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+@media (max-width: 545px) {
+  .expert-profile-dialog .role-editor-tool {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+.expert-card-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .role-editor-actions .role-remove {
   margin-right: auto;
@@ -361,10 +366,6 @@
   overflow-wrap: anywhere;
   user-select: text;
 }
-.expert-profile-dialog .role-editor-tool .ui-select {
-  min-width: 0;
-  max-width: 70%;
-}
 .expert-profile-dialog .role-editor-actions {
   flex: none;
 }
@@ -388,67 +389,6 @@
 }
 .app-settings-page .tool-model-settings {
   min-width: 0;
-}
-.app-settings-page .tool-model-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin: 8px 1px 10px;
-}
-.app-settings-page .tool-model-heading h2 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 550;
-}
-.app-settings-page .tool-model-heading > .ui-icon-button {
-  width: 26px;
-  height: 26px;
-  color: var(--color-subtle);
-}
-.app-settings-page .tool-model-heading > .ui-icon-button > .ui-icon {
-  width: 14px;
-  height: 14px;
-}
-.app-settings-page .tool-model-heading > .is-refreshing > .ui-icon {
-  animation: tool-model-refresh 800ms linear infinite;
-}
-.app-settings-page .tool-model-row {
-  min-height: 62px;
-  margin-inline: 20px;
-  gap: 12px 24px;
-}
-.app-settings-page .tool-model-row > .ui-setting-title {
-  flex: 0 0 auto;
-}
-.app-settings-page .tool-model-control {
-  display: flex;
-  justify-content: flex-end;
-  margin-left: auto;
-  min-width: 0;
-  max-width: min(72%, 280px);
-}
-.app-settings-page .tool-model-control > .ui-select {
-  min-width: min(210px, 100%);
-  max-width: 100%;
-}
-.app-settings-page .tool-model-control [data-select-label] {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.app-settings-page .tool-model-inherited {
-  padding: 6px 11px;
-  color: var(--color-subtle);
-  font-size: 12px;
-}
-.app-settings-page .tool-model-hint {
-  margin: 10px 3px 0;
-  font-size: 11px;
-  line-height: 1.8;
-}
-.app-settings-page .tool-model-dialog {
-  width: min(460px, calc(100vw - 32px));
 }
 .app-settings-page .update-settings {
   display: grid;

@@ -525,9 +525,11 @@ export function keepLocalToolInstallations(current: string, incoming: string) {
           typeof saved.path === "string" &&
           path.isAbsolute(saved.path)
         ) {
+          // Preserve options from a legacy backup for the first-open migration.
+          // The local installation contributes its path only.
           const defaults = incoming
             ? JSON.parse(String(incoming.data)).defaults
-            : saved.defaults;
+            : undefined;
           write.run(
             key,
             JSON.stringify({ mode: "manual", path: saved.path, defaults }),

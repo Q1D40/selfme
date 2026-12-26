@@ -37,7 +37,7 @@ async function until(fn: () => unknown) {
     await new Promise((r) => setTimeout(r, 10));
   }
 }
-async function setup() {
+async function setup(fixtureFlags: string[] = []) {
   const root = await realpath(
     await mkdtemp(path.join(os.tmpdir(), "selfme-qwen-test-")),
   );
@@ -50,7 +50,13 @@ async function setup() {
         launches.push({ cwd, args });
         return new QwenConnection(
           exe,
-          [fixture, ...args, "--fixture-store", path.join(root, "native")],
+          [
+            fixture,
+            ...args,
+            ...fixtureFlags,
+            "--fixture-store",
+            path.join(root, "native"),
+          ],
           cwd,
         );
       },
@@ -136,13 +142,34 @@ test("qwen resolves an explicitly selected model in an isolated metadata session
     await f.close();
   }
 });
+test("Qwen accepts a config-options-only catalog and prioritizes the current native effort option", async () => {
+  const f = await setup(["--fixture-options-only"]);
+  try {
+    const { data } = await f.client.request<any>("model/list", {});
+    assert.deepEqual(
+      data.map((e: any) => e.model),
+      ["qwen-fixture-pro", "qwen-fixture-flash"],
+    );
+    assert.deepEqual(
+      data[0].supportedReasoningEfforts.map((e: any) => e.reasoningEffort),
+      ["xhigh", "high", "medium", "low"],
+    );
+    assert.equal(data[1].supportedReasoningEfforts, undefined);
+    assert.ok(!f.notifications.some((n) => n.method === "turn/started"));
+  } finally {
+    await f.close();
+  }
+});
 test("Qwen adopts per-process model/effort flags, reports only declared options, and restores the exact session", async () => {
   const f = await setup();
   let next: QwenClient | undefined;
   try {
     const catalogue = await f.client.request<any>("model/list", {});
     assert.equal(catalogue.data[0].supportedReasoningEfforts.length, 4);
-    assert.equal(catalogue.data[1].supportedReasoningEfforts, undefined);
+    assert.deepEqual(catalogue.data[1].supportedReasoningEfforts, [
+      { reasoningEffort: "high" },
+      { reasoningEffort: "low" },
+    ]);
     assert.ok(catalogue.data.every((m: any) => m.supportsSpeed === false));
     const params = {
       cwd: f.root,
@@ -155,6 +182,15 @@ test("Qwen adopts per-process model/effort flags, reports only declared options,
     );
     assert.equal(nativeThreadTool(thread.id), "qwen");
     assert.equal(model, params.model);
+    // Qwen's effort flag is fixed at process launch. Reject a stale process before sending input.
+    await assert.rejects(
+      f.client.request("turn/start", {
+        threadId: thread.id,
+        effort: "high",
+        input: [{ type: "text", text: "wrong process" }],
+      }),
+      /推理强度/,
+    );
     await f.client.request("turn/start", {
       threadId: thread.id,
       input: [{ type: "text", text: "hello" }],
@@ -492,34 +528,32 @@ test("Qwen Runtime preserves the selected model, file diffs, artifacts and indep
   });
   try {
     await runtime.connect("qwen");
+    await runtime.command({ type: "tool.select", id: "qwen" });
     await runtime.command({
-      type: "tool.defaults",
-      id: "qwen",
-      defaults: {
+      type: "role.save",
+      expectedRevision: f.store.agentRoles().revision,
+      role: {
+        ...f.store.agentRoles().assistant,
+        tool: "qwen",
         model: "qwen-fixture-pro",
-        effort: "low",
-        speed: "inherit",
+        tuning: { effort: "low" },
       },
     });
     assert.throws(
       () =>
-        runtime.qwenToolSettings.save({
-          model: "qwen-fixture-pro",
+        runtime.qwenToolSettings.validateSelection("qwen-fixture-pro", {
           effort: "ultra",
-          speed: "inherit",
         }),
       /未声明/,
     );
     assert.throws(
       () =>
-        runtime.qwenToolSettings.save({
-          model: "qwen-fixture-pro",
+        runtime.qwenToolSettings.validateSelection("qwen-fixture-pro", {
           effort: "low",
           speed: "priority",
         }),
       /未声明/,
     );
-    await runtime.command({ type: "tool.select", id: "qwen" });
     const started = await runtime.command({
       type: "conversation.start",
       commandId: randomUUID(),
@@ -705,19 +739,10 @@ for (const followsCli of [true, false]) {
     });
     try {
       await runtime.connect("qwen");
-      if (!followsCli)
-        await runtime.command({
-          type: "tool.defaults",
-          id: "qwen",
-          defaults: {
-            model: "qwen-fixture-pro",
-            effort: "inherit",
-            speed: "inherit",
-          },
-        });
       const started = await runtime.command({
         type: "conversation.start",
-        toolId: "qwen",
+        toolOverride: "qwen",
+        modelOverride: followsCli ? undefined : "qwen-fixture-pro",
         text: "[FAIL_ONCE]",
         commandId: randomUUID(),
       });

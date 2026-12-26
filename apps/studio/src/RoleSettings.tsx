@@ -5,7 +5,9 @@ import {
   expertCardSummary,
   expertInstructions,
   expertIdsForDefinition,
+  expertDefaultModel,
   expertDefaultTool,
+  expertDefaultTuning,
   EXPERT_INSTRUCTIONS_LIMIT,
   EXPERT_SUMMARY_LIMIT,
   builtinExpertName,
@@ -14,19 +16,13 @@ import {
   roleDisplayName,
   roleNameAliases,
   type AgentRole,
-  type AgentRoleBinding,
   type AgentRoles,
 } from "../../../packages/contracts/src/agent-roles.ts";
 import type {
   RendererCommand,
   Snapshot,
 } from "../../../packages/contracts/src/contracts.ts";
-import {
-  AGENT_TOOL_IDS,
-  agentToolName,
-  isAgentToolId,
-  type AgentToolId,
-} from "../../../packages/contracts/src/ui-services.ts";
+import type { AgentToolId } from "../../../packages/contracts/src/ui-services.ts";
 import { DesignIcon } from "./DesignIcon.tsx";
 import { ErrorNotice } from "./ErrorNotice.tsx";
 import { useT, useLocale } from "./localization.tsx";
@@ -34,7 +30,8 @@ import {
   OrganizationModal,
   type Confirmation,
 } from "./OrganizationDialogs.tsx";
-import { SettingSelect } from "./SettingSelect.tsx";
+import { roleModelLabel } from "./role-models.ts";
+import { RoleConfiguration } from "./RoleConfiguration.tsx";
 import { RoleAvatar, RoleTool } from "./ConversationExperts.tsx";
 import {
   expertDirectoryCategories,
@@ -44,6 +41,15 @@ import {
 import { expertRemovalInSnapshot } from "../../../packages/contracts/src/expert-membership.ts";
 import { BuiltinExpertDetails } from "./BuiltinExpertDetails.tsx";
 import { CatalogHeader } from "./CatalogHeader.tsx";
+
+function sameConfiguration(a: AgentRole, b: AgentRole) {
+  return (
+    a.tool === b.tool &&
+    a.model === b.model &&
+    a.tuning?.effort === b.tuning?.effort &&
+    a.tuning?.speed === b.tuning?.speed
+  );
+}
 
 export function RoleSettings({
   roles = agentRoles(null),
@@ -129,23 +135,42 @@ export function RoleSettings({
     previousSource.current = cloneSourceId;
   }, [cloneSourceId]);
   const locked = disabled || saving || (!send && !creation);
-  const ready = (id: AgentToolId) =>
-    tools?.[id]?.status === "ready" || toolSettings?.[id]?.status === "ready";
   const expertsTool = expertDefaultTool(roles, defaultTool);
-  const useExpertDefault = tr(
-    "使用专家默认值（{0}）",
-    agentToolName(expertsTool),
-  );
-  function choices(selected: AgentRoleBinding, inheritLabel?: string) {
-    return [
-      ...(inheritLabel ? [{ value: "inherit", label: inheritLabel }] : []),
-      ...AGENT_TOOL_IDS.map((id) => ({
-        value: id,
-        label: agentToolName(id),
-        disabled: id !== selected && !ready(id),
-        description: !ready(id) ? tr("请先在 AI 工具中配置") : undefined,
-      })),
-    ];
+  const expertsModel = expertDefaultModel(roles);
+  const expertsTuning = expertDefaultTuning(roles);
+  const en = locale === "en";
+  const configurationLabel = en ? "Configuration" : "执行配置";
+  const configurationProps = {
+    settings: toolSettings,
+    tools,
+    disabled: locked,
+  };
+  function expertConfiguration(
+    role: AgentRole,
+    onChange: (role: AgentRole) => void,
+  ) {
+    const tool = role.tool === "inherit" ? expertsTool : role.tool;
+    return (
+      <div className="role-configuration-slot" data-expert-configuration>
+        <RoleConfiguration
+          {...configurationProps}
+          scope="profile"
+          name={roleDisplayName(role, tr).trim() || tr("新建专家")}
+          binding={role.tool}
+          tool={tool}
+          model={role.tool === "inherit" ? expertsModel : role.model}
+          tuning={role.tool === "inherit" ? expertsTuning : role.tuning}
+          onSelect={(next, model, tuning) =>
+            onChange({
+              ...role,
+              tool: next,
+              model: next === "inherit" ? undefined : model,
+              tuning: next === "inherit" ? undefined : tuning,
+            })
+          }
+        />
+      </div>
+    );
   }
   async function save(command: RendererCommand, close = false) {
     if (locked || !send) return;
@@ -225,6 +250,8 @@ export function RoleSettings({
         ? tr(expertCardSummary(template))
         : expertCardSummary(template),
       tool: template.tool,
+      model: template.model,
+      tuning: template.tuning,
     };
     setEditing({
       cloneSourceId: template.id,
@@ -238,7 +265,7 @@ export function RoleSettings({
     (editing.role.name !== editing.initial.name ||
       editing.role.summary !== editing.initial.summary ||
       editing.role.instructions !== editing.initial.instructions ||
-      editing.role.tool !== editing.initial.tool);
+      !sameConfiguration(editing.role, editing.initial));
   async function dismissEditor() {
     if (saving || confirmingDismiss.current) return;
     if (dirty && confirm) {
@@ -292,7 +319,7 @@ export function RoleSettings({
   const toolOnly =
     !!original &&
     !!editing &&
-    editing.role.tool !== original.tool &&
+    !sameConfiguration(editing.role, original) &&
     editing.role.name === original.name &&
     editing.role.summary === original.summary &&
     editing.role.instructions === original.instructions;
@@ -306,48 +333,62 @@ export function RoleSettings({
       {mode === "assistant" && (
         <section
           className="ui-group role-defaults"
-          aria-label={tr("默认 CLI")}
+          aria-label={tr("默认配置")}
           data-role-defaults
         >
-          <div
-            className="ui-setting-row"
-            ref={assistantControl}
-            data-assistant-cli
-          >
-            <span className="ui-setting-title">{tr("SelfMe 默认 CLI")}</span>
-            <SettingSelect
-              label={tr("SelfMe 默认 CLI")}
-              value={defaultTool}
-              options={choices(defaultTool)}
-              disabled={locked}
-              onSelect={(id) => {
-                if (isAgentToolId(id) && id !== defaultTool)
-                  void save({ type: "tool.select", id });
-              }}
-            />
-          </div>
-          <div className="ui-setting-row" data-expert-default-cli>
-            <span className="ui-setting-title">{tr("专家默认 CLI")}</span>
-            <SettingSelect
-              label={tr("专家默认 CLI")}
-              value={roles.expertDefaultTool}
-              options={choices(
-                roles.expertDefaultTool,
-                tr("跟随 SelfMe（{0}）", agentToolName(defaultTool)),
-              )}
-              disabled={locked}
-              onSelect={(tool) => {
-                if (
-                  tool !== roles.expertDefaultTool &&
-                  (tool === "inherit" || isAgentToolId(tool))
-                )
-                  void save({
-                    type: "role.expert-default",
-                    tool,
+          <div className="ui-setting-row">
+            <span className="ui-setting-title">SelfMe</span>
+            <div
+              className="role-configuration-slot"
+              ref={assistantControl}
+              data-assistant-configuration
+            >
+              <RoleConfiguration
+                {...configurationProps}
+                scope="assistant"
+                name="SelfMe"
+                binding={defaultTool}
+                tool={defaultTool}
+                model={roles.assistant.model}
+                tuning={roles.assistant.tuning}
+                onSelect={(tool, model, tuning) => {
+                  if (tool === "inherit") return;
+                  if (tool !== defaultTool)
+                    return save({ type: "tool.select", id: tool });
+                  return save({
+                    type: "role.save",
+                    role: { ...roles.assistant, tool, model, tuning },
                     expectedRevision: roles.revision,
                   });
-              }}
-            />
+                }}
+              />
+            </div>
+          </div>
+          <div className="ui-setting-row">
+            <span className="ui-setting-title">{tr("专家")}</span>
+            <div
+              className="role-configuration-slot"
+              data-expert-default-configuration
+            >
+              <RoleConfiguration
+                {...configurationProps}
+                scope="experts"
+                name={tr("专家")}
+                binding={roles.expertDefaultTool}
+                tool={expertsTool}
+                model={expertsModel}
+                tuning={expertsTuning}
+                onSelect={(tool, model, tuning) =>
+                  save({
+                    type: "role.expert-default",
+                    tool,
+                    model: tool === "inherit" ? undefined : model,
+                    tuning: tool === "inherit" ? undefined : tuning,
+                    expectedRevision: roles.revision,
+                  })
+                }
+              />
+            </div>
           </div>
         </section>
       )}
@@ -387,6 +428,10 @@ export function RoleSettings({
                       {entries.map((role) => {
                         const tool =
                           role.tool === "inherit" ? expertsTool : role.tool;
+                        const model = roleModelLabel(
+                          toolSettings?.[tool],
+                          role.tool === "inherit" ? expertsModel : role.model,
+                        );
                         const source = role.sourceRoleId;
                         const profile = source
                           ? "copy"
@@ -422,6 +467,14 @@ export function RoleSettings({
                             </span>
                             <span className="expert-card-meta">
                               <RoleTool id={tool} />
+                              {model && (
+                                <span
+                                  className="expert-card-model"
+                                  data-tooltip={model}
+                                >
+                                  {model}
+                                </span>
+                              )}
                               {originLabel && (
                                 <span className="expert-card-origin">
                                   {originLabel}
@@ -468,24 +521,16 @@ export function RoleSettings({
             <>
               <BuiltinExpertDetails
                 role={template}
+                toolLabel={configurationLabel}
                 bindingSaved={bindingSaved}
-                toolPicker={
-                  <SettingSelect
-                    label={tr("执行 CLI")}
-                    value={template.tool}
-                    options={choices(template.tool, useExpertDefault)}
-                    disabled={locked}
-                    onSelect={async (tool) => {
-                      if (tool === template.tool) return;
-                      const saved = await save({
-                        type: "role.save",
-                        role: { ...template, tool: tool as AgentRoleBinding },
-                        expectedRevision: roles.revision,
-                      });
-                      if (saved) setBindingSaved(true);
-                    }}
-                  />
-                }
+                toolPicker={expertConfiguration(template, async (role) => {
+                  const saved = await save({
+                    type: "role.save",
+                    role,
+                    expectedRevision: roles.revision,
+                  });
+                  if (saved) setBindingSaved(true);
+                })}
               />
               <footer className="dialog-actions expert-profile-actions">
                 {error && <ErrorNotice error={error} role="alert" />}
@@ -525,6 +570,8 @@ export function RoleSettings({
                           summary: role.summary,
                           instructions: role.instructions,
                           tool: role.tool,
+                          model: role.model,
+                          tuning: role.tuning,
                         },
                         expectedRevision: revision,
                       }
@@ -620,22 +667,10 @@ export function RoleSettings({
                   />
                 </div>
                 <div className="role-editor-tool">
-                  <span className="ui-label">{tr("执行 CLI")}</span>
-                  <SettingSelect
-                    label={tr("执行 CLI")}
-                    value={editing.role.tool}
-                    options={choices(editing.role.tool, useExpertDefault)}
-                    disabled={locked}
-                    onSelect={(tool) =>
-                      setEditing({
-                        ...editing,
-                        role: {
-                          ...editing.role,
-                          tool: tool as AgentRoleBinding,
-                        },
-                      })
-                    }
-                  />
+                  <span className="ui-label">{configurationLabel}</span>
+                  {expertConfiguration(editing.role, (role) =>
+                    setEditing({ ...editing, role }),
+                  )}
                 </div>
                 {error && <ErrorNotice error={error} role="alert" />}
               </div>
@@ -651,7 +686,11 @@ export function RoleSettings({
                     type="button"
                     className="ui-button ui-button--ghost"
                     onClick={() => void useDraft("trial")}
-                    data-tooltip={tr("用当前对话的 CLI 试用工作指令")}
+                    data-tooltip={
+                      en
+                        ? "Try the instructions using this conversation’s configuration"
+                        : "用当前对话的执行配置试用工作指令"
+                    }
                     disabled={
                       locked ||
                       !editing.role.name.trim() ||

@@ -205,7 +205,7 @@ async function test() {
     },
   };
   await observed("real-editor", async () => {
-    const agent = new AwakenVisual(io, "en", { speed: "fast", guidance: "" });
+    const agent = new AwakenVisual(io, "en", { speed: "fast" });
     try {
       const out = await agent.run(
         randomUUID(),
@@ -311,7 +311,7 @@ async function test() {
         },
       },
       "en",
-      { speed: "fast", guidance: "" },
+      { speed: "fast" },
     );
     try {
       const out = await agent.run(
