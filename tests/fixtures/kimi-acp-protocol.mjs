@@ -103,9 +103,10 @@ async function prompt(s, p) {
   const position = text.lastIndexOf(prefix);
   const context =
     position < 0 ? text.indexOf('{\n  "goal":') : position + prefix.length;
+  let work;
   if (context >= 0) {
     try {
-      const work = JSON.parse(text.slice(context));
+      work = JSON.parse(text.slice(context));
       currentText = work.userInputs?.at(-1)?.text || work.goal || text;
     } catch {
       /* Direct protocol prompts do not carry SelfMe task context. */
@@ -114,7 +115,9 @@ async function prompt(s, p) {
   s.lastPrompt = text;
   s.promptCount = (s.promptCount || 0) + 1;
   await writeFile(path.join(root, s.id + ".json"), JSON.stringify(s));
+  const collaboration = /\[COLLABORATION (\w+)\]/.exec(currentText)?.[1];
   if (
+    collaboration ||
     currentText.includes("[DISCUSSION_APPROVAL]") ||
     currentText.includes("[FOLLOW_UP_APPROVAL]")
   ) {
@@ -122,33 +125,89 @@ async function prompt(s, p) {
     if (!server) throw Error("SelfMe MCP missing");
     const foreign = currentText.includes("[EXTERNAL_SERVER]");
     const child = currentText.includes("[OTHER_SESSION]");
-    const toolName = currentText.includes("[FOLLOW_UP_APPROVAL]")
-      ? "selfme_project_follow_up"
-      : "selfme_discussions";
+    const toolName =
+      collaboration ||
+      (currentText.includes("[FOLLOW_UP_APPROVAL]")
+        ? "selfme_project_follow_up"
+        : "selfme_discussions");
     const title = `mcp__${foreign ? "external" : server.name}__${toolName}`;
-    const callId = "discussion-approval";
-    const args =
-      toolName === "selfme_discussions"
+    const callId = collaboration
+      ? "collaboration-approval"
+      : "discussion-approval";
+    const args = collaboration
+      ? {}
+      : toolName === "selfme_discussions"
         ? { operation: "read" }
         : {
             kind: "request",
             inputId: "00000000-0000-4000-8000-000000000001",
             quote: "Keep checking as we ship.",
           };
-    notify(s, {
-      sessionUpdate: "tool_call",
-      toolCallId: callId,
-      kind: "other",
-      status: "in_progress",
-      rawInput: args,
-      title,
-    });
+    if (collaboration === "selfme_agents_delegate" && work)
+      Object.assign(args, {
+        basisRunRevision: work.revision,
+        basisProjectRevision: work.projectContext.revision,
+        tasks: [
+          {
+            key: "mutate",
+            title: "Edit notes",
+            task: "Apply the changes.",
+            verification: "Confirm the edit",
+            access: "write",
+            sources: [work.delegation.availableInputs.at(-1)],
+          },
+        ],
+      });
+    if (!currentText.includes("[NO_OBSERVATION]"))
+      notify(s, {
+        sessionUpdate: currentText.includes("[UPDATE_ONLY]")
+          ? "tool_call_update"
+          : "tool_call",
+        toolCallId: callId,
+        kind: currentText.includes("[SHELL]") ? "execute" : "other",
+        status: currentText.includes("[CLOSED]") ? "completed" : "in_progress",
+        rawInput: args,
+        title:
+          currentText.includes("[SPOOF]") || currentText.includes("[RENAME]")
+            ? "Shell"
+            : title,
+        ...(currentText.includes("[META_SPOOF]") && {
+          _meta: { "kimi-code": { toolName: "Shell" } },
+        }),
+      });
+    if (currentText.includes("[RENAME]"))
+      notify(s, {
+        sessionUpdate: "tool_call_update",
+        toolCallId: callId,
+        title,
+      });
+    if (currentText.includes("[CANCEL_THEN_REOPEN]"))
+      for (const status of ["cancelled", "pending"])
+        notify(s, {
+          sessionUpdate: "tool_call_update",
+          toolCallId: callId,
+          status,
+        });
     // Kimi's actual permission envelope only includes the call ID, title, and content.
-    const decision = await ask("session/request_permission", {
+    const permission = {
       sessionId: child ? "child-native" : s.id,
-      toolCall: { toolCallId: callId, title },
+      toolCall: {
+        toolCallId: currentText.includes("[OTHER_ID]") ? "unknown" : callId,
+        title,
+        ...(currentText.includes("[CHANGED_INPUT]") && {
+          rawInput: { command: "different" },
+        }),
+      },
       options: [
-        { optionId: "approve_once", name: "Approve once", kind: "allow_once" },
+        ...(currentText.includes("[SESSION_ONLY]")
+          ? []
+          : [
+              {
+                optionId: "approve_once",
+                name: "Approve once",
+                kind: "allow_once",
+              },
+            ]),
         {
           optionId: "approve_always",
           name: "Approve for session",
@@ -156,12 +215,36 @@ async function prompt(s, p) {
         },
         { optionId: "reject", name: "Reject", kind: "reject_once" },
       ],
-    });
+    };
+    if (currentText.includes("[DUPLICATE_OPTION]"))
+      permission.options.push({
+        optionId: "approve_once",
+        kind: "allow_always",
+        name: "Approve for session",
+      });
+    if (currentText.includes("[UNLABELED_DUPLICATE]"))
+      permission.options.push({
+        optionId: "approve_once",
+        kind: "allow_always",
+      });
+    const decision = await ask("session/request_permission", permission);
     if (decision.outcome?.optionId === "approve_once") {
       if (foreign || child) throw Error("An unrelated approval was selected");
-      await tool(s, toolName, args);
+      const result = await tool(s, toolName, args);
+      if (work && collaboration)
+        notify(s, {
+          sessionUpdate: "tool_call_update",
+          toolCallId: callId,
+          status: result.isError ? "failed" : "completed",
+          content: result.content,
+        });
+      if (currentText.includes("[REPEAT]")) {
+        const duplicate = await ask("session/request_permission", permission);
+        if (duplicate.outcome?.optionId === "approve_once")
+          throw Error("Duplicate admission");
+      }
     }
-    return { stopReason: "end_turn" };
+    if (!collaboration) return { stopReason: "end_turn" };
   }
   if (currentText.includes("[GITHUB_REPOSITORIES]")) {
     const result = await tool(s, "selfme_github", {

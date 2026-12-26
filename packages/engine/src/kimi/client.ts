@@ -1,5 +1,9 @@
 import { PERSONAL_MEMORY_TOOL_NAME } from "../../../contracts/src/personal-memory.ts";
 import { executionCapabilities } from "../execution-capabilities.ts";
+import {
+  registeredCollaborationTools,
+  SessionCollaborationCalls,
+} from "../acp/collaboration.ts";
 import { sessionDefaultsForModel } from "../tool-settings.ts";
 import { mcpToolResult } from "../tool-content.ts";
 import { EventEmitter } from "node:events";
@@ -8,6 +12,7 @@ import { additionalNativePermissionMode } from "../../../contracts/src/permissio
 import { DISCUSSION_TOOL_NAME } from "../../../contracts/src/discussion-intent.ts";
 import { EVOLUTION_INTENT_TOOL_NAME } from "../../../contracts/src/project-evolution.ts";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -44,6 +49,17 @@ const nativeSessionShape = (params: Value) =>
 const object = (v: unknown): Value =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Value) : {};
 const text = (v: unknown) => (typeof v === "string" ? v : "");
+function bridgeCallName(call: Value) {
+  if (call.kind && call.kind !== "other") return "";
+  const identifiers = [
+    call.title,
+    call.name,
+    object(object(call._meta)["kimi-code"]).toolName,
+  ].filter((value) => value !== undefined);
+  return identifiers.every((value) => value === identifiers[0])
+    ? text(identifiers[0])
+    : "";
+}
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const nativeId = (id: string) => {
@@ -56,6 +72,7 @@ interface Turn {
   status: string;
   items: Map<string, NativeItem>;
   replies: Map<string, PublicReplyStream>;
+  collaborationCalls: SessionCollaborationCalls;
 }
 interface Session {
   id: string;
@@ -73,6 +90,7 @@ interface Session {
   calls: Map<string, Value>;
   fileChanges: KimiFileChanges;
   bridge: SessionMcp | null;
+  collaborationTools: Set<string>;
   loading: boolean;
   controller: AbortController;
 }
@@ -365,6 +383,7 @@ export class KimiClient extends EventEmitter implements AgentClient {
       calls: new Map(),
       fileChanges: new KimiFileChanges(),
       bridge: null,
+      collaborationTools: new Set(),
       loading: true,
       controller: new AbortController(),
     };
@@ -413,15 +432,18 @@ export class KimiClient extends EventEmitter implements AgentClient {
           throw new Error(
             "当前 Kimi Code 未声明支持 HTTP MCP，无法接入 SelfMe 工具。",
           );
+        const dynamic = list(params.dynamicTools).map(object);
+        s.collaborationTools = registeredCollaborationTools(
+          dynamic,
+          `mcp__${this.bridgeName}__`,
+        );
         s.bridge = new SessionMcp(
           [
-            ...list(params.dynamicTools)
-              .map(object)
-              .map((t) => ({
-                name: t.name,
-                description: t.description,
-                inputSchema: t.inputSchema,
-              })),
+            ...dynamic.map((t) => ({
+              name: t.name,
+              description: t.description,
+              inputSchema: t.inputSchema,
+            })),
             ACP_QUESTION_TOOL,
           ],
           (name, input) => this.ownedTool(s, name, input),
@@ -702,11 +724,10 @@ export class KimiClient extends EventEmitter implements AgentClient {
           : { outcome: { outcome: "cancelled" } };
       }
       noteNativePermission(s.turn, call);
-      const options = list(params.options)
-        .map(object)
-        .filter(
-          (o) => typeof o.optionId === "string" && typeof o.name === "string",
-        );
+      const nativeOptions = list(params.options).map(object);
+      const options = nativeOptions.filter(
+        (o) => typeof o.optionId === "string" && typeof o.name === "string",
+      );
       const name =
         text(object(object(call._meta)["kimi-code"]).toolName) ||
         text(call.name) ||
@@ -716,18 +737,43 @@ export class KimiClient extends EventEmitter implements AgentClient {
         PERSONAL_MEMORY_TOOL_NAME,
         EVOLUTION_INTENT_TOOL_NAME,
       ].find((tool) => name === `mcp__${this.bridgeName}__${tool}`);
+      const id = text(call.toolCallId);
+      const observed = s.calls.get(id);
+      // Kimi can send just a title and call ID in the permission envelope.
+      // Require the preceding ACP call in the same native turn to agree.
+      const collaborationCall =
+        s.turn.collaborationCalls.consume(id, bridgeCallName(call)) &&
+        observed &&
+        ["pending", "in_progress", "running", "inProgress"].includes(
+          text(observed.status),
+        ) &&
+        (call.rawInput === undefined ||
+          isDeepStrictEqual(call.rawInput, observed.rawInput));
       if (
         params.sessionId === s.nativeId &&
         s.bridge &&
+        this.sessions.get(s.id) === s &&
+        !s.controller.signal.aborted &&
+        !planReview &&
         (!call.kind || call.kind === "other") &&
-        conversationTool &&
-        list(s.params.dynamicTools).some(
-          (tool) => object(tool).name === conversationTool,
-        )
+        (collaborationCall ||
+          (conversationTool &&
+            list(s.params.dynamicTools).some(
+              (tool) => object(tool).name === conversationTool,
+            )))
       ) {
-        // The session bridge still verifies each mutation against the current user input.
-        const once = options.find((option) => option.kind === "allow_once");
-        if (once)
+        // Only the bridge invocation is admitted. Runtime still checks the
+        // active task, assignment scope, source evidence and existing policy.
+        const once = options.find(
+          (option) =>
+            option.kind === "allow_once" &&
+            (!collaborationCall || option.optionId === "approve_once"),
+        );
+        // Reject ambiguous IDs even when a duplicate lacks a display label.
+        if (
+          once &&
+          nativeOptions.filter((o) => o.optionId === once.optionId).length === 1
+        )
           return { outcome: { outcome: "selected", optionId: once.optionId } };
       }
       const availableDecisions = options.map((o) => ({
@@ -928,6 +974,14 @@ export class KimiClient extends EventEmitter implements AgentClient {
     if (!id || !s.turn) return;
     const previous = s.calls.get(id) ?? {},
       call = { ...previous, ...update };
+    s.turn.collaborationCalls.observe(
+      id,
+      object(call._meta).selfmeNativeSessionId ? "" : bridgeCallName(call),
+      update.sessionUpdate === "tool_call",
+      call.status === "completed" ||
+        call.status === "failed" ||
+        call.status === "cancelled",
+    );
     const diffs = list(update.content)
       .map(object)
       .filter((v) => v.type === "diff");
@@ -1161,6 +1215,7 @@ export class KimiClient extends EventEmitter implements AgentClient {
         status: "inProgress",
         items: new Map(),
         replies: new Map(),
+        collaborationCalls: new SessionCollaborationCalls(s.collaborationTools),
       };
       s.calls.clear();
       s.controller = new AbortController();

@@ -25,7 +25,13 @@ import type {
   DreamSource,
 } from "../../contracts/src/memory-dream.ts";
 import { contextTerms } from "./context-engineering.ts";
-import { memoryBoundary } from "./project-memory.ts";
+import {
+  dreamSource,
+  memoryBoundary,
+  memorySource,
+  memorySourcePolicy,
+  memoryStatuses,
+} from "./project-memory.ts";
 import type { Store } from "./store.ts";
 
 export const personalMemoryKey = "memory.personal.v1";
@@ -84,6 +90,7 @@ personalMemory.entries 是按需提供的偏好数据，只用于相关工作。
 export interface PersonalTurn {
   revision: number;
   inputIds: string[];
+  inputHashes: Map<string, string>;
   selected: Set<string>;
   writes: number;
 }
@@ -262,18 +269,47 @@ export class PersonalMemory {
       .prepare("SELECT 1 FROM inputs WHERE id=? AND run_id=? AND rowid>?")
       .get(input.id, input.runId, state.floor);
   }
+  private currentConversation(run: Run) {
+    if (!personalConversation(run)) return false;
+    const origin = this.store.findRun(run.id);
+    if (
+      !origin ||
+      !personalConversation(origin) ||
+      origin.projectId !== run.projectId
+    )
+      return false;
+    const conversation = this.store.conversation(
+      origin.conversationId ?? origin.id,
+    );
+    return (
+      !conversation.archivedAt &&
+      !conversation.deletedAt &&
+      (conversation.scopeId ?? conversation.projectId) === origin.projectId &&
+      (conversation.executionEpoch ?? 0) === (origin.executionEpoch ?? 0)
+    );
+  }
   turn(run: Run, inputs: UserInput[], goal: UserInput | string) {
-    if (!personalConversation(run)) return;
     const state = this.read();
-    if (state.mode === "off") return;
-    const inputIds = inputs
-      .filter((input) => input.runId === run.id && this.eligible(state, input))
-      .map((input) => input.id);
+    if (state.mode === "off" || !this.currentConversation(run)) return;
+    const inputHashes = new Map<string, string>();
+    for (const input of inputs) {
+      if (input.runId !== run.id || !this.eligible(state, input)) continue;
+      const source = memorySource(this.store, {
+        runId: run.id,
+        type: "input",
+        id: input.id,
+        quote: "",
+      });
+      if (source) inputHashes.set(input.id, source.hash);
+    }
+    const inputIds = [...inputHashes.keys()];
     const query = [goal, ...inputs.filter((input) => input !== goal)]
       .map((i) =>
         typeof i === "string"
           ? i
-          : i.sampleMaterials?.length || i.kind === "answer"
+          : i.runId !== run.id ||
+              i.sampleMaterials?.length ||
+              i.kind === "answer"
             ? ""
             : originalText(i),
       )
@@ -294,6 +330,7 @@ export class PersonalMemory {
     const grant: PersonalTurn = {
       revision: state.revision,
       inputIds,
+      inputHashes,
       selected: new Set(selected.map((e) => e.id)),
       writes: 0,
     };
@@ -317,6 +354,7 @@ export class PersonalMemory {
       const input = this.store.input(s.id);
       if (
         !input ||
+        input.runId !== s.runId ||
         !this.eligible(state, input) ||
         input.delivery !== "delivered" ||
         !personalConversation(this.store.run(input.runId)) ||
@@ -334,6 +372,8 @@ export class PersonalMemory {
     if (state.mode !== "auto" || state.revision !== job.personal.revision)
       return 0;
     const learned: Entry[] = [];
+    const project = this.store.projectContext(job.projectId);
+    const statuses = memoryStatuses(this.store, project);
     for (const { inputIds, text, area } of candidates) {
       if (state.entries.length + learned.length >= preferenceLimit) break;
       if (
@@ -346,11 +386,18 @@ export class PersonalMemory {
       for (const id of inputIds) {
         if (!job.personal.inputIds.includes(id)) continue;
         const input = this.store.input(id);
+        const source = job.sources.find(
+          (s) => s.type === "input" && s.id === id && s.quote.includes(text),
+        );
         if (
           !input ||
+          !source ||
+          input.runId !== source.runId ||
           input.delivery !== "delivered" ||
           !this.eligible(state, input) ||
-          this.store.isRunSourceDeleted(input.runId)
+          !personalConversation(this.store.run(input.runId)) ||
+          dreamSource(this.store, project, source, statuses)?.hash !==
+            source.hash
         )
           continue;
         try {
@@ -381,20 +428,33 @@ export class PersonalMemory {
     const state = this.read();
     if (
       !grant ||
-      !personalConversation(run) ||
+      !this.currentConversation(run) ||
       state.mode === "off" ||
       grant.revision !== state.revision ||
       (action === "learn" && state.mode !== "auto")
     )
       throw Error("个人记忆已关闭或发生变化，未写入。");
     const input = this.store.input(inputId);
+    const source = {
+      runId: run.id,
+      type: "input" as const,
+      id: inputId,
+      quote: text,
+    };
     if (
       !input ||
       !grant.inputIds.includes(inputId) ||
       input.runId !== run.id ||
       input.delivery !== "delivered" ||
       !this.eligible(state, input) ||
-      this.store.isRunSourceDeleted(run.id)
+      memorySource(this.store, source)?.hash !==
+        grant.inputHashes.get(inputId) ||
+      memorySourcePolicy(
+        this.store,
+        this.store.projectContext(run.projectId),
+        source,
+        run.conversationId ?? run.id,
+      ).use !== "available"
     )
       throw Error("只能从当前已送达的用户消息中记住偏好。");
     validatePreference(input, text);

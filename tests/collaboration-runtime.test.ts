@@ -527,6 +527,12 @@ test("independent expert replies finish without a coordinator recap and remain a
     assert.equal(f.runtime.store.run(id).status, "running");
     await until(f, () => f.runtime.store.run(id).status === "completed");
     const messages = f.runtime.collaboration.messages(id);
+    assert.deepEqual(
+      f.runtime.collaboration
+        .delegationContext(id)
+        .addressedExperts?.map((e) => e.participation),
+      ["completed", "completed"],
+    );
     assert.equal(messages.length, 2);
     const publicMessages = messages.filter((message) => !!message.publicAt);
     assert.deepEqual(
@@ -1319,6 +1325,275 @@ test("repeated absent reports exhaust the reconciliation budget and block depend
       3,
     );
     await assert.rejects(readFile(path.join(f.cwd, "writes.txt")));
+  } finally {
+    await f.close();
+  }
+});
+
+async function joinDuringCollaboration(
+  runtime: Runtime,
+  runId: string,
+  text: string,
+) {
+  const conversationId = runtime.store.run(runId).conversationId!;
+  const inputId = randomUUID();
+  await runtime.command({
+    type: "conversation.message.queue",
+    commandId: inputId,
+    afterRunId: runId,
+    conversationId,
+    text,
+    draft: { text },
+  });
+  await runtime.command({
+    type: "conversation.message.route",
+    inputId,
+    runId,
+    action: "join",
+    commandId: randomUUID(),
+  });
+  return inputId;
+}
+
+test("joining a waiting team invalidates unsent work before the first write", async () => {
+  const f = await setup("collab named-experts");
+  try {
+    const { runtime, id } = f;
+    const writer = () =>
+      runtime.collaboration
+        .list(id)
+        .find((agent) => agent.key === "implement")!;
+    await until(f, () => writer()?.status === "queued");
+    const inputId = await joinDuringCollaboration(
+      runtime,
+      id,
+      "Change of plan. Summarize the findings first.",
+    );
+    await until(f, () => runtime.store.run(id).status === "completed");
+    assert.equal(writer().attempts.length, 0);
+    assert.equal(runtime.store.run(id).revision, 2);
+    assert.equal(runtime.store.input(inputId)?.delivery, "delivered");
+    assert.equal(runtime.store.pendingRunningMessage(inputId), null);
+    assert.equal(
+      await readFile(path.join(f.cwd, "search.mjs"), "utf8"),
+      "export const normalized = false;\n",
+    );
+    await assert.rejects(readFile(path.join(f.cwd, "writes.txt")), {
+      code: "ENOENT",
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test("a joined instruction reaches the coordinator even when separate replies originally ended the turn", async () => {
+  const f = await setup("direct-expert-fixture baseline");
+  try {
+    await until(f, () => f.runtime.store.run(f.id).status === "completed");
+    const conversationId = f.runtime.store.run(f.id).conversationId!;
+    await f.runtime.command({
+      type: "conversation.experts.add",
+      conversationId,
+      roleIds: ["research", "verification"],
+    });
+    const text =
+      "inline-expert-fixture separate-only share-finding @调研专家 和 @验收专家 分别回答即可。";
+    const { runId } = await f.runtime.command({
+      type: "conversation.message",
+      conversationId,
+      text,
+      commandId: randomUUID(),
+      roleMentions: [
+        inlineAddress(text, "research", "@调研专家"),
+        inlineAddress(text, "verification", "@验收专家"),
+      ],
+    });
+    const id = runId!;
+    await until(f, () =>
+      f.runtime.collaboration
+        .messages(id)
+        .some((message) => !!message.publicAt),
+    );
+    const inputId = await joinDuringCollaboration(
+      f.runtime,
+      id,
+      "把两种思路合并成一份建议。",
+    );
+    await until(f, () => f.runtime.store.run(id).status === "completed");
+    for (const restart of [false, true]) {
+      if (restart) await f.reopen();
+      assert.equal(f.runtime.store.input(inputId)?.delivery, "delivered");
+      assert.equal(f.runtime.store.pendingRunningMessage(inputId), null);
+      assert.equal(f.runtime.store.run(id).revision, 2);
+      assert.equal(
+        f.runtime.store.inputs(id).filter((input) => input.id === inputId)
+          .length,
+        1,
+      );
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test("restart exposes a previously stranded adjustment on a completed collaboration without replay", async () => {
+  const f = await setup("collab");
+  try {
+    await until(f, () => f.runtime.store.run(f.id).status === "completed");
+    const id = randomUUID(),
+      text = "只整理剩余意见";
+    f.runtime.store.putPendingRunningMessage({
+      id,
+      text,
+      draft: { text },
+      afterRunId: f.id,
+      state: "adjustment-waiting",
+      createdAt: new Date().toISOString(),
+    });
+    await f.reopen();
+    assert.equal(
+      f.runtime.store.pendingRunningMessage(id)?.state,
+      "adjustment-ended",
+    );
+    assert.equal(f.runtime.store.run(f.id).status, "completed");
+    assert.equal(f.runtime.store.input(id), null);
+    assert.equal(await readFile(path.join(f.cwd, "writes.txt"), "utf8"), "1");
+  } finally {
+    await f.close();
+  }
+});
+
+test("directed notes appear only in the recipient's native frame and receipts match whole messages", async (t) => {
+  const rpc = t.mock.method(CodexRPC.prototype, "request");
+  const f = await setup("collab named-experts");
+  try {
+    const target = () =>
+      f.runtime.collaboration.list(f.id).find((a) => a.key === "implement");
+    await until(f, () => target()?.status === "queued");
+    const id = target()!.id;
+    const marker = randomUUID();
+    const notes = Array.from(
+      { length: 14 },
+      (_, index) =>
+        marker +
+        index +
+        (index === 0 || index === 13 ? "花".repeat(10000) + "🌼" : ""),
+    );
+    await Promise.all(
+      notes.map((text) =>
+        f.runtime.command({
+          type: "agent.message",
+          agentId: id,
+          runId: f.id,
+          text,
+          commandId: randomUUID(),
+        }),
+      ),
+    );
+    await until(f, () => f.runtime.store.run(f.id).status === "completed");
+    const mail = f.runtime.collaboration
+      .messages(f.id)
+      .filter((m) => m.from === "user");
+    assert.deepEqual(
+      mail.map((m) => m.text),
+      notes,
+    );
+    const recipients: string[] = [];
+    const interjections: string[] = [];
+    for (const {
+      arguments: [method, params],
+    } of rpc.mock.calls) {
+      if (method === "turn/steer") {
+        const { input, clientUserMessageId, expectedTurnId } = params as {
+          input: { text: string }[];
+          clientUserMessageId: string;
+          expectedTurnId: string;
+        };
+        if (input[0].text.includes(marker)) {
+          assert.equal(expectedTurnId, target()!.attempts[0].turnId);
+          assert.ok(input[0].text.includes(notes[0]));
+          interjections.push(clientUserMessageId);
+        }
+        continue;
+      }
+      if (method !== "turn/start") continue;
+      const text = (params as { input: { text: string }[] }).input[0].text;
+      const frame = JSON.parse(text.slice(text.indexOf("{")));
+      if (frame.collaboration?.agentId !== id) {
+        assert.ok(
+          !text.includes(marker),
+          "unrelated task or coordinator received a directed note",
+        );
+        continue;
+      }
+      recipients.push(frame.collaboration.agentId);
+      assert.equal(frame.collaboration.olderUndelivered, 1);
+      assert.deepEqual(
+        frame.collaboration.mailbox.map((m: { text: string }) => m.text),
+        notes.slice(1),
+      );
+      assert.ok(!text.includes(notes[0]));
+    }
+    assert.deepEqual(recipients, [id]);
+    // A later pump may deliver the omitted note via a separate native interjection.
+    assert.deepEqual(
+      interjections,
+      mail[0].state === "queued" ? [] : [mail[0].id],
+    );
+    assert.equal(
+      mail[0].deliveredTurnId,
+      interjections.length ? target()!.attempts[0].turnId : undefined,
+    );
+    assert.ok(
+      mail
+        .slice(1)
+        .every(
+          (m) =>
+            m.state === "acknowledged" &&
+            m.deliveredTurnId === target()!.attempts[0].turnId,
+        ),
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test("an independent queued request keeps the active plan intact and starts exactly once after delivery", async () => {
+  const f = await setup("collab named-experts");
+  try {
+    const { runtime, id } = f;
+    const conversationId = runtime.store.run(id).conversationId!;
+    await until(f, () =>
+      runtime.collaboration
+        .list(id)
+        .some((a) => a.key === "implement" && a.status === "queued"),
+    );
+    const text = "direct-expert-fixture baseline";
+    const commandId = randomUUID();
+    await runtime.command({
+      type: "conversation.message.queue",
+      conversationId,
+      afterRunId: id,
+      commandId,
+      text,
+      draft: { text },
+    });
+    await until(f, () =>
+      runtime.store
+        .runsByConversation(conversationId)
+        .some(
+          (r) => r.id !== id && r.goal === text && r.status === "completed",
+        ),
+    );
+    assert.equal(runtime.store.run(id).revision, 1);
+    assert.equal(runtime.store.run(id).status, "completed");
+    assert.equal(await readFile(path.join(f.cwd, "writes.txt"), "utf8"), "1");
+    assert.equal(
+      runtime.store
+        .runsByConversation(conversationId)
+        .filter((r) => r.goal === text).length,
+      1,
+    );
   } finally {
     await f.close();
   }

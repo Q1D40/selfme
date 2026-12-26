@@ -6,7 +6,22 @@ import { AgentCollaboration } from "../apps/studio/src/AgentCollaboration.tsx";
 import { Markdown } from "../apps/studio/src/components.tsx";
 import { delegatedReplyItems } from "../apps/studio/src/conversation-activity-model.ts";
 import type { WorkItem } from "../packages/contracts/src/contracts.ts";
-import type { HarnessAgent } from "../packages/contracts/src/collaboration.ts";
+import type {
+  AgentMessage,
+  HarnessAgent,
+} from "../packages/contracts/src/collaboration.ts";
+import {
+  agentRoles,
+  resolveAgentRole,
+} from "../packages/contracts/src/agent-roles.ts";
+import {
+  collaborationOverview,
+  openQuestions,
+  proposedChanges,
+  taskExchange,
+  taskOutcome,
+  visibleMessages,
+} from "../apps/studio/src/collaboration-review.ts";
 import { testRun } from "./fixtures/tasks.ts";
 import { collaborationProgress } from "../packages/contracts/src/collaboration.ts";
 
@@ -150,6 +165,170 @@ function delegation() {
   return { owner, agentRuns };
 }
 
+test("a late handoff stays under its parent and the assistant is never counted as another expert", () => {
+  const { owner, agentRuns } = delegation();
+  const view = owner.collaboration!;
+  const [root, first] = view.agents;
+  const roles = agentRoles(null);
+  root.role = resolveAgentRole(roles.assistant, "codex");
+  const expert = resolveAgentRole(roles.experts[0], "codex");
+  const successor: HarnessAgent = {
+    ...first,
+    id: "child",
+    key: "child",
+    executionRunId: "child-run",
+    title: "补查缺失记录",
+    parentId: first.id,
+    relation: "handoff",
+    role: expert,
+    status: "failed",
+    reason: "没有完整记录",
+    result: {
+      agentId: "child",
+      attemptId: "last",
+      outcome: "failed",
+      summary: "没有完整记录",
+      evidence: [],
+    },
+  };
+  view.agents.push(successor);
+  const state = collaborationOverview(view);
+  assert.deepEqual(
+    state.tasks.map((t) => t.id),
+    ["search", "child", "sort", "summary"],
+  );
+  assert.equal(state.depth.get("child"), 1);
+  assert.equal(state.jobs.length, 3);
+  assert.deepEqual([...state.experts], [expert.id]);
+  assert.deepEqual(state.nestedIssues, [successor]);
+  assert.equal(state.done.length, 0);
+  const html = renderToStaticMarkup(
+    createElement(AgentCollaboration, {
+      owner,
+      executions: agentRuns,
+      busy: false,
+      readOnly: false,
+      onCommand: async () => {},
+      renderExecution: () => null,
+    }),
+  );
+  assert.match(html, /补查缺失记录/);
+  assert.ok(html.indexOf("核对数据与搜索") < html.indexOf("补查缺失记录"));
+  assert.ok(html.indexOf("补查缺失记录") < html.indexOf("核对排序"));
+  root.role = expert;
+  assert.deepEqual([...collaborationOverview(view).experts], [expert.id]);
+});
+
+test("publishing a progress note does not imply delivery or agreement on a quoted finding", () => {
+  const message: AgentMessage = {
+    id: "m",
+    key: "m",
+    rootRunId: "run",
+    from: "sort",
+    to: "owner",
+    intendedRecipientId: "search",
+    responseTo: {
+      agentId: "search",
+      messageId: "finding",
+      quote: "缺少基准",
+      decision: "unresolved",
+    },
+    kind: "feedback",
+    text: "暂时无法复核",
+    basisRevision: 2,
+    state: "recorded",
+    createdAt: "2026-01-01T00:00:00Z",
+  };
+  const pending: AgentMessage = {
+    ...message,
+    state: "queued",
+    publicUpdate: "复核中",
+    publicAt: message.createdAt,
+  };
+  const visible = visibleMessages([
+    pending,
+    { ...message, state: "cancelled" },
+    { ...message, state: "queued" },
+  ]);
+  assert.deepEqual(visible, [pending]);
+  assert.deepEqual(taskExchange("sort", visible), [pending]);
+  assert.deepEqual(taskExchange("search", visible), []);
+  assert.deepEqual(taskExchange("owner", visible), []);
+  assert.deepEqual(openQuestions(visible), []);
+  assert.deepEqual(taskExchange("search", [message]), [message]);
+  const resolved: AgentMessage = {
+    ...message,
+    id: "resolution",
+    responseTo: { ...message.responseTo!, decision: "changed" },
+  };
+  assert.deepEqual(
+    openQuestions([
+      message,
+      { ...resolved, basisRevision: 3 },
+      {
+        ...resolved,
+        responseTo: { ...resolved.responseTo!, quote: "数据完整" },
+      },
+    ]),
+    [message],
+  );
+  assert.deepEqual(openQuestions([message, resolved]), []);
+});
+
+test("conflict links resolve the latest recorded change at the exact working path and disappear during recovery", () => {
+  const {
+    owner,
+    agentRuns: [run],
+  } = delegation();
+  const task = owner.collaboration!.agents[1];
+  task.workspace = {
+    root: "C:/jobs",
+    rootIdentity: "r",
+    workingIdentity: "w",
+    directoryIdentity: "d",
+    directory: "C:/jobs/t",
+    fingerprint: "f",
+    omitted: 0,
+    priorDeliveries: [],
+    status: "conflict",
+  };
+  task.outputFiles = ["one/note.txt", "two/note.txt", "missing/note.txt"];
+  const change = (id: string, paths: string[]): WorkItem => ({
+    id,
+    runId: run.id,
+    turnId: "turn",
+    type: "fileChange",
+    status: "completed",
+    command: null,
+    cwd: "C:/jobs/t/working",
+    text: "",
+    exitCode: null,
+    totalLength: 0,
+    truncated: false,
+    createdAt: owner.createdAt,
+    details: JSON.stringify({
+      changes: paths.map((path) => ({
+        kind: { type: "update" },
+        path,
+        diff: "@@ -1 +1 @@\n-old\n+new",
+      })),
+    }),
+  });
+  const one = String.raw`C:\jobs\t\working\one\note.txt`;
+  run.items = [
+    change("both", [one, "two/note.txt"]),
+    change("new", [one]),
+    change("unrelated", ["C:/jobs/other/working/missing/note.txt"]),
+  ];
+  const links = proposedChanges(task, run);
+  assert.equal(links.get("one/note.txt")?.id, "new");
+  assert.equal(links.get("two/note.txt")?.id, "both");
+  assert.ok(!links.has("missing/note.txt"));
+  task.workspace.status = "recoveryRequired";
+  assert.equal(taskOutcome(task), "recoveryRequired");
+  assert.equal(proposedChanges(task, run).size, 0);
+});
+
 test("collaboration is one optional disclosure, with task controls instead of a required role setup", () => {
   const { owner, agentRuns } = delegation();
   const markup = renderToStaticMarkup(
@@ -233,4 +412,85 @@ test("the public work state stops spinning when only a delegated permission rema
   );
   assert.equal(progress.state, "input");
   assert.equal(progress.working, 0);
+});
+
+function renderDelegation({ owner, agentRuns }: ReturnType<typeof delegation>) {
+  return renderToStaticMarkup(
+    createElement(AgentCollaboration, {
+      owner,
+      executions: agentRuns,
+      busy: false,
+      readOnly: false,
+      onCommand: async () => {},
+      renderExecution: () => null,
+    }),
+  );
+}
+test("an uncertain member offers only valid resumption and a single explanation of the pause", () => {
+  const d = delegation();
+  const v = d.owner.collaboration!;
+  const a = v.agents[1];
+  v.agents = [v.agents[0], a];
+  a.status = "uncertain";
+  a.phase = "reconcile";
+  a.reason = "已有改动保留，接续先核对在途结果。";
+  d.agentRuns[0].status = "recoverable";
+  d.owner.status = "recoverable";
+  const html = renderDelegation(d);
+  assert.doesNotMatch(html, /暂停这项工作/);
+  assert.match(
+    html,
+    /<button[^>]*disabled[^>]*接续这项工作[^>]*请先接续整体工作/,
+  );
+  assert.match(html, /已有改动保留/);
+  assert.doesNotMatch(html, /先核对已有现场/);
+  d.owner.status = "running";
+  assert.match(
+    renderDelegation(d),
+    /<button(?![^>]*disabled)[^>]*接续这项工作/,
+  );
+  d.agentRuns[0].status = "pausing";
+  assert.match(renderDelegation(d), /<button[^>]*disabled[^>]*接续这项工作/);
+});
+test("receipt summary keeps an undelivered supplement visible after a later read receipt", () => {
+  const d = delegation(),
+    v = d.owner.collaboration!,
+    a = v.agents[1];
+  const message: AgentMessage = {
+    id: "one",
+    rootRunId: d.owner.id,
+    key: "one",
+    from: "user",
+    to: a.id,
+    kind: "instruction",
+    text: "follow-up",
+    basisRevision: 1,
+    state: "queued",
+    createdAt: d.owner.createdAt,
+  };
+  v.messages = [
+    message,
+    { ...message, id: "two", key: "two", state: "acknowledged" },
+  ];
+  assert.match(renderDelegation(d), /1 条补充等待送达/);
+  a.status = "completed";
+  assert.match(renderDelegation(d), /1 条补充未送达/);
+  assert.doesNotMatch(renderDelegation(d), /补充已读|等待接入/);
+  message.state = "cancelled";
+  assert.match(renderDelegation(d), /补充已读/);
+});
+test("prerequisites already visible do not need an empty disclosure and replies count as replies", () => {
+  const d = delegation(),
+    v = d.owner.collaboration!;
+  const html = renderDelegation(d);
+  const row = html.split('data-agent-id="summary"')[1];
+  assert.match(row, /等待 核对数据与搜索、核对排序/);
+  assert.doesNotMatch(row, /查看过程/);
+  v.agents = v.agents.slice(0, 3);
+  for (const t of v.agents.slice(1)) {
+    t.status = "completed";
+    t.resultKind = "reply";
+  }
+  for (const r of d.agentRuns) r.status = "completed";
+  assert.match(renderDelegation(d), /已收到 2 份答复/);
 });

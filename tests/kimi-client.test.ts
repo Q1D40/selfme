@@ -20,6 +20,7 @@ import {
 } from "../packages/engine/src/kimi/executable.ts";
 import { Store } from "../packages/engine/src/store.ts";
 import { DISCUSSION_TOOL } from "../packages/engine/src/discussion-intake.ts";
+import { AGENT_TOOLS } from "../packages/engine/src/codex/agent-tools.ts";
 import { EVOLUTION_INTENT_TOOL } from "../packages/engine/src/project-evolution.ts";
 import { Runtime } from "../packages/engine/src/runtime.ts";
 import { CodexRPC } from "../packages/engine/src/codex/rpc.ts";
@@ -266,6 +267,178 @@ test("Kimi admits one call per request to the active app's two conversational MC
     await f.close();
   }
 });
+test("Kimi admits each registered collaboration RPC once in Plan, preserving write and plan-exit restrictions", async () => {
+  const f = await setup();
+  try {
+    const { thread } = await f.client.request<{ thread: { id: string } }>(
+      "thread/start",
+      {
+        cwd: f.root,
+        readOnly: true,
+        dynamicTools: structuredClone(AGENT_TOOLS),
+      },
+    );
+    for (const [index, tool] of AGENT_TOOLS.entries()) {
+      const previous = f.requests.length;
+      const repeat = index === 0;
+      const { turn } = await f.client.request<{ turn: { id: string } }>(
+        "turn/start",
+        {
+          threadId: thread.id,
+          input: [
+            {
+              type: "text",
+              text: `[COLLABORATION ${tool.name}] ${repeat ? "[REPEAT] [PLAN_EXIT] [DEVELOP]" : ""}`,
+            },
+          ],
+        },
+      );
+      await until(() => f.requests.length > previous);
+      const managed = f.requests[previous];
+      assert.equal(managed.method, "item/tool/call");
+      assert.equal(managed.params.threadId, thread.id);
+      assert.equal(managed.params.turnId, turn.id);
+      assert.equal(managed.params.tool, tool.name);
+      assert.equal(managed.params.nativeItemId, "collaboration-approval");
+      f.client.respond(managed.id, { success: true, contentItems: [] });
+      if (repeat) {
+        await until(() => f.requests.length === previous + 2);
+        const repeated = f.requests.at(-1)!;
+        assert.equal(repeated.method, "item/tool/requestApproval");
+        f.client.respond(repeated.id, { decision: "decline" });
+      }
+      await until(() => f.ended() === index + 1);
+    }
+    assert.equal(
+      JSON.parse(await readFile(f.native(thread.id), "utf8")).mode,
+      "plan",
+    );
+    assert.equal(
+      JSON.parse(
+        await readFile(path.join(f.root, "native/plan-exit.json"), "utf8"),
+      ).outcome.outcome,
+      "cancelled",
+    );
+    await assert.rejects(readFile(path.join(f.root, "course.js")));
+  } finally {
+    await f.close();
+  }
+});
+
+test("Kimi never trusts a collaboration title without the active registered tool and matching native call", async () => {
+  const f = await setup();
+  try {
+    const [tool, other, duplicate] = AGENT_TOOLS;
+    const { thread } = await f.client.request<{ thread: { id: string } }>(
+      "thread/start",
+      {
+        cwd: f.root,
+        dynamicTools: [
+          tool,
+          duplicate,
+          structuredClone(duplicate),
+          { ...other, inputSchema: { type: "string" } },
+          { ...tool, name: "selfme_agent_probe" },
+        ],
+      },
+    );
+    const markers = [
+      "[EXTERNAL_SERVER]",
+      "[OTHER_SESSION]",
+      "[NO_OBSERVATION]",
+      "[UPDATE_ONLY]",
+      "[RENAME]",
+      "[OTHER_ID]",
+      "[SHELL]",
+      "[SPOOF]",
+      "[META_SPOOF]",
+      "[CHANGED_INPUT]",
+      "[SESSION_ONLY]",
+      "[DUPLICATE_OPTION]",
+      "[UNLABELED_DUPLICATE]",
+      "[CANCEL_THEN_REOPEN]",
+      "[CLOSED]",
+    ].map((marker) => `[COLLABORATION ${tool.name}] ${marker}`);
+    markers.push(
+      `[COLLABORATION ${other.name}]`,
+      `[COLLABORATION ${duplicate.name}]`,
+      "[COLLABORATION selfme_agent_probe]",
+      "[COLLABORATION selfme_agent_ack]",
+    );
+    for (const [index, text] of markers.entries()) {
+      await f.client.request("turn/start", {
+        threadId: thread.id,
+        input: [{ type: "text", text }],
+      });
+      await until(
+        () => f.requests.length === index + 1 || f.ended() === index + 1,
+      );
+      const request = f.requests[index];
+      assert.equal(request?.method, "item/tool/requestApproval", text);
+      const decline = approvalChoices(request).find(
+        (choice) => choice.kind === "decline",
+      );
+      assert.ok(decline);
+      f.client.respond(request.id, { decision: decline.native });
+      await until(() => f.ended() === index + 1);
+    }
+  } finally {
+    await f.close();
+  }
+});
+
+test("Kimi Plan reaches the runtime delegation check and cannot authorize a write", async () => {
+  const f = await setup();
+  const runtime = new Runtime(f.store, {
+    kimiClient: f.client,
+    kimiToolInfo: { path: process.execPath, version: "2.6.0" },
+    client: new CodexRPC(process.execPath, [
+      path.resolve("tests/fixtures/app-server.mjs"),
+    ]),
+    toolInfo: { path: process.execPath, version: "fixture" },
+    workspaceRoot: path.join(f.root, "workspaces"),
+    threadOptions: { sandbox: "read-only", approvalPolicy: "on-request" },
+  });
+  try {
+    await runtime.connect("kimi");
+    const result = await runtime.command({
+      type: "conversation.start",
+      commandId: randomUUID(),
+      toolOverride: "kimi",
+      permissionMode: "plan",
+      text: "[COLLABORATION selfme_agents_delegate]",
+    });
+    const runId = result.runId!;
+    await until(() => f.store.run(runId).status === "completed");
+    assert.ok(
+      f.requests.some(
+        (r) =>
+          r.method === "item/tool/call" &&
+          r.params.tool === "selfme_agents_delegate",
+      ),
+    );
+    assert.equal(
+      runtime.collaboration.delegationContext(runId).failedAttempts,
+      1,
+    );
+    assert.equal(runtime.collaboration.list(runId).length, 0);
+    assert.ok(
+      f.store
+        .items(runId)
+        .some(
+          (i) =>
+            i.type === "mcpToolCall" &&
+            i.status === "failed" &&
+            i.details.includes("只读"),
+        ),
+    );
+    assert.equal(f.store.run(runId).permissionSnapshot?.policy.readOnly, true);
+  } finally {
+    await runtime.close();
+    await f.close(true);
+  }
+});
+
 test("Kimi readonly phases enter native Plan and cannot approve leaving it", async () => {
   const f = await setup();
   try {

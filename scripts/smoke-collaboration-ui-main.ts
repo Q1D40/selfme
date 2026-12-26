@@ -5,6 +5,7 @@ import { writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { sourceAnchor } from "../apps/studio/src/source-navigation.ts";
 import {
   copyDuty,
   copyName,
@@ -18,6 +19,7 @@ import type {
   RendererCommand,
   Snapshot,
   CommandResult,
+  HarnessAgent,
 } from "../packages/contracts/src/contracts.ts";
 
 const scratch = process.env.SELFME_COLLAB_QA_DIR!,
@@ -313,11 +315,17 @@ async function directExpertUI(projectId: string) {
     (message) => !!message.publicAt,
   )!.from;
   await click(`${collaboration} .agent-collaboration-disclosure > summary`);
-  await click(
-    `${collaboration} [data-agent-id="${publishedBy}"] details > summary`,
-  );
+  const author = `${collaboration} [data-agent-id="${publishedBy}"]`;
+  await click(`${author} .review-process > summary`);
   await wait(
-    `document.querySelector('.agent-peer-message')?.textContent.includes('样本三暂留作对照')`,
+    `document.querySelector('${author} .review-message')?.textContent.includes('样本三暂留作对照')`,
+  );
+  assert.equal(
+    await evaluate(
+      `document.querySelector('${author} .agent-task-status').textContent`,
+    ),
+    "已答复",
+    "A separate expert reply is not a verified execution",
   );
   assert.equal(
     await evaluate(
@@ -765,6 +773,87 @@ async function nativeWebApprovals(projectId: string) {
     "packaged native ACP approvals batch only the reviewed once requests; a later request stays pending and native scope selection never submits",
   );
 }
+async function checkTaskEvidence(task: HarnessAgent) {
+  const row = `[data-agent-id="${task.id}"]`;
+  const evidence = task.result?.evidence[0];
+  assert.ok(evidence && evidence.type === "item");
+  assert.equal(evidence.runId, task.executionRunId);
+  await click(`${row} .review-process > summary`);
+  await wait(`!!document.querySelector('${row} button.review-source')`);
+  assert.ok(
+    await evaluate(
+      `document.querySelector('${row} .review-note')?.textContent.includes('仅覆盖当前工作区的样例文件')`,
+    ),
+    "Verification scope must be visible alongside the evidence",
+  );
+  await click(`${row} button.review-source`);
+  await wait(
+    `document.getElementById(${JSON.stringify(sourceAnchor(evidence))})?.matches('${row} .agent-task-execution .conversation-activity .source-message-hit')`,
+  );
+}
+
+async function checkHandoff(projectId: string) {
+  const { runId, conversationId } = await command({
+    type: "conversation.start",
+    projectId,
+    text: "collab nested handoff",
+    toolId: "codex",
+    commandId: randomUUID(),
+  });
+  const card = `[data-collaboration-run="${runId}"]`;
+  await selectConversation(
+    projectId,
+    conversationId!,
+    `!!document.querySelector('${card}')`,
+  );
+  await wait(
+    `window.selfme.send({type:'snapshot'}).then(({value}) => value.snapshot.runs.some(run => run.id===${JSON.stringify(runId)} && run.status==='completed'))`,
+  );
+  const team = (await snapshot()).runs.find(
+    (r) => r.id === runId,
+  )!.collaboration!;
+  const successor = team.agents.find((a) => a.relation === "handoff")!;
+  const former = team.agents.find((a) => a.id === successor.parentId)!;
+  assert.equal(former.result?.agentId, successor.id);
+  await click(`${card} .agent-collaboration-disclosure > summary`);
+  await wait(`document.querySelectorAll('${card} .agent-task').length===5`);
+  assert.match(
+    await evaluate<string>(
+      `document.querySelector('${card} .agent-collaboration-disclosure > summary').textContent`,
+    ),
+    /4 项工作已完成/,
+    "A handoff must not inflate the top-level workload",
+  );
+  const owner = `[data-agent-id="${former.id}"]`;
+  assert.equal(
+    await evaluate(
+      `document.querySelector('${owner} .agent-task-status').textContent`,
+    ),
+    "已交接",
+  );
+  assert.ok(
+    await evaluate(
+      `document.querySelector('${owner}').textContent.includes(${JSON.stringify(successor.title)})`,
+    ),
+  );
+  assert.ok(
+    await evaluate(
+      `!!document.querySelector('[data-agent-id="${successor.id}"][data-subtask]')`,
+    ),
+  );
+  assert.ok(
+    await evaluate(
+      `document.querySelector('${owner}').nextElementSibling?.dataset.agentId===${JSON.stringify(successor.id)}`,
+    ),
+    "Late handoffs should stay next to the task they took over",
+  );
+  await checkTaskEvidence(successor);
+  await capture("collaboration-handoff");
+  checked(
+    "a handoff counts once, identifies the successor and opens evidence from the actual delivery",
+  );
+}
+
 async function nativeActivity(
   projectId: string,
   mode: "complete" | "partial" | "qwen",
@@ -822,6 +911,15 @@ async function nativeActivity(
       ? ["completed", "failed", "unconfirmed"]
       : ["completed", "completed", "completed"],
   );
+  assert.match(
+    await evaluate<string>(
+      "document.querySelector('.native-collaboration-disclosure > summary').textContent",
+    ),
+    mode === "partial"
+      ? /子智能体 · 1 项已完成 · 1 项失败 · 1 项状态待确认/
+      : /子智能体 · 3 项已完成/,
+    "Coordination receipts and missing end events must not increase completions",
+  );
   assert.equal(
     await evaluate("document.querySelectorAll('.native-collaboration').length"),
     1,
@@ -839,7 +937,12 @@ async function nativeActivity(
     false,
   );
   await click(".native-task-disclosure > summary");
+  await wait("!!document.querySelector('.native-task-body')");
   if (isQwen) {
+    assert.equal(
+      await evaluate("!!document.querySelector('.native-task-path')"),
+      false,
+    );
     await wait(
       "document.querySelector('.native-task-result')?.textContent.includes('已完成原生检查 1')",
     );
@@ -857,6 +960,21 @@ async function nativeActivity(
       false,
     );
   } else {
+    assert.equal(
+      await evaluate(
+        "document.querySelector('.native-task-path')?.textContent",
+      ),
+      "/root/jokes_cold",
+    );
+    await click(".native-task-body .activity-raw-details > summary");
+    await wait(
+      "document.querySelectorAll('.native-task-receipts pre').length===2",
+    );
+    assert.ok(
+      await evaluate(
+        "document.querySelector('.native-task-receipts').textContent.includes('native-child-0')",
+      ),
+    );
     assert.equal(
       await evaluate(
         "document.querySelector('.native-task-empty').textContent",
@@ -1023,7 +1141,7 @@ async function reopened() {
     await evaluate<string>(
       "document.querySelector('.native-collaboration-disclosure > summary').textContent",
     ),
-    /3\/3/,
+    /子智能体 · 3 项已完成/,
   );
   const qwen = state.runs.find((r) => r.goal === "[NATIVE_COLLAB]")!;
   assert.ok(qwen);
@@ -1279,9 +1397,33 @@ async function run() {
     await evaluate(`[...document.querySelectorAll('.agent-task-role')]
     .some(role => role.textContent.includes('验收专家') && role.dataset.roleTool === 'codex')`),
   );
-  await click(".agent-task .agent-result-source");
-  await wait(
-    "!!document.querySelector('.agent-task-execution .conversation-activity')",
+  const verified = (await snapshot()).runs
+    .find((item) => item.id === r.runId)!
+    .collaboration!.agents.find((a) => a.key === "verify")!;
+  assert.equal(
+    await evaluate(
+      "document.querySelector('.agent-collaboration-disclosure > summary .activity-origin').textContent",
+    ),
+    "3 位专家",
+  );
+  assert.match(
+    await evaluate<string>(
+      "document.querySelector('.agent-collaboration-disclosure > summary').textContent",
+    ),
+    /4 项工作已完成/,
+  );
+  const verifyRow = `[data-agent-id="${verified.id}"]`;
+  assert.equal(
+    await evaluate(
+      `document.querySelector('${verifyRow} .agent-task-status').textContent`,
+    ),
+    "已核验",
+  );
+  await checkTaskEvidence(verified);
+  assert.ok(
+    await evaluate(
+      `document.querySelector('${verifyRow} .review-detail-line')?.textContent.includes('实现搜索改进')`,
+    ),
   );
   await capture("collaboration-results-dark");
   assert.equal((await snapshot()).runs.length, 1);
@@ -1411,9 +1553,13 @@ async function run() {
     assert.equal(
       await reference.webContents.executeJavaScript(`(async () => {
       const nativeFetch = window.fetch;
-      const sample = {value: ['/sample/notes.md']};
-      window.fetch = (input, init) => String(input) === '/__selfme/choose-files'
-        ? Promise.resolve(new Response(JSON.stringify(sample))) : nativeFetch(input, init);
+      const sample = {value: [{kind:'markdown',path:'/sample/notes.md',title:'notes.md',content:'Meeting notes',truncated:false,baseUrl:''}]};
+      window.fetch = (input, init) => {
+        const pathname = new URL(input.url ?? input, location.href).pathname;
+        if (pathname === '/__selfme/choose-attachment-files') return Promise.resolve(Response.json(sample));
+        if (pathname.startsWith('/__selfme/choose-')) throw Error('Unexpected native picker: ' + pathname);
+        return nativeFetch(input, init);
+      };
       try {
         document.querySelector('.composer-add-trigger').click();
         await new Promise(resolve => requestAnimationFrame(resolve));
@@ -1578,6 +1724,7 @@ async function run() {
       "workbench and app both render separately authored replies before the coordinator's summary",
     );
   }
+  await checkHandoff(p.projectId!);
   await nativeActivity(p.projectId!, "complete");
   await nativeActivity(p.projectId!, "partial");
   await nativeActivity(p.projectId!, "qwen");

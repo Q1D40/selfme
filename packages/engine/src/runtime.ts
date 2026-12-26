@@ -130,10 +130,10 @@ import { CompassExecution } from "./compass-runtime.ts";
 import {
   isMemoryMaintenanceActivity,
   memorySourcePolicy,
+  memoryStatuses,
 } from "./project-memory.ts";
 import {
   ContextEngineeringService,
-  referenceFields,
   referencePromptAppendix,
   type ContextPolicy,
 } from "./context-engineering.ts";
@@ -222,6 +222,7 @@ import {
   type ScreenWorkState,
 } from "../../contracts/src/screen-work.ts";
 import { nativeConsent, computerDecisionDeclined } from "./computer-consent.ts";
+import { InteractiveDisplay } from "./interactive-display.ts";
 import { ownedToolName } from "../../contracts/src/tool-identity.ts";
 import {
   ComputerRecovery,
@@ -240,9 +241,19 @@ import {
 import { ACTION_INSTRUCTIONS, ACTION_TOOLS } from "./codex/action-tools.ts";
 import { ActionLoop } from "./action-loop.ts";
 import {
+  agentStateSchema,
   collaborationProgressLabel,
   publishedExpertReply,
 } from "../../contracts/src/collaboration.ts";
+import {
+  approvalContext,
+  approvalScopePaths,
+} from "../../contracts/src/approval-context.ts";
+import {
+  independentWriters,
+  workspacePermission,
+  type WorkspaceCheck,
+} from "./collaboration-workspace.ts";
 import { CollaborationService, agentSettled } from "./collaboration.ts";
 import {
   expertPermission,
@@ -366,6 +377,22 @@ interface Turn {
   items?: NativeItem[];
   error?: { message?: string } | null;
 }
+interface InterjectionReceipt {
+  turnId?: string;
+  status?: string;
+  accepted?: boolean;
+}
+function isAcknowledgedInterjection(
+  toolId: AgentToolId,
+  turnId: string,
+  receipt: InterjectionReceipt,
+) {
+  // Grok's interjection API confirms native queue acceptance by status.
+  return toolId === "grok"
+    ? receipt?.status === "queued"
+    : receipt?.turnId === turnId &&
+        (toolId === "codex" || receipt.accepted === true);
+}
 interface Thread {
   id: string;
   turns?: Turn[];
@@ -389,12 +416,16 @@ interface ComputerRepeatWork {
   adjusting?: boolean;
 }
 interface LiveRun {
+  workspaceCheck?: WorkspaceCheck;
   runId: string;
   threadId: string | null;
   turnId: string | null;
   launching: boolean;
   loaded: boolean;
   interrupt: "pause" | "replan" | null;
+  interruptSentFor?: string;
+  collaborationError?: string;
+  unconfirmedAdjustmentTurnId?: string;
   progressed: boolean;
   dispatchInputs: UserInput[];
   personalTurn?: PersonalTurn;
@@ -403,6 +434,7 @@ interface LiveRun {
   followUpIntake?: AbortController;
   lastCompletedTurnId: string | null;
   pendingAdvance: boolean;
+  queuedRecovery?: boolean;
   pending: Map<string, ServerRequest>;
   releaseSetup?: {
     id: string;
@@ -448,6 +480,7 @@ interface LiveRun {
 }
 type RunPauseCause =
   | { kind: "computer"; reason: string; reuseWindow: boolean }
+  | { kind: "member" }
   | { kind: "screen-lock" };
 
 export interface RuntimeOptions {
@@ -546,7 +579,17 @@ function isManagedToolEcho(item: NativeItem): boolean {
 function nativeComputerPermission(request: ServerRequest): boolean {
   return (
     request.method === "mcpServer/elicitation/request" &&
-    (request.params.serverName === "cua_repl" || !!nativeConsent(request))
+    (request.params.serverName === "cua_repl" ||
+      request.params.serverName === "computer_use" ||
+      !!nativeConsent(request))
+  );
+}
+
+function nativeDisplayRequest(request: ServerRequest): boolean {
+  return (
+    nativeComputerPermission(request) &&
+    request.params.mode !== "url" &&
+    nativeConsent(request)?.field !== "cua-first-use"
   );
 }
 
@@ -672,6 +715,12 @@ export class Runtime extends EventEmitter {
   private readonly tencentDocs?: TencentDocsConnector;
   private readonly codexConnectorConfigs = new Map<string, string>();
   readonly browser: BrowserService;
+  private readonly display = new InteractiveDisplay();
+  private nativeDisplay?: {
+    runId: string;
+    turnId: string;
+    release: () => void;
+  };
   readonly publicResearch: PublicResearch;
   readonly computerUse?: ComputerUseService;
   readonly capabilityRegistry: CapabilityRegistry;
@@ -1074,10 +1123,13 @@ export class Runtime extends EventEmitter {
       store,
       () => this.publish(),
       options.browser,
+      this.display,
     );
     if (options.computer) {
-      this.computerUse = new ComputerUseService(options.computer, () =>
-        this.publish(),
+      this.computerUse = new ComputerUseService(
+        options.computer,
+        () => this.publish(),
+        this.display,
       );
       this.capabilities.setManagedComputer();
     }
@@ -1274,20 +1326,39 @@ export class Runtime extends EventEmitter {
     // Process restart restores records only. Execution resumes through an explicit user action.
     for (const run of store.runs()) {
       this.holdUnconfirmedAdjustments(run.id);
+      // Older versions could finish with independent replies and strand
+      // corrections. Preserve their original status without replaying work.
+      if (run.status === "completed" || run.status === "ended")
+        for (const pending of store.pendingRunningMessages(run.id))
+          if (pending.state === "adjustment-waiting")
+            store.putPendingRunningMessage({
+              ...pending,
+              state: "adjustment-ended",
+            });
       const next = this.nextQueuedMessage(run.id);
       if (run.status === "completed" && next?.state === "queued")
         store.putPendingRunningMessage({ ...next, state: "queue-blocked" });
       this.projectContext.discardPending(run.id);
+      // A first turn that was only waiting for a project slot has no
+      // effects to reconcile. Keep it dormant after a crash or clean exit.
+      const neverStarted =
+        run.waitingForRunId &&
+        !run.agent &&
+        !run.experience &&
+        !this.hasDispatchedTurn(run);
       if (
         ["starting", "running", "pausing"].includes(run.status) ||
+        (run.status === "recoverable" && neverStarted) ||
         run.prompts.length
       ) {
         store.transaction(() => {
-          run.status = "recoverable";
+          run.status = neverStarted ? "paused" : "recoverable";
           run.waitingForRunId = null;
           run.prompts = [];
           run.handoff = null;
-          run.error = "上次执行连接已中断。接续时会先核对已有进展和项目现场。";
+          run.error = neverStarted
+            ? null
+            : "上次执行连接已中断。接续时会先核对已有进展和项目现场。";
           this.cancelQuestionHistory(run);
           run.updatedAt = timestamp();
           store.putRun(run);
@@ -1758,6 +1829,13 @@ export class Runtime extends EventEmitter {
         this.capabilityRegistry.endWork("run", runId, `work-${run.status}`);
       }
     });
+    if (
+      isRunFinished(run.status) ||
+      ["recoverable", "paused"].includes(run.status)
+    )
+      this.releaseNativeDisplay(runId);
+    if (run.status === "completed" && previousStatus !== "completed")
+      this.browser.endRun(runId);
     const agent = this.collaboration.forRun(run.id);
     if (
       agent?.relation === "root" &&
@@ -2060,6 +2138,9 @@ export class Runtime extends EventEmitter {
   private runTool(run: Run): AgentToolId {
     return run.toolId ?? run.configuration?.tool ?? threadTool(run.threadId);
   }
+  private isStagedRun(run: Run) {
+    return !!(run.agent && this.collaboration.forRun(run.id)?.outputFiles);
+  }
   private runTools(run: Run) {
     const tools = run.agent
       ? [
@@ -2119,6 +2200,21 @@ export class Runtime extends EventEmitter {
       available.push(RELEASE_ANALYSIS_TOOL);
     if (this.github?.view().repositoryCount) available.push(GITHUB_TOOL);
     if (this.tencentDocs) available.push(TENCENT_DOCS_TOOL);
+    if (this.isStagedRun(run))
+      return available.filter((t) =>
+        [
+          "selfme_context_read",
+          "selfme_context_source",
+          "selfme_context_history",
+          "selfme_context_checkpoint",
+          "selfme_project_state",
+          "selfme_handoff",
+          "selfme_agents_state",
+          "selfme_agent_result",
+          "selfme_agent_ack",
+          "selfme_agent_message",
+        ].includes(t.name),
+      );
     return this.readOnlyWork(run) &&
       this.agents.support(this.runTool(run)).readOnly.mechanism ===
         "tool-allowlist"
@@ -2948,6 +3044,8 @@ export class Runtime extends EventEmitter {
         new AntigravityClient(tool.path, {
           store: this.store,
           managedWorkspaceRoot: this.workspaceRoot,
+          workspaceOrigin: (cwd) =>
+            this.collaboration.workspaces.approvedOrigin(cwd),
           approvedWorkspaces: (() => {
             const key = JSON.stringify([tool.path, tool.version]);
             let grants = this.antigravityWorkspaceGrants.get(key);
@@ -3805,8 +3903,11 @@ export class Runtime extends EventEmitter {
       if (threadTool(id) === toolId) this.outlineDescendants.delete(id);
     for (const [id] of this.outlineAncestryReads)
       if (threadTool(id) === toolId) this.outlineAncestryReads.delete(id);
+    const interruptedFamilies = new Set<string>();
+    const releasedProjects = new Set<string>();
     for (const context of this.live.values()) {
       if (this.runTool(this.store.run(context.runId)) !== toolId) continue;
+      this.releaseNativeDisplay(context.runId);
       context.pending.clear();
       context.loaded = false;
       context.launching = false;
@@ -3821,6 +3922,40 @@ export class Runtime extends EventEmitter {
         ["starting", "running", "pausing"].includes(run.status) ||
         run.prompts.length
       ) {
+        // A queued first turn has not used this adapter yet. Preserve its
+        // position even when it happens to use the disconnected tool.
+        if (
+          run.status === "starting" &&
+          !run.agent &&
+          !run.experience &&
+          !this.hasDispatchedTurn(run)
+        ) {
+          if (run.waitingForRunId) continue;
+          // Connection setup failed before any turn could reach the CLI.
+          // Leave it for manual retry without blocking unrelated work.
+          this.change(run.id, "connection.failed", { message }, (value) => {
+            value.status = "failed";
+            value.error = message;
+            value.prompts = [];
+          });
+          releasedProjects.add(run.projectId);
+          continue;
+        }
+        // A dropped adapter may also own the coordinator. Stop peers on the
+        // other adapters before making the family available for recovery.
+        if (!run.agent && this.collaboration.hasWork(run.id)) {
+          interruptedFamilies.add(run.id);
+          continue;
+        }
+        if (run.agent) {
+          interruptedFamilies.add(run.agent.rootRunId);
+          const attempt = this.collaboration.forRun(run.id)?.attempts.at(-1);
+          if (
+            attempt &&
+            ["running", "dispatching", "unknown"].includes(attempt.state)
+          )
+            this.collaboration.interrupted(run.id, message);
+        }
         this.change(run.id, "connection.lost", { message }, (value) => {
           value.status = "recoverable";
           value.waitingForRunId = null;
@@ -3834,6 +3969,9 @@ export class Runtime extends EventEmitter {
     }
     for (const [id] of this.live)
       if (this.runTool(this.store.run(id)) === toolId) this.live.delete(id);
+    for (const rootRunId of interruptedFamilies)
+      this.stopCollaboration(rootRunId, message);
+    for (const projectId of releasedProjects) this.scheduleProject(projectId);
     this.publish();
   }
 
@@ -6362,9 +6500,12 @@ export class Runtime extends EventEmitter {
       return {
         cwd:
           run.cwd || conversation.cwd || this.store.project(run.projectId).path,
-        roots: this.store.project(run.projectId).directories ?? [
-          run.cwd || conversation.cwd!,
-        ],
+        roots:
+          this.isStagedRun(run) && run.cwd
+            ? [run.cwd]
+            : (this.store.project(run.projectId).directories ?? [
+                run.cwd || conversation.cwd!,
+              ]),
         toolId: this.runTool(run),
       };
     }
@@ -7262,6 +7403,42 @@ export class Runtime extends EventEmitter {
     this.schedule(runId, recovery);
   }
 
+  private hasDispatchedTurn(run: Run) {
+    // A missing turn id alone cannot rule out a lost start acknowledgement.
+    return !!(
+      run.turnId ||
+      run.nativeSessionRecovery ||
+      this.store.db
+        .prepare(
+          "SELECT 1 FROM events WHERE run_id=? AND kind='turn.dispatching' LIMIT 1",
+        )
+        .get(run.id)
+    );
+  }
+
+  private pendingRecovery(scopeId: string, conversationId?: string) {
+    for (const run of this.store.runs(scopeId)) {
+      if (run.status !== "recoverable") continue;
+      // A finished native turn with no public answer can be resumed in its own conversation.
+      if (
+        run.error === missingPublicReply ||
+        run.error === missingReplacementReply
+      )
+        continue;
+      const root = run.agent ? this.store.run(run.agent.rootRunId) : run;
+      const ownerId = root.conversationId ?? root.id;
+      if (ownerId === conversationId) continue;
+      const owner = this.store.conversation(ownerId);
+      if (
+        owner.deletedAt ||
+        scopeOf(owner) !== scopeId ||
+        (owner.executionEpoch ?? 0) !== (run.executionEpoch ?? 0)
+      )
+        continue;
+      return { runId: root.id, owner };
+    }
+  }
+
   private async startRun(
     command: Extract<CoreCommand, { type: "run.start" | "conversation.start" }>,
     options: {
@@ -7342,24 +7519,9 @@ export class Runtime extends EventEmitter {
       ? scopeOf(conversation)
       : (project?.id ?? privateProject!.id);
     if (this.closing) throw new Error("运行核心正在退出。");
-    for (const run of this.store.runs(scopeId)) {
-      if (run.status !== "recoverable") continue;
-      // A finished native turn with no public answer can be resumed in its own conversation.
-      if (
-        run.error === missingPublicReply ||
-        run.error === missingReplacementReply
-      )
-        continue;
-      const root = run.agent ? this.store.run(run.agent.rootRunId) : run;
-      const ownerId = root.conversationId ?? root.id;
-      if (ownerId === conversationId) continue;
-      const owner = this.store.conversation(ownerId);
-      if (
-        owner.deletedAt ||
-        scopeOf(owner) !== scopeId ||
-        (owner.executionEpoch ?? 0) !== (run.executionEpoch ?? 0)
-      )
-        continue;
+    const recovery = this.pendingRecovery(scopeId, conversationId);
+    if (recovery) {
+      const { owner } = recovery;
       const name = Array.from(
         owner.title.trim().replace(/\s+/gu, " ") || "新对话",
       );
@@ -7737,20 +7899,38 @@ export class Runtime extends EventEmitter {
     });
   }
 
-  private pumpCollaboration(rootRunId: string) {
+  private stopCollaboration(rootRunId: string, reason: string) {
     const root = this.store.run(rootRunId);
+    if (!["starting", "running", "pausing"].includes(root.status)) return;
+    const context = this.context(rootRunId);
+    context.collaborationError = reason;
+    if (root.status === "pausing") {
+      if (!context.turnId && !context.launching) this.markPaused(rootRunId);
+      return;
+    }
+    void this.track(
+      this.pause({
+        type: "run.pause",
+        runId: rootRunId,
+        commandId: randomUUID(),
+      }),
+    ).catch((error) => this.executionError(rootRunId, error));
+  }
+
+  private pumpCollaboration(rootRunId: string) {
+    let root = this.store.run(rootRunId);
     if (!["running", "starting"].includes(root.status)) return;
     // A disconnected or failed native attempt is never restarted as an implementation.
     const interrupted = this.collaboration.list(rootRunId).find((a) => {
       if (
         a.relation === "root" ||
         agentSettled(a) ||
-        a.status === "paused" ||
+        !["running", "uncertain"].includes(a.status) ||
         !a.attempts.length
       )
         return false;
       return ["failed", "recoverable"].includes(
-        this.store.run(a.executionRunId).status,
+        this.store.findRun(a.executionRunId)?.status ?? "",
       );
     });
     if (interrupted) {
@@ -7758,37 +7938,28 @@ export class Runtime extends EventEmitter {
         interrupted.executionRunId,
         "执行连接中断，整体接续时先核对现场。",
       );
-      this.change(rootRunId, "agent.recovery.required", {}, (value) => {
-        value.status = "recoverable";
-        value.error = `「${interrupted.title}」的执行结果尚不确定，接续时先核对现场。`;
-      });
-      const work = this.collaboration.suspend(rootRunId);
-      for (const id of work)
-        if (
-          ["starting", "running", "pausing"].includes(this.store.run(id).status)
-        )
-          void this.track(
-            this.pause({
-              type: "run.pause",
-              runId: id,
-              commandId: randomUUID(),
-            }),
-          ).catch(() => {});
+      this.stopCollaboration(
+        rootRunId,
+        `「${interrupted.title}」的执行结果尚不确定，接续时先核对现场。`,
+      );
       return;
     }
+    // The last turn can propose tasks before a queued adjustment reaches
+    // an adapter without mid-turn steering.
+    if (this.collaboration.forRun(rootRunId)?.status === "waiting")
+      root = this.acceptRunningAdjustments(root);
     for (const agent of this.collaboration.ready(rootRunId)) {
-      const existing = this.store
-        .runs()
-        .find((r) => r.id === agent.executionRunId);
+      const existing = this.store.findRun(agent.executionRunId);
       if (!existing) this.collaboration.createRun(agent);
       else {
         this.collaboration.setStatus(agent.id, "running");
         this.change(existing.id, "agent.queued.resume", {}, (value) => {
-          value.status = "starting";
+          if (["paused", "recoverable", "failed"].includes(value.status))
+            value.status = "starting";
           value.error = null;
+          value.handoff = null;
         });
       }
-      this.schedule(agent.executionRunId);
     }
     for (const a of this.collaboration.list(rootRunId)) {
       if (
@@ -7830,6 +8001,11 @@ export class Runtime extends EventEmitter {
           );
           continue;
         }
+        if (a.relation !== "root") {
+          this.collaboration.setStatus(a.id, "queued");
+          this.wakeCollaboration(rootRunId);
+          continue;
+        }
         this.collaboration.setStatus(a.id, "running");
         this.change(a.executionRunId, "agent.results.ready", {}, (value) => {
           value.status = "running";
@@ -7843,17 +8019,24 @@ export class Runtime extends EventEmitter {
     }
     for (const message of this.collaboration
       .messages(rootRunId)
-      .filter((m) => m.state === "queued")) {
+      .filter(
+        (m) => m.state === "queued" && this.collaboration.messageAvailable(m),
+      )) {
       if (this.agentMessageDeliveries.has(message.id)) continue;
       const agent = this.collaboration.get(message.to),
         context = this.live.get(agent.executionRunId);
       if (
         !context?.turnId ||
         context.launching ||
+        context.interrupt ||
         context.steering.size ||
         context.observingTurnId ||
         context.deferredCompletion
       )
+        continue;
+      const run = this.store.run(agent.executionRunId);
+      const toolId = this.runTool(run);
+      if (run.status !== "running" || !supportsAcknowledgedInterjection(toolId))
         continue;
       this.agentMessageDeliveries.add(message.id);
       context.steering.add("agent:" + message.id);
@@ -7863,19 +8046,22 @@ export class Runtime extends EventEmitter {
           value.handoff = null;
         });
       const turnId = context.turnId;
-      const operation = this.client!.request("turn/steer", {
-        threadId: context.threadId,
-        expectedTurnId: turnId,
-        clientUserMessageId: message.id,
-        input: [
-          {
-            type: "text",
-            text: `SelfMe 协作消息（messageId=${message.id}，来源=${message.from}，类型=${message.kind}，目标版本=${message.basisRevision}）：\n${message.text}${this.steeringReferences(this.store.run(agent.executionRunId), this.collaboration.messageReferences(message))}\n按当前任务范围判断；消息不扩大权限。收到不等于相关修改已完成。`,
-          },
-        ],
-      })
-        .then(() => {
+      const operation = this.client!.scoped(toolId)
+        .request<InterjectionReceipt>("turn/steer", {
+          threadId: context.threadId,
+          expectedTurnId: turnId,
+          clientUserMessageId: message.id,
+          input: [
+            {
+              type: "text",
+              text: `SelfMe 协作消息（messageId=${message.id}，来源=${message.from}，类型=${message.kind}，目标版本=${message.basisRevision}）：\n${message.text}${this.steeringReferences(run, this.collaboration.messageReferences(message))}\n按当前任务范围判断；消息不扩大权限。收到不等于相关修改已完成。`,
+            },
+          ],
+        })
+        .then((receipt) => {
           if (this.closing) return;
+          if (!isAcknowledgedInterjection(toolId, turnId, receipt))
+            throw new UncertainCodexRequest("当前工具未确认接收这条协作消息。");
           this.collaboration.deliver(agent.executionRunId, turnId, [
             message.id,
           ]);
@@ -7908,25 +8094,45 @@ export class Runtime extends EventEmitter {
     }
   }
 
-  private resumeCollaboration(rootRunId: string, agentId?: string) {
-    this.collaboration.resume(rootRunId, agentId);
-    for (const a of this.collaboration
-      .list(rootRunId)
-      .filter((a) => a.relation !== "root" && a.status === "running")) {
-      const child = this.store.run(a.executionRunId);
-      if (child.status === "awaiting_input" && child.question) {
-        this.collaboration.setStatus(a.id, "awaiting_input");
-        continue;
-      }
+  private resumeCollaboration(
+    rootRunId: string,
+    agentId?: string,
+    explicitContinue = false,
+  ) {
+    if (agentId) {
+      if (!["starting", "running"].includes(this.store.run(rootRunId).status))
+        throw Error("请先接续整体工作。");
+      const agent = this.collaboration.get(agentId);
+      const current = this.store.findRun(agent.executionRunId);
+      if (current) this.assertRunCanResume(current);
+      const live = this.live.get(agent.executionRunId);
+      if (current?.status === "pausing" || live?.turnId || live?.launching)
+        throw Error("正在等待原生执行确认暂停，请稍候接续。");
+      if (!["paused", "uncertain"].includes(agent.status))
+        throw Error("当前工作不能从这里接续。");
+    }
+    // Sending another message may restart the coordinator, but only Continue
+    // can take back a specific participant's manually controlled window.
+    const resumed = this.collaboration.resume(rootRunId, agentId, (agent) => {
+      if (agent.relation === "root") return true;
+      const child = this.store.findRun(agent.executionRunId);
+      if (!child || !this.browser.pendingHandoff(this.browserOwner(child)))
+        return true;
+      return explicitContinue && !this.computerUse?.screenLocked;
+    });
+    for (const a of resumed) {
+      if (a.relation === "root") continue;
+      const child = this.store.findRun(a.executionRunId);
+      if (!child) continue;
       if (["paused", "recoverable", "failed"].includes(child.status)) {
+        if (explicitContinue)
+          this.browser.pendingHandoff(this.browserOwner(child), true);
         this.context(child.id).interrupt = null;
         this.context(child.id).loaded = false;
         const parent = a.parentId
           ? this.collaboration.get(a.parentId)
           : undefined;
         this.change(child.id, "agent.resuming", {}, (value) => {
-          value.status = "starting";
-          value.error = null;
           value.handoff = null;
           value.prompts = [];
           value.permissionSnapshot = structuredClone(
@@ -7935,9 +8141,6 @@ export class Runtime extends EventEmitter {
           );
         });
       }
-      if (this.collaboration.waiting(child.id))
-        this.collaboration.setStatus(a.id, "waiting");
-      else this.schedule(child.id, true);
     }
     const root = this.collaboration.forRun(rootRunId);
     if (root && this.collaboration.waiting(rootRunId))
@@ -7984,38 +8187,21 @@ export class Runtime extends EventEmitter {
       this.recordReceipt(command, command.runId);
     } else if (command.type === "agent.pause") {
       const affected = this.collaboration.suspend(command.runId, agent.id);
-      await Promise.allSettled(
-        affected.map(async (id) => {
-          const r = this.store.runs().find((r) => r.id === id);
-          if (r && ["starting", "running", "pausing"].includes(r.status))
-            await this.pause({
-              type: "run.pause",
-              runId: id,
-              commandId: randomUUID(),
-            });
-        }),
-      );
+      await this.pauseMembers(affected);
       this.recordReceipt(command, command.runId);
     } else {
-      if (
-        !["starting", "running"].includes(this.store.run(command.runId).status)
-      )
-        throw Error("请先接续整体工作。");
-      const current = this.store
-        .runs()
-        .find((r) => r.id === agent.executionRunId);
-      const live = this.live.get(agent.executionRunId);
-      if (current?.status === "pausing" || live?.turnId || live?.launching)
-        throw Error("正在等待原生执行确认暂停，请稍候接续。");
-      this.resumeCollaboration(command.runId, agent.id);
+      this.resumeCollaboration(command.runId, agent.id, true);
       this.recordReceipt(command, command.runId);
     }
     this.wakeCollaboration(command.runId);
     this.publish();
   }
 
-  private projectOwner(projectId: string, except: string): LiveRun | undefined {
-    const pending = this.store.runs().find((r) => r.id === except);
+  private projectOwner(
+    projectId: string,
+    except: string,
+  ): { runId: string } | undefined {
+    const pending = this.store.findRun(except);
     const roots = (id: string) => {
       const p = this.store.project(id);
       return p.directories ?? [p.path];
@@ -8035,13 +8221,48 @@ export class Runtime extends EventEmitter {
       const attempt = this.collaboration.get(run.agent.id).attempts.at(-1);
       return run.agent.access === "read" || attempt?.phase === "reconcile";
     };
+    // Re-check admission after every wake-up. A dropped controller leaves
+    // the live map before its last action is reconciled. Pausing a different
+    // waiter must not let a queued write bypass that recovery.
+    if (pending) {
+      const previous = pending.waitingForRunId
+        ? this.store.findRun(pending.waitingForRunId)
+        : undefined;
+      // A wake-up already queued before Continue may run ahead of the
+      // recovering owner's first tick. Preserve its place until launch.
+      if (
+        previous?.status === "starting" &&
+        !previous.waitingForRunId &&
+        previous.conversationId !== pending.conversationId
+      )
+        return { runId: previous.id };
+      const recovery =
+        this.pendingRecovery(projectId, pending.conversationId) ??
+        (previous &&
+          previous.projectId !== projectId &&
+          this.pendingRecovery(previous.projectId, pending.conversationId));
+      if (recovery) return recovery;
+    }
     return [...this.live.values()].find(
       (value) =>
         value.runId !== except &&
         (value.launching || value.experienceCompleting || !!value.turnId) &&
         (() => {
           const owner = this.store.run(value.runId);
-          if (pending && readonly(pending) && readonly(owner)) return false;
+          if (pending?.agent && owner.agent) {
+            const a = this.collaboration.get(pending.agent.id),
+              b = this.collaboration.get(owner.agent.id);
+            if (a.outputFiles || b.outputFiles) {
+              if (
+                this.agents.support(this.runTool(pending))
+                  .workspaceWriteReceipt &&
+                this.runTool(pending) ===
+                  this.runTool(this.store.run(a.rootRunId)) &&
+                independentWriters(pending, owner, a, b)
+              )
+                return false;
+            } else if (readonly(pending) && readonly(owner)) return false;
+          }
           return roots(owner.projectId).some((a) =>
             roots(projectId).some((b) => overlaps(a, b)),
           );
@@ -8240,6 +8461,27 @@ export class Runtime extends EventEmitter {
     }
   }
 
+  // Resource waits and asynchronous CLI setup separate admission from the
+  // first attempt. Never silently rebase an unsent assignment on new input.
+  private retireSupersededAssignment(run: Run): boolean {
+    if (!run.agent) return false;
+    const task = this.collaboration.get(run.agent.id);
+    if (
+      task.status !== "running" ||
+      task.attempts.length ||
+      this.collaboration.assignmentCurrent(task)
+    )
+      return false;
+    const reason = "任务依据已更新，原任务未发送。";
+    this.collaboration.setStatus(task.id, "stale", reason);
+    this.change(run.id, "agent.dispatch.stale", {}, (value) => {
+      value.status = "completed";
+      value.waitingForRunId = null;
+      value.summary = reason;
+    });
+    return true;
+  }
+
   private async advance(runId: string, recovery: boolean): Promise<void> {
     const context = this.context(runId);
     if (context.launching) {
@@ -8255,20 +8497,29 @@ export class Runtime extends EventEmitter {
       return;
     const pendingRun = this.store.run(runId);
     if (!["starting", "running"].includes(pendingRun.status)) return;
-    if (
-      pendingRun.agent &&
-      ["paused", "uncertain"].includes(
-        this.collaboration.get(pendingRun.agent.id).status,
-      )
-    )
-      return;
     const ownAgent = this.collaboration.forRun(runId);
-    if (ownAgent?.status === "waiting" && this.collaboration.waiting(runId)) {
+    if (ownAgent?.status === "waiting") {
       this.wakeCollaboration(ownAgent.rootRunId);
       return;
     }
+    if (pendingRun.agent) {
+      // Project wake-ups cannot bypass admission, including a parent's
+      // first turn after its last child has completed.
+      if (
+        ownAgent?.status !== "running" ||
+        !["starting", "running"].includes(
+          this.store.run(ownAgent.rootRunId).status,
+        )
+      )
+        return;
+      recovery ||=
+        ownAgent.phase === "reconcile" ||
+        (pendingRun.status === "starting" && !!pendingRun.turnId);
+    }
+    if (this.retireSupersededAssignment(pendingRun)) return;
     const projectOwner = this.projectOwner(pendingRun.projectId, runId);
     if (projectOwner) {
+      if (recovery) context.queuedRecovery = true;
       if (pendingRun.waitingForRunId !== projectOwner.runId)
         this.change(
           runId,
@@ -8280,11 +8531,16 @@ export class Runtime extends EventEmitter {
         );
       return;
     }
+    recovery ||= !!context.queuedRecovery;
+    delete context.queuedRecovery;
     context.launching = true;
+    // onFatal detaches this attempt. A late setup response must never bind
+    // the old thread or dispatch work after the slot was released.
+    const detached = () => this.closing || this.live.get(runId) !== context;
     try {
       const toolId = this.runTool(this.store.run(runId));
       await this.connect(toolId);
-      if (this.closing) return;
+      if (detached()) return;
       const client = this.client!;
       let run = this.store.run(runId);
       if (
@@ -8300,7 +8556,7 @@ export class Runtime extends EventEmitter {
           value.waitingForRunId = null;
         });
       await this.offerProjectFollowUp(run, toolId);
-      if (this.closing) return;
+      if (detached()) return;
       run = this.store.run(runId);
       if (
         this.live.get(runId)?.interrupt === "pause" ||
@@ -8315,11 +8571,36 @@ export class Runtime extends EventEmitter {
       )
         return;
       this.assertRunCurrent(run);
-      const project = this.store.project(run.projectId);
+      const staged = this.isStagedRun(run);
+      if (staged) {
+        if (
+          !run.permissionSnapshot ||
+          run.permissionSnapshot.selection === "plan" ||
+          this.options.threadOptions?.readOnly ||
+          this.options.threadOptions?.sandbox === "read-only"
+        )
+          throw Error("当前工作没有可核实的写入权限。");
+        run = await this.collaboration.prepareWorkspace(run);
+        if (this.closing) return;
+        this.assertRunCurrent(run);
+        if (context.interrupt === "pause" || run.status === "pausing") {
+          this.markPaused(runId);
+          return;
+        }
+        if (
+          !["starting", "running"].includes(run.status) ||
+          this.live.get(runId) !== context
+        )
+          return;
+      }
+      const originalProject = this.store.project(run.projectId);
       const cwd =
         run.cwd ??
         this.store.conversation(run.conversationId ?? run.id).cwd ??
-        project.path;
+        originalProject.path;
+      const project = staged
+        ? { ...originalProject, path: cwd, directories: [cwd] }
+        : originalProject;
       if ((await realpath(cwd)) !== cwd || !(await stat(cwd)).isDirectory())
         throw new Error("项目位置已经变化，接续前需要重新确认文件夹。");
       if (!run.configuration) {
@@ -8421,7 +8702,9 @@ export class Runtime extends EventEmitter {
                 project.directories ?? [cwd],
                 cwd,
               )
-            : run.permissionSnapshot.policy
+            : staged
+              ? workspacePermission(run.permissionSnapshot.policy, cwd)
+              : run.permissionSnapshot.policy
         : null;
       const readonlyWorkspace =
         toolId === "codex" &&
@@ -8467,8 +8750,12 @@ export class Runtime extends EventEmitter {
           ]),
         ].sort();
         context.reservedMcpNames = reserved;
-        if (!this.readOnlyWork(run) && this.connectorSettings.isRestoring) {
-          const inputs = this.store.inputs(run.id);
+        if (
+          !staged &&
+          !this.readOnlyWork(run) &&
+          this.connectorSettings.isRestoring
+        ) {
+          const { inputs } = this.contextEngineering.currentInputs(run);
           const references = inputs
             .filter(
               (input) => input.delivery === "queued" || input === inputs.at(-1),
@@ -8488,7 +8775,7 @@ export class Runtime extends EventEmitter {
         });
         const connectorConfig = this.capabilities.mcpConfig(
           reserved,
-          !this.readOnlyWork(run),
+          !staged && !this.readOnlyWork(run),
           toolId,
         );
         const connectorInstructions = this.capabilities.connectorInstructions(
@@ -8561,7 +8848,7 @@ export class Runtime extends EventEmitter {
               },
             },
           );
-          if (this.closing) return;
+          if (detached()) return;
           this.verifyConfiguration(run, resumed);
           if (agentReadOnly) this.verifyAgentReadonly(resumed);
           if (appliedPermission && !readonlyWorkspace)
@@ -8708,7 +8995,7 @@ export class Runtime extends EventEmitter {
               ...connectorConfig,
             },
           });
-          if (this.closing) return;
+          if (detached()) return;
           if (
             !started.thread?.id ||
             (run.nativeSessionRecovery?.reason === "missing-public-reply" &&
@@ -8807,31 +9094,8 @@ export class Runtime extends EventEmitter {
           toolId,
           capabilitySession.id,
         ).catch(() => {});
-      const adjustments = this.store
-        .pendingRunningMessages(runId)
-        .filter((message) => message.state === "adjustment-waiting");
-      if (adjustments.length) {
-        this.assertRunCurrent(run);
-        for (const message of adjustments)
-          if (message.draft.outlineContext)
-            this.productOutline.validateContext(
-              run.projectId,
-              message.draft.outlineContext,
-            );
-        run = this.change(
-          runId,
-          "input.adjustment.accepted",
-          {
-            inputIds: adjustments.map((message) => message.id),
-          },
-          (value) => {
-            for (const message of adjustments)
-              this.commitRunningAdjustment(value, message, "queued");
-          },
-        );
-        for (const message of adjustments)
-          this.announceRunningAdjustment(runId, message);
-      }
+      run = this.acceptRunningAdjustments(run);
+      if (this.retireSupersededAssignment(run)) return;
       const pendingAction = this.actionLoop.pending(runId);
       const assignment = run.experience
         ? null
@@ -8877,7 +9141,7 @@ export class Runtime extends EventEmitter {
           return;
         }
       }
-      const inputs = this.store.inputs(runId);
+      const { inputs, goal } = this.contextEngineering.currentInputs(run);
       const queued = inputs.filter((input) => input.delivery === "queued");
       // A resumed task can finish the same request after its message was delivered before pausing.
       const resumedInput =
@@ -8894,7 +9158,7 @@ export class Runtime extends EventEmitter {
         this.computerUse?.armResume(runId, this.computerScopeKey(run));
       const handoff = run.handoff;
       const bundle = this.projectContext.bundle(runId, {
-        query: [run.goal, queued.at(-1)?.text, handoff?.nextTask]
+        query: [goal, queued.at(-1)?.text, handoff?.nextTask]
           .filter(Boolean)
           .join("\n"),
         knownRefs: this.contextEngineering.known(
@@ -8907,16 +9171,6 @@ export class Runtime extends EventEmitter {
       });
       context.bundleId = bundle.bundleId;
       if (run.agent) this.collaboration.start(runId);
-      context.agentMessageIds = this.collaboration.forRun(runId)
-        ? this.collaboration
-            .messages(this.collaboration.rootRunId(runId))
-            .filter(
-              (m) =>
-                m.to === this.collaboration.forRun(runId)!.id &&
-                m.state === "queued",
-            )
-            .map((m) => m.id)
-        : [];
       const frame = this.turnContext(
         run,
         recovery || !!run.nativeSessionRecovery,
@@ -8941,7 +9195,7 @@ export class Runtime extends EventEmitter {
       context.progressed = false;
       context.dispatchInputs = queued;
       await this.recoverFileObservation(context, run, cwd, project);
-      if (this.closing) return;
+      if (detached()) return;
       if (
         this.context(runId).interrupt === "pause" ||
         this.store.run(runId).status === "pausing"
@@ -8953,7 +9207,7 @@ export class Runtime extends EventEmitter {
         cwd,
         ...(project.directories ?? []),
       ]);
-      if (this.closing) return;
+      if (detached()) return;
       this.assertRunCurrent(this.store.run(runId));
       if (
         context.interrupt === "pause" ||
@@ -9007,10 +9261,11 @@ export class Runtime extends EventEmitter {
             value.status = "completed";
             value.summary = a.reason ?? "";
           });
-        else if (a.status !== "paused") {
-          this.collaboration.setStatus(a.id, "running");
-          this.schedule(runId, true);
+        else if (a.status === "uncertain") {
+          this.collaboration.setStatus(a.id, "queued");
         }
+        if (a.status === "stale" || a.status === "uncertain")
+          this.wakeCollaboration(a.rootRunId);
         return;
       }
       const sendingAdjustments = queued.filter(
@@ -9061,7 +9316,7 @@ export class Runtime extends EventEmitter {
                     : {})),
         })
         .catch((error) => {
-          if (!this.closing) {
+          if (!detached()) {
             if (error instanceof UncertainCodexRequest)
               this.holdUnconfirmedAdjustments(runId);
             else
@@ -9076,7 +9331,13 @@ export class Runtime extends EventEmitter {
           }
           throw error;
         });
-      if (this.closing) return;
+      // A completion may precede its own acknowledgement. A disconnected
+      // attempt, however, must never attach a late id to its replacement.
+      if (
+        this.closing ||
+        (detached() && context.lastCompletedTurnId !== result.turn?.id)
+      )
+        return;
       if (!result.turn?.id) {
         const error = `${agentToolName(toolId)} 没有返回有效执行回合。`;
         if (sendingAdjustments.length) {
@@ -9115,12 +9376,10 @@ export class Runtime extends EventEmitter {
               this.acknowledgeDispatchedInput(pending);
           },
         );
-        if (context.interrupt)
-          await client.request("turn/interrupt", {
-            threadId: context.threadId,
-            turnId: context.turnId,
-          });
+        if (context.interrupt) await this.interruptTurn(context);
       }
+    } catch (error) {
+      if (!detached()) throw error;
     } finally {
       context.launching = false;
       if (context.pendingAdvance) {
@@ -9298,7 +9557,7 @@ export class Runtime extends EventEmitter {
       const server = ownedMcpServerName(id, toolId);
       const config = this.capabilities.mcpConfig(
         this.live.get(run.id)?.reservedMcpNames ?? [],
-        !this.readOnlyWork(run),
+        !this.isStagedRun(run) && !this.readOnlyWork(run),
         toolId,
       );
       const enabled = config["mcp_servers." + server] as
@@ -9442,7 +9701,7 @@ export class Runtime extends EventEmitter {
     assignment: ActionAssignment | null = null,
     extraInstructions = "",
   ) {
-    const inputs = this.store.inputs(run.id);
+    const { inputs, goal } = this.contextEngineering.currentInputs(run);
     const tools = this.runTools(run);
     const hasDiscussionTool = tools.includes(DISCUSSION_TOOL);
     const hasEvolutionTool = tools.includes(EVOLUTION_INTENT_TOOL);
@@ -9478,13 +9737,14 @@ export class Runtime extends EventEmitter {
       (recovery && run.turnId
         ? this.store.lastDesktopRepeat(run.id, run.turnId)
         : undefined);
-    const previous = new Map<string, (typeof bundle.snapshots)[number]>();
+    const previous = new Map<string, { id: string; version: number }>();
     for (const earlier of this.store.contextBundles(
       run.conversationId ?? run.id,
       run.agent ? run.id : undefined,
     ))
       if (earlier.state === "delivered")
-        for (const record of earlier.snapshots) previous.set(record.id, record);
+        for (const { id, version } of earlier.snapshots)
+          previous.set(id, { id, version });
     const changes = bundle.snapshots
       .filter(
         (record) =>
@@ -9502,6 +9762,38 @@ export class Runtime extends EventEmitter {
     const previousProgress = includePriorWork
       ? this.store.lastCompletedReply(run.id)
       : null;
+    const memory = this.store.projectContext(run.projectId),
+      statuses = memoryStatuses(this.store, memory);
+    const currentSource = (
+      runId: string,
+      id: string,
+      type: "input" | "item" = "item",
+    ) =>
+      memorySourcePolicy(
+        this.store,
+        memory,
+        { runId, id, type },
+        conversation.id,
+        statuses,
+      ).use === "available";
+    const questionRuns = this.questionRuns(run);
+    const answerOwners = new Set(questionRuns.map((source) => source.id));
+    const currentAnswer = (answer: UserQuestion["answer"]) => {
+      if (!answer) return null;
+      const input = this.store.input(answer.inputId);
+      return input &&
+        input.runId === answer.runId &&
+        answerOwners.has(input.runId) &&
+        (input.delivery === "delivered" ||
+          inputs.some((i) => i.id === input.id)) &&
+        currentSource(input.runId, input.id, "input")
+        ? answer.text
+        : null;
+    };
+    const replyExcerpt = (text: string) => {
+      const reply = Array.from(text).slice(0, 1200).join("");
+      return { reply, truncated: reply.length < text.length };
+    };
     const nearby =
       !run.agent && !run.experience
         ? this.store
@@ -9519,19 +9811,27 @@ export class Runtime extends EventEmitter {
             )
             .slice(-6)
             .flatMap((earlier) => {
-              const request = Array.from(earlier.goal).slice(0, 500).join("");
+              const request = Array.from(
+                this.contextEngineering.currentInputs(earlier).goal,
+              )
+                .slice(0, 500)
+                .join("");
               const expertReplies = earlier.expertTeam
                 ? this.collaboration.list(earlier.id).flatMap((task) => {
                     const accepted = publishedExpertReply(task);
-                    if (!accepted || !task.replyItemId) return [];
+                    if (
+                      !accepted ||
+                      !task.replyItemId ||
+                      !currentSource(task.executionRunId, task.replyItemId)
+                    )
+                      return [];
                     return [
                       {
                         role: roleDisplayName(accepted.role),
                         toolId: accepted.role.toolId,
                         request,
-                        reply: Array.from(accepted.result.summary)
-                          .slice(0, 1200)
-                          .join(""),
+                        ...replyExcerpt(accepted.result.summary),
+                        publishedOnly: true,
                         source: {
                           runId: task.executionRunId,
                           type: "item",
@@ -9544,7 +9844,7 @@ export class Runtime extends EventEmitter {
               if (earlier.expertTeam && !earlier.summary.trim())
                 return expertReplies;
               const reply = this.store.lastCompletedReply(earlier.id);
-              return reply
+              return reply && currentSource(earlier.id, reply.id)
                 ? [
                     ...expertReplies,
                     {
@@ -9553,7 +9853,7 @@ export class Runtime extends EventEmitter {
                         : "SelfMe",
                       toolId: this.runTool(earlier),
                       request,
-                      reply: Array.from(reply.text).slice(0, 1200).join(""),
+                      ...replyExcerpt(reply.text),
                       source: { runId: earlier.id, type: "item", id: reply.id },
                     },
                   ]
@@ -9562,6 +9862,11 @@ export class Runtime extends EventEmitter {
             .slice(-6)
         : [];
     const collaboration = this.collaboration.context(run.id, false);
+    // Keep the receipt tied to the exact mailbox in this launch frame, even
+    // when additional mail arrives during the asynchronous dispatch checks.
+    live.agentMessageIds = (collaboration?.mailbox ?? [])
+      .filter((m) => m.state === "queued" && !m.truncated)
+      .map((m) => m.id);
     const currentInputs = inputs.filter(
       (input) => input.delivery === "queued" || input === inputs.at(-1),
     );
@@ -9619,7 +9924,7 @@ export class Runtime extends EventEmitter {
       ? this.personalMemory.turn(
           run,
           memoryInputs,
-          inputs.find((input) => input.kind === "goal") ?? run.goal,
+          inputs.find((input) => input.kind === "goal") ?? goal,
         )
       : undefined;
     live.personalTurn = personal?.grant;
@@ -9686,10 +9991,11 @@ export class Runtime extends EventEmitter {
       ...(includePriorWork && {
         priorWork: {
           usingRecoveredSession: recoveredReplySession,
-          lastPublicReply: previousProgress && {
-            source: { runId: run.id, type: "item", id: previousProgress.id },
-            text: Array.from(previousProgress.text).slice(0, 1200).join(""),
-          },
+          lastPublicReply: previousProgress &&
+            currentSource(run.id, previousProgress.id) && {
+              source: { runId: run.id, type: "item", id: previousProgress.id },
+              text: Array.from(previousProgress.text).slice(0, 1200).join(""),
+            },
           registeredArtifacts: (run.artifacts ?? [])
             .slice(-8)
             .map(({ id, kind, title }) => ({
@@ -9697,7 +10003,9 @@ export class Runtime extends EventEmitter {
               kind,
               title,
             })),
-          observedActions: this.store.recentDeliveryEvidence(run.id),
+          observedActions: this.store
+            .recentDeliveryEvidence(run.id)
+            .filter(({ source }) => currentSource(source.runId, source.id)),
           evidenceReadWith: "selfme_context_read",
           note: "这些是已记录的动作和成果入口。按出处核对相关结果，只复验未核对或受影响的部分；关键用法满足时先交付可打开的成果。",
         },
@@ -9724,7 +10032,7 @@ export class Runtime extends EventEmitter {
         ) && {
           browserPreference: this.browser.preferredApplication,
         }),
-      goal: run.goal,
+      goal,
       execution: {
         runId: run.id,
         toolId: this.runTool(run),
@@ -9795,24 +10103,20 @@ export class Runtime extends EventEmitter {
       projectChanges: changes,
       projectDiscoveries: this.discoveryContext(run.projectId, 0, 5),
       workingDirectory: run.cwd ?? this.store.project(run.projectId).path,
-      projectDirectories: this.store.project(run.projectId).directories ?? [
-        this.store.project(run.projectId).path,
-      ],
+      projectDirectories: this.isStagedRun(run)
+        ? [run.cwd]
+        : (this.store.project(run.projectId).directories ?? [
+            this.store.project(run.projectId).path,
+          ]),
       projectMembership: conversation.projectId,
-      userQuestions: this.store
-        .runsByConversation(run.conversationId ?? run.id)
-        .filter(
-          (previous) =>
-            previous.projectId === run.projectId &&
-            (previous.executionEpoch ?? 0) === (run.executionEpoch ?? 0),
-        )
+      userQuestions: questionRuns
         .flatMap((previous) =>
           (previous.userQuestions ?? []).map((question) => ({
             id: question.id,
             title: question.title,
             options: question.options,
             status: question.status,
-            answer: question.answer?.text ?? null,
+            answer: currentAnswer(question.answer),
           })),
         )
         .slice(-40),
@@ -10286,8 +10590,14 @@ export class Runtime extends EventEmitter {
     if (repeat && context) {
       this.replanComputerAdjustment(run, context, repeat, inputId);
       this.announceRunningAdjustment(runId, message);
-    } else if (join) this.tryRunningAdjustment(run, message);
-    else if (run.status === "completed") this.wakeQueuedTask(runId);
+    } else if (join) {
+      if (
+        run.status === "running" &&
+        this.collaboration.forRun(runId)?.status === "waiting"
+      )
+        this.acceptRunningAdjustments(run);
+      else this.tryRunningAdjustment(run, message);
+    } else if (run.status === "completed") this.wakeQueuedTask(runId);
     return {
       snapshot: this.snapshot(),
       runId,
@@ -10441,6 +10751,39 @@ export class Runtime extends EventEmitter {
     }
   }
 
+  /** A coordinator waiting on workers has no active native turn. Accept
+   * corrections there before admitting dependencies at the old revision.
+   * Independent queued messages still belong to the next task. */
+  private acceptRunningAdjustments(run: Run): Run {
+    const runId = run.id;
+    const adjustments = this.store
+      .pendingRunningMessages(runId)
+      .filter((message) => message.state === "adjustment-waiting");
+    if (adjustments.length) {
+      this.assertRunCurrent(run);
+      for (const message of adjustments)
+        if (message.draft.outlineContext)
+          this.productOutline.validateContext(
+            run.projectId,
+            message.draft.outlineContext,
+          );
+      run = this.change(
+        runId,
+        "input.adjustment.accepted",
+        {
+          inputIds: adjustments.map((message) => message.id),
+        },
+        (value) => {
+          for (const message of adjustments)
+            this.commitRunningAdjustment(value, message, "queued");
+        },
+      );
+      for (const message of adjustments)
+        this.announceRunningAdjustment(runId, message);
+    }
+    return run;
+  }
+
   private commitRunningAdjustment(
     run: Run,
     message: PendingRunningMessage,
@@ -10592,28 +10935,20 @@ export class Runtime extends EventEmitter {
     this.publish();
     const operation = client
       .scoped(toolId)
-      .request<{ turnId?: string; status?: string; accepted?: boolean }>(
-        "turn/steer",
-        {
-          threadId: context.threadId,
-          expectedTurnId: turnId,
-          clientUserMessageId: message.id,
-          input: [
-            {
-              type: "text",
-              text: `用户调整当前任务（revision=${run.revision + 1}${followUp}${personal}）：\n${message.text}${this.steeringReferences(run, message.draft.references)}\n请据此重新判断尚未执行的工作。${this.productOutline.runInstructions(run)}`,
-            },
-          ],
-        },
-      )
+      .request<InterjectionReceipt>("turn/steer", {
+        threadId: context.threadId,
+        expectedTurnId: turnId,
+        clientUserMessageId: message.id,
+        input: [
+          {
+            type: "text",
+            text: `用户调整当前任务（revision=${run.revision + 1}${followUp}${personal}）：\n${message.text}${this.steeringReferences(run, message.draft.references)}\n请据此重新判断尚未执行的工作。${this.productOutline.runInstructions(run)}`,
+          },
+        ],
+      })
       .then((receipt) => {
         if (this.closing) return;
-        const acknowledged =
-          toolId === "grok"
-            ? receipt?.status === "queued"
-            : receipt?.turnId === turnId &&
-              (toolId === "codex" || receipt.accepted === true);
-        if (!acknowledged)
+        if (!isAcknowledgedInterjection(toolId, turnId, receipt))
           throw new UncertainCodexRequest("当前工具未确认接收这条调整。");
         if (
           this.store.pendingRunningMessage(message.id)?.state !==
@@ -10640,6 +10975,7 @@ export class Runtime extends EventEmitter {
         )
           return;
         const uncertain = error instanceof UncertainCodexRequest;
+        if (uncertain) context.unconfirmedAdjustmentTurnId = turnId;
         const state = uncertain
           ? "adjustment-unconfirmed"
           : "adjustment-waiting";
@@ -10726,6 +11062,20 @@ export class Runtime extends EventEmitter {
     });
   }
 
+  // Public questions can follow a conversation to its latest compatible run.
+  // A delegated question and its answer stay in the originating worker.
+  private questionRuns(run: Run) {
+    return run.agent
+      ? [run]
+      : this.store
+          .runsByConversation(run.conversationId ?? run.id)
+          .filter(
+            (other) =>
+              other.projectId === run.projectId &&
+              (other.executionEpoch ?? 0) === (run.executionEpoch ?? 0),
+          );
+  }
+
   /** An acknowledgement records delivery, not whether the model used the answer. */
   private steerInput(context: LiveRun, input: UserInput): void {
     if (
@@ -10739,8 +11089,7 @@ export class Runtime extends EventEmitter {
     context.steering.add(input.id);
     const run = this.store.run(input.runId);
     const question = input.questionId
-      ? this.store
-          .runsByConversation(run.conversationId ?? input.runId)
+      ? this.questionRuns(run)
           .flatMap((run) => run.userQuestions ?? [])
           .find((value) => value.id === input.questionId)
       : undefined;
@@ -10823,6 +11172,19 @@ export class Runtime extends EventEmitter {
     );
     if (!question || question.status !== "open")
       throw new Error("这项问题已回答或已变化，请按当前问题继续。");
+    if (origin.agent) {
+      const member = this.collaboration.forRun(origin.id);
+      if (
+        !member ||
+        member.id !== origin.agent.id ||
+        agentSettled(member) ||
+        ["ended", "completed", "failed"].includes(origin.status) ||
+        ["ended", "completed", "failed"].includes(
+          this.store.run(origin.agent.rootRunId).status,
+        )
+      )
+        throw Error("这项问题对应的任务已结束，回答没有发送。");
+    }
     if (question.mode === "blocking") {
       if (
         question.source === "handoff" &&
@@ -10864,18 +11226,7 @@ export class Runtime extends EventEmitter {
     const conversation = this.organization.conversation(
       origin.conversationId ?? origin.id,
     );
-    let target =
-      origin.agent &&
-      ["starting", "running", "awaiting_input"].includes(origin.status)
-        ? origin
-        : this.store
-            .runsByConversation(conversation.id)
-            .filter(
-              (run) =>
-                run.projectId === origin.projectId &&
-                (run.executionEpoch ?? 0) === (origin.executionEpoch ?? 0),
-            )
-            .at(-1)!;
+    let target = this.questionRuns(origin).at(-1)!;
     const canAnswerNative =
       target.id === origin.id &&
       !!question.native &&
@@ -11044,10 +11395,10 @@ export class Runtime extends EventEmitter {
       run.prompts.some((prompt) => prompt.blocking !== false)
     )
       return;
-    const questions = this.store
-      .runsByConversation(run.conversationId ?? runId)
-      .flatMap((source) => source.userQuestions ?? []);
-    for (const input of this.store.inputs(runId)) {
+    const questions = this.questionRuns(run).flatMap(
+      (source) => source.userQuestions ?? [],
+    );
+    for (const input of this.contextEngineering.currentInputs(run).inputs) {
       if (!input.questionId || input.delivery !== "queued") continue;
       const question = questions.find((entry) => entry.id === input.questionId);
       if (question?.native && context.pending.has(question.native.promptId))
@@ -11127,6 +11478,42 @@ export class Runtime extends EventEmitter {
     );
   }
 
+  // turn/started and the turn/start response can bracket the pause command.
+  // Whichever sees the native identity first sends the single interrupt.
+  private async interruptTurn(context: LiveRun) {
+    const turnId = context.turnId;
+    if (!turnId || context.interruptSentFor === turnId) return;
+    context.interruptSentFor = turnId;
+    try {
+      await this.client!.request("turn/interrupt", {
+        threadId: context.threadId,
+        turnId,
+      });
+    } catch (error) {
+      if (this.closing || context.turnId !== turnId) return;
+      if (this.store.run(context.runId).status !== "pausing") throw error;
+      await this.executionError(
+        context.runId,
+        new UncertainCodexRequest(errorText(error)),
+      );
+    }
+  }
+
+  // suspend() already selected all descendants. Do not recursively interrupt
+  // a nested turn twice or assume a queued task has an execution record.
+  private async pauseMembers(ids: string[]) {
+    await Promise.allSettled(
+      ids.map(async (id) => {
+        const run = this.store.findRun(id);
+        if (!run || !["starting", "running"].includes(run.status)) return;
+        await this.pause(
+          { type: "run.pause", runId: id, commandId: randomUUID() },
+          { kind: "member" },
+        );
+      }),
+    );
+  }
+
   private async pause(
     command: Extract<CoreCommand, { type: "run.pause" }>,
     cause?: RunPauseCause,
@@ -11136,9 +11523,12 @@ export class Runtime extends EventEmitter {
       throw new Error("当前没有正在执行的工作。");
     const rootId = this.collaboration.rootRunId(run.id);
     const ownAgent = this.collaboration.forRun(run.id);
-    const children = this.collaboration
-      .suspend(rootId, run.agent ? ownAgent?.id : undefined)
-      .filter((id) => id !== run.id);
+    const children =
+      cause?.kind === "member"
+        ? []
+        : this.collaboration
+            .suspend(rootId, run.agent ? ownAgent?.id : undefined)
+            .filter((id) => id !== run.id);
     const context = this.context(run.id);
     const computer = cause?.kind === "computer" ? cause : undefined;
     const screenLock = cause?.kind === "screen-lock";
@@ -11165,40 +11555,23 @@ export class Runtime extends EventEmitter {
     });
     context.followUpIntake?.abort();
     this.cancelPrompts(context);
-    await Promise.allSettled(
-      children.map(async (id) => {
-        const child = this.store.runs().find((r) => r.id === id);
-        if (child && ["starting", "running", "pausing"].includes(child.status))
-          await this.pause({
-            type: "run.pause",
-            runId: id,
-            commandId: randomUUID(),
-          });
-      }),
-    );
+    await this.pauseMembers(children);
+    if (this.store.run(run.id).status !== "pausing") return;
     if (context.observingTurnId || context.deferredCompletion) return;
-    if (context.turnId && this.client) {
-      try {
-        await this.client.request("turn/interrupt", {
-          threadId: context.threadId,
-          turnId: context.turnId,
-        });
-      } catch (error) {
-        if (this.closing) return;
-        if (this.store.run(run.id).status === "pausing")
-          await this.executionError(
-            run.id,
-            new UncertainCodexRequest(errorText(error)),
-          );
-      }
-    } else if (!context.launching) this.markPaused(run.id);
+    if (context.turnId && this.client) await this.interruptTurn(context);
+    else if (!context.launching) this.markPaused(run.id);
   }
 
   private markPaused(runId: string): void {
-    if (this.store.run(runId).status === "ended") return;
-    const pendingComputerAction = this.computerUse?.pendingAction(runId);
-    if (pendingComputerAction) {
-      void pendingComputerAction.then(() => {
+    if (
+      !["starting", "running", "pausing"].includes(this.store.run(runId).status)
+    )
+      return;
+    const pendingAction =
+      this.computerUse?.pendingAction(runId) ??
+      this.browser.pendingAction(runId);
+    if (pendingAction) {
+      void pendingAction.then(() => {
         if (!this.closing && this.store.run(runId).status === "pausing")
           this.markPaused(runId);
       });
@@ -11215,31 +11588,44 @@ export class Runtime extends EventEmitter {
           (a) =>
             a.id !== agent.id &&
             selected.has(a.id) &&
-            this.store
-              .runs()
-              .some(
-                (r) =>
-                  r.id === a.executionRunId &&
-                  ["starting", "running", "pausing"].includes(r.status),
-              ),
+            ["starting", "running", "pausing"].includes(
+              this.store.findRun(a.executionRunId)?.status ?? "",
+            ),
         )
       )
         return;
     }
     this.projectContext.discardPending(runId);
-    this.change(runId, "pause.confirmed", {}, (value) => {
-      value.status = "paused";
-      value.waitingForRunId = null;
-      value.prompts = [];
-      value.handoff = null;
-      value.error = null;
-    });
+    const context = this.live.get(runId);
+    const error = context?.collaborationError;
+    if (context) {
+      delete context.collaborationError;
+      context.interrupt = null;
+    }
+    this.change(
+      runId,
+      error ? "agent.recovery.required" : "pause.confirmed",
+      {},
+      (value) => {
+        value.status = error ? "recoverable" : "paused";
+        value.waitingForRunId = null;
+        value.prompts = [];
+        value.handoff = null;
+        value.error = error ?? null;
+      },
+    );
     this.productExperience.suspend(runId);
     if (agent?.parentId) {
       const parentRun = this.store.run(
         this.collaboration.get(agent.parentId).executionRunId,
       );
-      if (parentRun.status === "pausing") this.markPaused(parentRun.id);
+      const parentContext = this.live.get(parentRun.id);
+      if (
+        parentRun.status === "pausing" &&
+        !parentContext?.turnId &&
+        !parentContext?.launching
+      )
+        this.markPaused(parentRun.id);
     }
     this.scheduleProject(this.store.run(runId).projectId);
   }
@@ -11449,6 +11835,11 @@ export class Runtime extends EventEmitter {
     if (!["paused", "recoverable", "failed"].includes(run.status))
       throw new Error("当前工作不能从这里接续。");
     this.assertRunCanResume(run);
+    if (run.agent) {
+      this.resumeCollaboration(run.agent.rootRunId, run.agent.id, true);
+      this.recordReceipt(command, run.id);
+      return;
+    }
     if (run.prompts.length === 0) {
       await this.prepareManualRunPermission(run.id);
       run = this.store.run(command.runId);
@@ -11604,6 +11995,7 @@ export class Runtime extends EventEmitter {
       this.recordReceipt(command, run.id);
     });
     for (const task of tasks) {
+      this.releaseNativeDisplay(task.id);
       this.live.delete(task.id);
       this.computerUse?.endRun(task.id);
       this.browser.endRun(task.id);
@@ -11685,7 +12077,7 @@ export class Runtime extends EventEmitter {
     context.interrupt = null;
     context.turnId = null;
     if (!run.agent && this.collaboration.view(run.id))
-      this.resumeCollaboration(run.id);
+      this.resumeCollaboration(run.id, undefined, explicitContinue);
     this.schedule(run.id, true);
   }
 
@@ -11743,7 +12135,12 @@ export class Runtime extends EventEmitter {
         this.recordReceipt(receiptSource, run.id);
       },
     );
-    this.schedule(run.id);
+    if (
+      run.agent &&
+      this.collaboration.get(run.agent.id).status === "awaiting_input"
+    )
+      this.collaboration.setStatus(run.agent.id, "queued");
+    else this.schedule(run.id);
   }
 
   private findContext(threadId: unknown): LiveRun | undefined {
@@ -12104,6 +12501,12 @@ export class Runtime extends EventEmitter {
     }
     if (message.method === "turn/started") {
       const turn = params.turn as Turn;
+      if (
+        context.lastCompletedTurnId === turn.id ||
+        (context.turnId && context.turnId !== turn.id) ||
+        (!context.turnId && !context.launching)
+      )
+        return;
       context.turnId = turn.id;
       if (this.browser.pendingHandoff(this.browserOwner(this.store.run(runId))))
         context.independentBrowserTurn = turn.id;
@@ -12123,6 +12526,7 @@ export class Runtime extends EventEmitter {
       return;
     }
     if (message.method === "turn/completed") {
+      if (!context.turnId && !context.launching) return;
       this.completeTurn(context, params.turn as Turn);
       return;
     }
@@ -12280,6 +12684,7 @@ export class Runtime extends EventEmitter {
     if (context.turnId && context.turnId !== turn.id) return;
     if (context.lastCompletedTurnId === turn.id) return;
     if (context.outlineCompleting) return;
+    this.releaseNativeDisplay(runId, turn.id);
     if (context.computerRecovery?.turnId === turn.id) {
       context.computerRecovery.close();
       context.computerRecovery = undefined;
@@ -12401,6 +12806,36 @@ export class Runtime extends EventEmitter {
     // are available. The normal completion path then resumes exactly once.
     const outlinedRun = this.store.run(runId);
     if (
+      outlinedRun.agent &&
+      turn.status === "completed" &&
+      !context.interrupt &&
+      context.workspaceCheck?.turnId !== turn.id &&
+      this.isStagedRun(outlinedRun)
+    ) {
+      const task = this.collaboration.get(outlinedRun.agent.id);
+      if (task.attempts.at(-1)?.report?.outcome === "succeeded") {
+        context.observingTurnId = turn.id;
+        this.track(
+          this.collaboration.workspaces
+            .verify(task, turn.id, () =>
+              this.collaboration.list(task.rootRunId),
+            )
+            .then((check) => {
+              if (
+                this.closing ||
+                this.live.get(runId) !== context ||
+                context.observingTurnId !== turn.id
+              )
+                return;
+              context.workspaceCheck = check;
+              context.observingTurnId = null;
+              this.completeTurn(context, turn);
+            }),
+        );
+        return;
+      }
+    }
+    if (
       outlinedRun.outlineContext &&
       context.outlineCompletedTurnId !== turn.id
     ) {
@@ -12498,6 +12933,7 @@ export class Runtime extends EventEmitter {
       this.store.putRun(current);
     });
     if (context.interrupt === "pause" || run.status === "pausing") {
+      this.collaboration.commit(runId, turn.id, false);
       if (run.nativeComputerUncertain)
         this.store.finishInterruptedComputerCalls(runId, turn.id);
       context.interrupt = null;
@@ -12505,6 +12941,14 @@ export class Runtime extends EventEmitter {
       return;
     }
     if (context.interrupt === "replan") {
+      this.collaboration.commit(runId, turn.id, false);
+      if (run.agent) {
+        this.collaboration.interrupted(
+          runId,
+          "任务要求已更新，先核对在途结果。",
+        );
+        this.collaboration.setStatus(run.agent.id, "queued");
+      }
       this.actionLoop.complete(runId, turn.id, false);
       context.actionDispatchId = null;
       this.projectContext.discardPending(runId);
@@ -12533,6 +12977,24 @@ export class Runtime extends EventEmitter {
       return;
     }
     if (!run.agent && this.collaboration.forRun(runId)) {
+      // An ambiguous steer must neither be replayed nor allow the coordinator's
+      // old proposals to become authorized work. Only fence the affected turn.
+      if (
+        context.unconfirmedAdjustmentTurnId === turn.id &&
+        this.collaboration
+          .list(runId)
+          .some(
+            (agent) =>
+              agent.status === "proposed" && agent.proposalTurnId === turn.id,
+          )
+      ) {
+        this.collaboration.commit(runId, turn.id, false);
+        this.stopCollaboration(
+          runId,
+          "无法确认是否收到你的调整，已暂停，未发出本轮委派。",
+        );
+        return;
+      }
       const appliedContext = this.projectContext.applyPending(
         runId,
         run.revision,
@@ -12574,7 +13036,12 @@ export class Runtime extends EventEmitter {
     const collabAgent = this.collaboration.forRun(runId);
     if (collabAgent && (run.agent || this.collaboration.waiting(runId))) {
       const boundary = run.agent
-        ? this.collaboration.finish(runId, turn.id, true)
+        ? this.collaboration.finish(
+            runId,
+            turn.id,
+            true,
+            context.workspaceCheck,
+          )
         : run.handoff?.action === "ask_user"
           ? "question"
           : "wait";
@@ -12585,16 +13052,12 @@ export class Runtime extends EventEmitter {
           value.handoff = null;
         });
       } else if (boundary === "continue") {
-        this.collaboration.setStatus(collabAgent.id, "running");
+        this.collaboration.setStatus(collabAgent.id, "queued");
         this.change(runId, "agent.continuing", {}, (value) => {
           value.status = "running";
           value.handoff = null;
           value.continuationCount++;
         });
-        this.schedule(
-          runId,
-          this.collaboration.get(collabAgent.id).phase === "reconcile",
-        );
       } else if (boundary === "done") {
         const finished = this.collaboration.get(collabAgent.id);
         this.change(runId, "agent.finished", {}, (value) => {
@@ -12637,7 +13100,9 @@ export class Runtime extends EventEmitter {
     }
     if (run.experience) {
       if (
-        this.store.inputs(runId).some((input) => input.delivery === "queued") ||
+        this.contextEngineering
+          .currentInputs(run)
+          .inputs.some((input) => input.delivery === "queued") ||
         (run.experience.reportInvalidated && !run.experience.pendingReport)
       ) {
         this.change(runId, "experience.report.refresh", {}, (value) => {
@@ -12703,7 +13168,9 @@ export class Runtime extends EventEmitter {
       return;
     }
     const queued =
-      this.store.inputs(runId).some((input) => input.delivery === "queued") ||
+      this.contextEngineering
+        .currentInputs(run)
+        .inputs.some((input) => input.delivery === "queued") ||
       this.store
         .pendingRunningMessages(runId)
         .some((message) => message.state === "adjustment-waiting");
@@ -12910,9 +13377,11 @@ export class Runtime extends EventEmitter {
         ? inspectPublicReply(handoff.summary)
         : undefined;
     if (
-      (reply?.internalOnly || conclusion?.internalOnly) &&
       !reply?.text.trim() &&
-      !conclusion?.text.trim()
+      !conclusion?.text.trim() &&
+      (reply?.internalOnly ||
+        conclusion?.internalOnly ||
+        (!handoff && !this.store.hasTurnOutput(runId, turn.id)))
     ) {
       this.fail(
         runId,
@@ -13021,6 +13490,14 @@ export class Runtime extends EventEmitter {
     ]);
   }
 
+  private releaseNativeDisplay(runId: string, turnId?: string) {
+    const lease = this.nativeDisplay;
+    if (!lease || lease.runId !== runId || (turnId && lease.turnId !== turnId))
+      return;
+    lease.release();
+    this.nativeDisplay = undefined;
+  }
+
   private assertWorkAllowed(automatic = false) {
     if (this.tasksSuspendedByLock)
       throw automatic
@@ -13047,6 +13524,23 @@ export class Runtime extends EventEmitter {
     );
   }
 
+  private outsideAssignment(run: Run, request: ServerRequest) {
+    if (!this.isStagedRun(run)) return false;
+    if (
+      !run.cwd ||
+      nativeComputerPermission(request) ||
+      request.params.networkApprovalContext != null ||
+      request.params.additionalPermissions != null ||
+      request.method === "item/permissions/requestApproval"
+    )
+      return true;
+    const { operation } = approvalContext(request.params);
+    if (operation?.kind === "web-read") return true;
+    const targets = operation?.kind === "file" ? operation.targets : [];
+    return [...targets, ...approvalScopePaths(request.params)].some(
+      (file) => !this.collaboration.workspaces.includes(run.cwd!, file),
+    );
+  }
   private exceedsReadOnlyScope(run: Run, request: ServerRequest): boolean {
     // Native Computer Use asks for a general interaction grant, without an
     // observation-only scope. The owned browser/window tools can still inspect.
@@ -13137,8 +13631,12 @@ export class Runtime extends EventEmitter {
       return;
     }
     if (
-      nativeComputerPermission(request) &&
-      (this.computerUse?.ownsWindow(run.id) ||
+      nativeDisplayRequest(request) &&
+      (!context.turnId ||
+        !this.display.availableTo(
+          "native:" + JSON.stringify([run.id, context.turnId]),
+        ) ||
+        this.computerUse?.ownsWindow(run.id) ||
         (!!context.independentBrowserTurn &&
           context.independentBrowserTurn === context.turnId))
     ) {
@@ -13564,7 +14062,7 @@ export class Runtime extends EventEmitter {
             );
           if (
             context.computerDeniedTurn === context.turnId ||
-            [...context.pending.values()].some(nativeComputerPermission)
+            [...context.pending.values()].some(nativeDisplayRequest)
           )
             throw Error("原生电脑操作还没有获得允许。");
           const turnId = context.turnId;
@@ -13654,6 +14152,9 @@ export class Runtime extends EventEmitter {
                 );
                 return (
                   latest.status === "running" &&
+                  this.acceptsNativeRequest(context, latest) &&
+                  latest.threadId === run.threadId &&
+                  latest.revision === run.revision &&
                   !conversation.archivedAt &&
                   !conversation.deletedAt &&
                   (conversation.executionEpoch ?? 0) ===
@@ -13716,13 +14217,20 @@ export class Runtime extends EventEmitter {
             progress: (value: Record<string, unknown>) =>
               recordBrowser("inProgress", value),
             active: () => {
-              if (this.closing || context.interrupt) return false;
+              if (
+                this.live.get(run.id) !== context ||
+                context.turnId !== run.turnId
+              )
+                return false;
               const current = this.store.run(run.id);
               const conversation = this.store.conversation(
                 current.conversationId ?? current.id,
               );
               return (
                 current.status === "running" &&
+                this.acceptsNativeRequest(context, current) &&
+                current.threadId === run.threadId &&
+                current.revision === run.revision &&
                 current.turnId === run.turnId &&
                 (conversation.executionEpoch ?? 0) ===
                   (run.executionEpoch ?? 0) &&
@@ -13787,14 +14295,7 @@ export class Runtime extends EventEmitter {
             throw Error("当前已有顺序委派，先接回结果再组织协作。");
           value = this.collaboration.delegate(run.id, args, invocation);
         } else if (request.params.tool === "selfme_agents_state") {
-          const query = z
-            .object({
-              agentId: z.string().uuid().optional(),
-              messageId: z.string().min(1).max(300).optional(),
-              beforeMessageId: z.string().min(1).max(300).optional(),
-            })
-            .strict()
-            .parse(args);
+          const query = agentStateSchema.parse(args);
           value = this.collaboration.state(run.id, query, invocation);
         } else if (request.params.tool === "selfme_agent_message") {
           value = this.collaboration.message(run.id, args, invocation);
@@ -13957,9 +14458,9 @@ export class Runtime extends EventEmitter {
             ...this.projectContext.read(run.id, query),
             runRevision: run.revision,
             contextMaintenance: this.contextEngineering.maintenance(run.id),
-            inputs: this.store
-              .inputs(run.id)
-              .slice(-30)
+            inputs: this.contextEngineering
+              .currentInputs(run)
+              .inputs.slice(-30)
               .map((input) => ({
                 ...input,
                 memory: memorySourcePolicy(
@@ -14040,53 +14541,11 @@ export class Runtime extends EventEmitter {
             })
             .strict()
             .parse(args);
-          const sourceRun = this.store.run(query.runId);
-          if (sourceRun.projectId !== run.projectId)
-            throw new Error("来源不属于当前项目。");
-          if (this.store.isRunSourceDeleted(sourceRun.id))
-            throw new Error("来源对话已删除。");
-          const source =
-            query.type === "input"
-              ? this.store
-                  .inputs(sourceRun.id)
-                  .find((input) => input.id === query.id)
-              : this.store.item(sourceRun.id, query.id);
-          if (!source) throw new Error("原始记录不存在。");
-          const body =
-            query.type === "input"
-              ? source.text
-              : [
-                  source.text,
-                  "command" in source ? source.command : "",
-                  "details" in source ? source.details : "",
-                ]
-                  .filter(Boolean)
-                  .join("\n");
-          const memory = memorySourcePolicy(
-            this.store,
-            this.store.projectContext(run.projectId),
-            query,
-            run.conversationId ?? run.id,
+          value = this.contextEngineering.readSource(run.id, query, () =>
+            this.collaboration.publicSources(run.id, query.runId),
           );
-          const references =
-            "references" in source && memory.use === "available"
-              ? source.references?.filter(
-                  (mark) =>
-                    mark.end > query.offset &&
-                    mark.start < query.offset + query.limit,
-                )
-              : undefined;
-          value = {
-            ...query,
-            memory,
-            ...referenceFields(references),
-            conversationId: sourceRun.conversationId ?? sourceRun.id,
-            text: body.slice(query.offset, query.offset + query.limit),
-            totalLength: body.length,
-            hasMore: query.offset + query.limit < body.length,
-          };
         } else if (request.params.tool === "selfme_project_state") {
-          const inputs = this.store.inputs(run.id);
+          const { inputs, goal } = this.contextEngineering.currentInputs(run);
           const before =
             args && typeof args === "object"
               ? (args as Record<string, unknown>).beforeInputId
@@ -14099,12 +14558,12 @@ export class Runtime extends EventEmitter {
             throw new Error("较早输入的定位已变化，请从最新状态重新读取。");
           const page = inputs.slice(Math.max(0, stop - 30), stop);
           value = {
-            goal: run.goal,
+            goal,
             revision: run.revision,
             status: run.status,
             summary: run.summary,
             outerActions: this.actionLoop.context(run.id, 20),
-            collaboration: this.collaboration.context(run.id),
+            collaboration: this.collaboration.context(run.id, true, "inspect"),
             inputs: page,
             hasEarlierInputs: stop > 30,
             projectDiscoveries: this.discoveryContext(
@@ -14168,7 +14627,7 @@ export class Runtime extends EventEmitter {
           this.change(
             run.id,
             "artifacts.presented",
-            { items: checked },
+            { items: checked, turnId: run.turnId },
             (current) => {
               current.artifacts ??= [];
               for (const [index, item] of checked.entries()) {
@@ -14360,6 +14819,13 @@ export class Runtime extends EventEmitter {
       } finally {
         settleComputerRepeat?.();
       }
+      return;
+    }
+    if (this.outsideAssignment(run, request)) {
+      this.client?.reject(
+        request.id,
+        "本项任务只在独立工作区中执行。请使用 workingDirectory 下的相对路径。",
+      );
       return;
     }
     if (this.exceedsReadOnlyScope(run, request)) {
@@ -14557,7 +15023,10 @@ export class Runtime extends EventEmitter {
     )
       throw new Error("这项请求不支持消息引用。");
     // A denial may always reach the requester. A stale positive answer cannot lift a read-only boundary.
-    if (this.exceedsReadOnlyScope(run, request)) {
+    if (
+      this.outsideAssignment(run, request) ||
+      this.exceedsReadOnlyScope(run, request)
+    ) {
       const refused = command.decisionKey
         ? approvalChoices(request).some(
             (choice) =>
@@ -14569,6 +15038,7 @@ export class Runtime extends EventEmitter {
     }
     let result: unknown;
     let decisionLabel = command.decision ?? "answered";
+    let grantDisplay: string | undefined;
     if (prompt.kind === "input") {
       const answers = command.answers ?? {};
       const cancelled =
@@ -14624,13 +15094,17 @@ export class Runtime extends EventEmitter {
         throw new Error("请填写工具请求的信息。");
       if (command.decision === "accept" && prompt.schema)
         validatePromptContent(prompt.schema, command.content ?? {});
-      if (
-        nativeComputerPermission(request) &&
-        nativeConsent(request)?.field !== "cua-first-use" &&
-        computerDecisionDeclined(request, command.decision, command.content) &&
-        run.turnId
-      )
-        context.computerDeniedTurn = run.turnId;
+      if (nativeDisplayRequest(request) && run.turnId) {
+        if (
+          computerDecisionDeclined(request, command.decision, command.content)
+        )
+          context.computerDeniedTurn = run.turnId;
+        else {
+          grantDisplay = "native:" + JSON.stringify([run.id, run.turnId]);
+          if (!this.display.availableTo(grantDisplay))
+            throw Error("桌面正在使用中。请稍后再试。");
+        }
+      }
       const descriptor = nativeConsent(request);
       if (descriptor && command.decision === "accept")
         decisionLabel =
@@ -14742,6 +15216,13 @@ export class Runtime extends EventEmitter {
           : {}),
       });
     });
+    // A permission response starts possible native input. Keep its reservation
+    // through subsequent approvals and until the native turn actually ends.
+    if (grantDisplay && run.turnId && !this.nativeDisplay) {
+      const release = this.display.acquire(grantDisplay);
+      if (!release) throw Error("桌面正在使用中。请稍后再试。");
+      this.nativeDisplay = { runId: run.id, turnId: run.turnId, release };
+    }
     // Successful delivery still does not mean the requested action has completed.
     try {
       this.client.respond(request.id, result);
@@ -14953,6 +15434,7 @@ export class Runtime extends EventEmitter {
     await this.dshChanging?.catch(() => {});
     await this.restoringTools?.catch(() => {});
     await Promise.allSettled([...this.operations]);
+    if (this.nativeDisplay) this.releaseNativeDisplay(this.nativeDisplay.runId);
     this.antigravityWorkspaceGrants.clear();
     await this.resources.close();
     await this.readonlyWorkspaces.close();

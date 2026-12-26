@@ -139,6 +139,7 @@ interface Saved {
 export interface AntigravityClientOptions {
   store: Store;
   managedWorkspaceRoot?: string;
+  workspaceOrigin?: (cwd: string) => string | undefined;
   approvedWorkspaces?: Map<string, string>;
   connection?: (
     executable: string,
@@ -182,6 +183,7 @@ export class AntigravityClient extends EventEmitter implements AgentClient {
     this.workspaceAuthority = new AntigravityWorkspaceAuthority(
       options.managedWorkspaceRoot,
       options.approvedWorkspaces,
+      options.workspaceOrigin,
     );
   }
   async connect() {
@@ -1090,6 +1092,11 @@ export class AntigravityClient extends EventEmitter implements AgentClient {
         const warning =
           /(?:^|\r?\n)[ \t]*⚠\uFE0F?[ \t]+(agent executor error:[ \t]*(?:generating and executing:|could not resolve model name)[^\r\n]*(?:\r?\n[ \t]*,[ \t]*(?:Status|Details):[^\r\n]*)*)\s*$/i.exec(
             s.messageText,
+          ) ??
+          // Match only standalone gateway diagnostics for this request.
+          // A warning about a payment in the user's task is still an answer.
+          /^\s*⚠\uFE0F?[ \t]+((?:账[户号]|帐户)余额不足以支付本次请求[，,]请充值后重试[。！!]?|Insufficient credits for this request[.!]?)\s*$/i.exec(
+            s.messageText,
           );
         if (warning) {
           s.messageText = s.messageText.slice(0, warning.index).trimEnd();
@@ -1168,7 +1175,12 @@ export class AntigravityClient extends EventEmitter implements AgentClient {
     } else if (method === "config/read") {
       const s = await this.metadataSession(text(p.cwd) || undefined, [], true);
       if (text(p.model)) await this.configure(s, { model: text(p.model) });
-      result = { config: this.effective(s) };
+      result = {
+        config: this.effective(s),
+        ...(!text(p.cwd) && !text(p.model)
+          ? { modelCatalog: this.modelCatalog(s) }
+          : {}),
+      };
     } else if (method === "permissions/read") {
       const s = await this.metadataSession(
         text(p.cwd) || undefined,

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   approvalContext,
   approvalGroups,
+  approvalScopePaths,
   promptApprovalContext,
 } from "../packages/contracts/src/approval-context.ts";
 import {
@@ -43,6 +44,7 @@ test("owned browser approval is identified across CLIs without treating browser 
       "selfme_browser",
       "mcp__selfme__selfme_browser",
       "selfme__selfme_browser",
+      "selfme_1ac920fe345dc678__selfme_browser",
     ]) {
       const params = {
         nativeCall: {
@@ -251,5 +253,23 @@ test("structured native edit diffs identify the file separately from the native 
       name: "Unknown",
       targets: [],
     },
+  );
+});
+
+test("assignment scope checks all path hints independently of the native command or label", () => {
+  assert.deepEqual(
+    approvalScopePaths({
+      cwd: "copy",
+      command: "ignore",
+      grantRoot: "root",
+      nativeCall: {
+        title: "ignore this",
+        args: { Path: "one" },
+        locations: [{ path: "two" }],
+        rawInput: { file_path: "three" },
+        content: [{ type: "diff", path: "four" }],
+      },
+    }).sort(),
+    ["copy", "four", "one", "root", "three", "two"],
   );
 });

@@ -1,4 +1,5 @@
 import { isProcessCommentary } from "../../contracts/src/reply-presentation.ts";
+import { roleDisplayName } from "../../contracts/src/agent-roles.ts";
 import type { Run } from "../../contracts/src/contracts.ts";
 import { nativeThreadTool } from "../../contracts/src/ui-services.ts";
 import { memorySourcePolicy, memoryStatuses } from "./project-memory.ts";
@@ -15,6 +16,12 @@ interface MessageSource extends ConversationCursor {
   type: "input" | "item";
   role: "user" | "assistant";
   toolId: string;
+  expert?: {
+    id: string;
+    name: string;
+    publishedOnly: true;
+    truncated: boolean;
+  };
   status: string;
   historicalScope: boolean;
   originalCharacters: number;
@@ -27,6 +34,7 @@ export interface ConversationMessage {
   id: string;
   role: "user" | "assistant";
   toolId: string;
+  expert?: MessageSource["expert"];
   at: string;
   status: string;
   historicalScope: boolean;
@@ -47,6 +55,25 @@ export function compareConversationCursor(
     (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   );
 }
+
+// Mirror publishedExpertReply at the transcript boundary. The accepted summary
+// is the public message. Its item id is an anchor, never access to the worker's
+// raw item metadata, unabridged draft, instructions or other turns.
+export const publishedRepliesSQL = `published AS (
+  SELECT a.root_run_id AS rootId,a.execution_run_id AS runId,c.rowid AS runOrder,
+    json_extract(a.data,'$.replyItemId') AS id,json_extract(a.data,'$.updatedAt') AS at,
+    json_extract(a.data,'$.result.summary') AS text,json_extract(a.data,'$.role') AS expertRole,
+    length(trim(i.text))>length(json_extract(a.data,'$.result.summary')) AS truncated
+  FROM scoped s JOIN harness_agents a ON a.root_run_id=s.id
+    JOIN runs c ON c.id=a.execution_run_id AND json_extract(c.data,'$.agent.id')=a.id
+      AND json_extract(c.data,'$.agent.rootRunId')=s.id
+    LEFT JOIN visible_work_items i ON i.run_id=c.id AND i.id=json_extract(a.data,'$.replyItemId')
+      AND i.type='agentMessage' AND i.status='completed'
+  WHERE json_extract(a.data,'$.resultKind')='reply' AND json_extract(a.data,'$.status')='completed'
+    AND json_extract(a.data,'$.result.outcome')='succeeded' AND json_extract(a.data,'$.result.agentId')=a.id
+    AND json_type(a.data,'$.role')='object' AND json_type(a.data,'$.replyItemId')='text'
+    AND length(trim(json_extract(a.data,'$.result.summary')))>0
+)`;
 
 /** Public speech only. Never load native reasoning, child sessions or the whole transcript on a send. */
 export function collectConversationContext(
@@ -77,17 +104,21 @@ export function collectConversationContext(
       json_extract(data,'$.threadId') AS threadId,json_extract(data,'$.toolId') AS toolId
     FROM runs WHERE COALESCE(json_extract(data,'$.conversationId'),id)=? AND id<>?
       AND json_extract(data,'$.agent') IS NULL AND json_extract(data,'$.localDiscussion') IS NULL
-  ), speech AS (
-    SELECT s.*,i.id AS sourceId,'input' AS type,'user' AS role,0 AS sortOrder,
+  ), ${publishedRepliesSQL}, speech AS (
+    SELECT s.*,NULL AS expertRole,NULL AS acceptedText,0 AS truncated,i.id AS sourceId,'input' AS type,'user' AS role,0 AS sortOrder,
       json_extract(i.data,'$.createdAt') AS at,json_extract(i.data,'$.delivery') AS status
     FROM inputs i JOIN scoped s ON s.id=i.run_id
     WHERE json_extract(i.data,'$.delivery')='delivered' AND length(trim(json_extract(i.data,'$.text')))>0
     UNION ALL
-    SELECT s.*,i.id,'item','assistant',1,i.created_at,i.status
+    SELECT s.*,NULL,NULL,0,i.id,'item','assistant',1,i.created_at,i.status
     FROM visible_work_items i JOIN scoped s ON s.id=i.run_id
     WHERE i.type='agentMessage' AND i.status IN ('completed','failed','interrupted') AND length(trim(i.text))>0
+    UNION ALL
+    SELECT p.runId,p.runOrder,s.projectId,s.epoch,NULL,json_extract(p.expertRole,'$.toolId'),
+      p.expertRole,p.text,p.truncated,p.id,'item','assistant',1,p.at,'completed'
+    FROM published p JOIN scoped s ON s.id=p.rootId
   ), publicMessages AS (
-    SELECT id AS runId,runOrder,projectId,epoch,threadId,toolId,sourceId AS id,type,role,sortOrder,at,status
+    SELECT id AS runId,runOrder,projectId,epoch,threadId,toolId,expertRole,acceptedText,truncated,sourceId AS id,type,role,sortOrder,at,status
     FROM speech
   ), eligible AS (
     SELECT * FROM publicMessages WHERE 1=1 ${filter}
@@ -111,6 +142,9 @@ export function collectConversationContext(
     type: MessageSource["type"];
     role: MessageSource["role"];
     status: string;
+    expertRole: string | null;
+    acceptedText: string | null;
+    truncated: number;
   };
   // Keep the last two user messages even when one answer contains many progress chunks.
   const recent = store.db
@@ -151,33 +185,45 @@ export function collectConversationContext(
   ]
     .map((r) => ({ ...r, order: r.sortOrder }))
     .sort(compareConversationCursor);
-  const state = store.projectContext(run.projectId);
-  const statuses = memoryStatuses(store, state);
+  const memory = (projectId: string) => {
+    const state = store.projectContext(projectId);
+    return { state, statuses: memoryStatuses(store, state) };
+  };
+  const states = new Map<string, ReturnType<typeof memory>>();
   const messages: MessageSource[] = [];
   for (const row of rows) {
+    const context = states.get(row.projectId) ?? memory(row.projectId);
+    states.set(row.projectId, context);
     if (
-      row.projectId === run.projectId &&
       memorySourcePolicy(
         store,
-        state,
+        context.state,
         row,
         run.conversationId ?? run.id,
-        statuses,
+        context.statuses,
       ).use !== "available"
     )
       continue;
     // SQLite slices Unicode code points, keeping disk reads bounded even for a megabyte reply.
     const body = row.type === "input" ? "json_extract(data,'$.text')" : "text";
-    const raw = store.db
-      .prepare(
-        `SELECT length(${body}) AS characters,substr(${body},1,2000) AS head,substr(${body},-4000) AS tail FROM ${row.type === "input" ? "inputs" : "visible_work_items"} WHERE run_id=? AND id=?`,
-      )
-      .get(row.runId, row.id) as
-      { characters: number; head: string; tail: string } | undefined;
+    const raw =
+      row.acceptedText !== null
+        ? {
+            characters: Array.from(row.acceptedText).length,
+            head: row.acceptedText,
+            tail: row.acceptedText,
+          }
+        : (store.db
+            .prepare(
+              `SELECT length(${body}) AS characters,substr(${body},1,2000) AS head,substr(${body},-4000) AS tail FROM ${row.type === "input" ? "inputs" : "visible_work_items"} WHERE run_id=? AND id=?`,
+            )
+            .get(row.runId, row.id) as
+            { characters: number; head: string; tail: string } | undefined);
     if (!raw) continue;
     // Leave intermediate tool narration in the transcript. Do not carry it as an answer to a different CLI.
     if (
       row.type === "item" &&
+      row.acceptedText === null &&
       isProcessCommentary(
         raw.characters > 2000 ? raw.head + "\n" + raw.tail : raw.head,
       ) &&
@@ -191,8 +237,24 @@ export function collectConversationContext(
         .get(row.runId, row.id)
     )
       continue;
+    const role = row.expertRole ? JSON.parse(row.expertRole) : undefined;
     messages.push({
-      ...row,
+      runId: row.runId,
+      runOrder: row.runOrder,
+      type: row.type,
+      id: row.id,
+      at: row.at,
+      order: row.order,
+      role: row.role,
+      status: row.status,
+      ...(role && {
+        expert: {
+          id: role.id,
+          name: roleDisplayName(role),
+          publishedOnly: true,
+          truncated: !!row.truncated,
+        },
+      }),
       toolId: row.toolId ?? nativeThreadTool(row.threadId),
       historicalScope:
         row.projectId !== run.projectId ||
@@ -232,9 +294,9 @@ export function protectedConversationSources(messages: MessageSource[]) {
   for (const i of users) {
     selected.add(messages[i]);
     const next = messages.findIndex((m, n) => n > i && m.role === "user");
-    const lastAnswer = messages
-      .slice(i + 1, next < 0 ? undefined : next)
-      .findLast((m) => m.role === "assistant");
+    const replies = messages.slice(i + 1, next < 0 ? undefined : next);
+    const lastAnswer = replies.findLast((m) => m.role === "assistant");
+    for (const reply of replies) if (reply.expert) selected.add(reply);
     if (lastAnswer) selected.add(lastAnswer);
   }
   if (!users.length && messages.length) selected.add(messages.at(-1)!);
@@ -259,13 +321,15 @@ export function conversationExcerpt(
     head.slice(0, headSize).join("") +
     (complete ? "" : "\n[中间内容省略；按出处读取原文]\n") +
     (tailSize ? tail.slice(-tailSize).join("") : "");
-  const { runId, type, id, role, toolId, at, status, historicalScope } = source;
+  const { runId, type, id, role, toolId, expert, at, status, historicalScope } =
+    source;
   return {
     runId,
     type,
     id,
     role,
     toolId,
+    ...(expert && { expert }),
     at,
     status,
     historicalScope,

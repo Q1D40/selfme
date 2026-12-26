@@ -8,7 +8,7 @@ import {
   hasNewConversationOutcome,
   type ConversationCompletion,
 } from "../../contracts/src/conversation-completion.ts";
-import { isSelfMeBridge } from "../../contracts/src/tool-identity.ts";
+import { isInternalActivity } from "../../contracts/src/tool-identity.ts";
 import {
   inspectPublicReply,
   missingPublicReply,
@@ -85,6 +85,34 @@ const discussionNotesTable = `CREATE TABLE IF NOT EXISTS discussion_notes (
   discussed_at TEXT,
   outcome TEXT NOT NULL DEFAULT '{}'
 );`;
+const nonempty = (value: unknown) =>
+  typeof value === "string" && !!value.trim();
+
+// Inspect only returned content. Arguments, summaries and other native
+// metadata can be present even when the tool delivered nothing.
+function hasToolResult(text: unknown, details: unknown): boolean {
+  if (nonempty(text)) return true;
+  const result = JSON.parse(String(details))?.result;
+  const content = result?.content;
+  if ([result, content, result?.file?.content, result?.text].some(nonempty))
+    return true;
+  const structured = result?.structuredContent;
+  if (
+    structured &&
+    typeof structured === "object" &&
+    Object.keys(structured).length
+  )
+    return true;
+  if (Array.isArray(content))
+    for (const entry of content) {
+      if (nonempty(entry)) return true;
+      // ACP wraps MCP content blocks in { type: "content", content: ... }.
+      for (const block of [entry, entry?.content])
+        if ([block?.text, block?.data, block?.uri].some(nonempty)) return true;
+    }
+  return false;
+}
+
 function readRun(row: Row): Run {
   const run = JSON.parse(String(row.data)) as Run;
   if (run.summary) {
@@ -136,9 +164,20 @@ export class Store {
     this.db = new DatabaseSync(filename);
     registerSearchFunctions(this.db);
     this.db.function(
-      "selfme_internal_bridge",
+      "selfme_internal_activity",
       { deterministic: true },
-      (code) => Number(isSelfMeBridge("run_code", code)),
+      (details) => {
+        try {
+          return Number(isInternalActivity(JSON.parse(String(details))));
+        } catch {
+          return 0;
+        }
+      },
+    );
+    this.db.function(
+      "selfme_tool_result",
+      { deterministic: true },
+      (text, details) => Number(hasToolResult(text, details)),
     );
     this.db.function(
       "selfme_public_reply",
@@ -1673,6 +1712,29 @@ export class Store {
     return { text: "", internalOnly: false };
   }
 
+  // Native end_turn can contain only bookkeeping (including an empty
+  // tool envelope). A prior turn's successful action cannot fill that gap.
+  hasTurnOutput(runId: string, turnId: string): boolean {
+    return !!this.db
+      .prepare(
+        `SELECT 1 FROM items
+       WHERE run_id=? AND turn_id=? AND status='completed' AND (
+         (type='commandExecution' AND exit_code=0) OR
+         CASE WHEN json_valid(details) THEN
+           (type='fileChange' AND json_array_length(details,'$.changes')>0) OR
+           (type IN ('dynamicToolCall','mcpToolCall')
+             AND COALESCE(json_extract(details,'$.success'),1)=1
+             AND COALESCE(json_extract(details,'$.result.isError'),0)=0
+             AND COALESCE(json_extract(details,'$.isError'),0)=0
+             AND json_extract(details,'$.error') IS NULL
+             AND selfme_tool_result(text,details))
+         END)
+       UNION ALL SELECT 1 FROM events WHERE run_id=? AND kind='artifacts.presented'
+         AND json_extract(data,'$.turnId')=? LIMIT 1`,
+      )
+      .get(runId, turnId, runId, turnId);
+  }
+
   hasRepeatedMissingReplies(runId: string, turnId: string): boolean {
     // Read the recorded outcomes so an app restart does not reset the streak.
     const [latest, prior] = this.db
@@ -1703,8 +1765,8 @@ export class Store {
       .get(runId, prior.sequence, latest.sequence, missingPublicReply);
     return (
       !!priorFailure &&
-      this.finalReply(runId, prior.turnId).internalOnly &&
-      this.finalReply(runId, turnId).internalOnly
+      !this.finalReply(runId, prior.turnId).text.trim() &&
+      !this.finalReply(runId, turnId).text.trim()
     );
   }
 

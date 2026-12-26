@@ -9,19 +9,21 @@ import {
   type MemoryDreamView,
   type DreamEffect,
 } from "../../contracts/src/memory-dream.ts";
-import type {
-  ContextRef,
-  ContextRetirement,
-  ContextSource,
-  ContextUpdate,
+import {
+  availableContextRecord,
+  type ContextRef,
+  type ContextRetirement,
+  type ContextSource,
+  type ContextUpdate,
 } from "../../contracts/src/project-context.ts";
 import type { AgentToolId } from "../../contracts/src/ui-services.ts";
 import type { Store } from "./store.ts";
 import { ProjectContextService } from "./project-context.ts";
 import {
+  dreamSource,
   latestMemories,
+  memoryEvidenceTypes,
   memorySource,
-  memorySourcePolicy,
   memoryStatuses,
   sameMemorySource,
   memoryText,
@@ -178,9 +180,7 @@ export class MemoryDreamService {
   private prepare(projectId: string) {
     const state = this.store.projectContext(projectId),
       statuses = memoryStatuses(this.store, state);
-    const records = latestMemories(state).filter(
-      (r) => r.scope === "project" && statuses.get(r.id) === "current",
-    );
+    const records = this.memories(state, statuses);
     const rows = this.store.db
       .prepare(
         `WITH scoped AS (
@@ -192,51 +192,35 @@ export class MemoryDreamService {
       AND COALESCE(json_extract(c.data,'$.executionEpoch'),0)=COALESCE(json_extract(r.data,'$.executionEpoch'),0)
     ), sources AS (
       SELECT i.run_id AS runId,'input' AS type,i.id, i.rowid AS seq, json_extract(i.data,'$.createdAt') AS at FROM inputs i JOIN scoped s ON s.id=i.run_id WHERE json_extract(i.data,'$.delivery')='delivered'
+      AND COALESCE(json_array_length(i.data,'$.references'),0)=0 AND COALESCE(json_array_length(i.data,'$.sampleMaterials'),0)=0
       UNION ALL SELECT i.run_id,'item',i.id,i.rowid,i.created_at FROM items i JOIN scoped s ON s.id=i.run_id
-      WHERE i.status IN ('completed','failed','declined','interrupted') AND i.type IN ('commandExecution','fileChange','mcpToolCall','dynamicToolCall','webSearch','imageView','imageGeneration','localImageView')
-      AND CASE WHEN json_valid(i.details) THEN COALESCE(json_extract(i.details,'$.tool'),'') ELSE '' END NOT GLOB 'selfme_*'
-      AND CASE WHEN json_valid(i.details) THEN COALESCE(json_extract(i.details,'$.tool'),'') ELSE '' END NOT GLOB 'mcp__selfme__*'
+      WHERE i.status IN ('completed','failed','declined','interrupted') AND i.type IN (${Array.from(memoryEvidenceTypes, () => "?").join(",")})
+      AND selfme_internal_activity(i.details)=0
     ) SELECT runId,type,id FROM sources ORDER BY at DESC,seq DESC LIMIT ?`,
       )
-      .all(projectId, projectId, this.policy.maxSources) as unknown as Array<
-      Pick<DreamSource, "runId" | "type" | "id">
-    >;
+      .all(
+        projectId,
+        projectId,
+        ...memoryEvidenceTypes,
+        this.policy.maxSources,
+      ) as unknown as Array<Pick<DreamSource, "runId" | "type" | "id">>;
     const sources: DreamSource[] = [],
       seen = new Set<string>();
     let size = 0;
     const add = (
       pointer: Pick<DreamSource, "runId" | "type" | "id"> & { quote?: string },
-      recordSource = false,
     ) => {
-      const source = memorySource(this.store, {
-        ...pointer,
-        quote: pointer.quote ?? "source",
-      });
+      const source = dreamSource(this.store, state, pointer, statuses);
       if (!source?.complete || !source.text.trim()) return;
       const quote = pointer.quote ?? source.text.slice(0, 6000);
-      if (
-        !source.text.includes(quote) ||
-        memorySourcePolicy(
-          this.store,
-          state,
-          { ...pointer, quote },
-          "dream",
-          statuses,
-        ).use !== "available"
-      )
-        return;
+      if (!source.text.includes(quote)) return;
       const identity = hash([pointer.runId, pointer.type, pointer.id, quote]);
       if (
         seen.has(identity) ||
         size + quote.length > this.policy.maxCharacters ||
         sources.length >= this.policy.maxSources + 40
       )
-        return;
-      if (
-        recordSource &&
-        !records.some((r) => sameMemorySource(r.source, pointer))
-      )
-        return;
+        return source.hash;
       seen.add(identity);
       size += quote.length;
       sources.push({
@@ -246,16 +230,15 @@ export class MemoryDreamService {
         quote,
         hash: source.hash,
       });
+      return source.hash;
     };
-    for (const r of records.slice(-40)) add(r.source, true);
-    for (const row of rows) add(row);
+    for (const r of records.slice(-40)) add(r.source);
     // Only public source changes count as new material; this service's own writes cannot trigger another dream.
     const material = hash(
-      rows.map((row) => ({
-        ...row,
-        hash:
-          memorySource(this.store, { ...row, quote: "source" })?.hash ?? null,
-      })),
+      rows.flatMap((row) => {
+        const fingerprint = add(row);
+        return fingerprint ? [{ ...row, hash: fingerprint }] : [];
+      }),
     );
     const refs = records.map(({ id, version }) => ({ id, version }));
     return {
@@ -539,12 +522,28 @@ export class MemoryDreamService {
     return this.catalog(job, offset, limit);
   }
 
+  private memories(
+    state: ReturnType<Store["projectContext"]>,
+    statuses: ReturnType<typeof memoryStatuses>,
+  ) {
+    return latestMemories(state)
+      .filter(
+        (r) =>
+          r.scope === "project" &&
+          r.state === "active" &&
+          statuses.get(r.id) === "current",
+      )
+      .map((r) =>
+        availableContextRecord(r, (id) => this.store.isRunSourceDeleted(id))!,
+      );
+  }
+
   private catalog(job: DreamJob, offset: number, limit: number) {
     const state = this.store.projectContext(job.projectId),
       status = memoryStatuses(this.store, state);
-    const memories = latestMemories(state).filter(
-        (r) => r.scope === "project" && status.get(r.id) === "current",
-      ),
+    for (const source of job.sources)
+      this.validateSource(job, source, state, status);
+    const memories = this.memories(state, status),
       stopped = latestMemories(state).filter(
         (r) => r.scope === "project" && r.state === "retired",
       );
@@ -563,8 +562,6 @@ export class MemoryDreamService {
       stoppedMemories: stopped.slice(-30).map((r) => ({
         id: r.id,
         topic: r.topic,
-        body: r.body.slice(0, 600),
-        reason: r.retirement?.reason,
         cause: r.retirement?.cause,
       })),
       omittedStoppedMemories: Math.max(0, stopped.length - 30),
@@ -591,7 +588,6 @@ export class MemoryDreamService {
     );
     const sources = job.sources.map(({ runId, type, id, quote }) => {
       const excerpt = { runId, type, id, quote: quote.slice(0, sourceLimit) };
-      this.validateSource(job, excerpt);
       return excerpt;
     });
     const memoryLimit = Math.min(
@@ -644,11 +640,13 @@ export class MemoryDreamService {
   private validateSource(
     job: DreamJob,
     source: DreamSource | DreamReport["lessons"][number]["sources"][number],
+    state = this.store.projectContext(job.projectId),
+    statuses?: ReturnType<typeof memoryStatuses>,
   ) {
     const permitted = job.sources.find(
       (s) => sameMemorySource(s, source) && s.quote.includes(source.quote),
     );
-    const actual = memorySource(this.store, source);
+    const actual = dreamSource(this.store, state, source, statuses);
     if (
       !permitted ||
       !actual?.complete ||
@@ -656,15 +654,6 @@ export class MemoryDreamService {
       !actual.text.includes(source.quote)
     )
       throw Error("材料已变化或不属于本次整理。");
-    if (
-      memorySourcePolicy(
-        this.store,
-        this.store.projectContext(job.projectId),
-        source,
-        "dream",
-      ).use !== "available"
-    )
-      throw Error("旧记忆已遗忘或被替代，不能重新带入。");
     return { ...source, hash: actual.hash };
   }
   stage(
@@ -780,20 +769,7 @@ export class MemoryDreamService {
       });
     const personalCount = this.personal.consolidate(
       job,
-      this.stagedPreferences?.filter(({ text, inputIds }) =>
-        inputIds.every((id) => {
-          const source = job.sources.find(
-            (s) => s.type === "input" && s.id === id && s.quote.includes(text),
-          );
-          if (!source) return false;
-          try {
-            this.validateSource(job, source);
-            return true;
-          } catch {
-            return false;
-          }
-        }),
-      ),
+      this.stagedPreferences,
     );
     if (personalCount) job.personalCount = personalCount;
     job.effects = effects;
@@ -813,9 +789,7 @@ export class MemoryDreamService {
   private plan(job: DreamJob, report: DreamReport) {
     const state = this.store.projectContext(job.projectId),
       statuses = memoryStatuses(this.store, state),
-      records = latestMemories(state).filter(
-        (r) => r.scope === "project" && statuses.get(r.id) === "current",
-      );
+      records = this.memories(state, statuses);
     const updates: Array<ContextUpdate & { evidence: DreamSource[] }> = [],
       retirements: ContextRetirement[] = [],
       effects: DreamEffect[] = [],
@@ -868,21 +842,14 @@ export class MemoryDreamService {
         )
       )
         throw Error("这项内容被用户明确遗忘，后台不能恢复。");
-      const evidence = lesson.sources.map((s) => this.validateSource(job, s));
+      const evidence = lesson.sources.map((s) =>
+        this.validateSource(job, s, state, statuses),
+      );
       if (
         !evidence.some(
           (s) =>
             s.type === "item" &&
-            [
-              "commandExecution",
-              "fileChange",
-              "mcpToolCall",
-              "dynamicToolCall",
-              "webSearch",
-              "imageView",
-              "imageGeneration",
-              "localImageView",
-            ].includes(this.store.item(s.runId, s.id).type),
+            memoryEvidenceTypes.has(this.store.item(s.runId, s.id).type),
         )
       )
         throw Error("自动经验必须有实际活动依据。");
@@ -930,7 +897,7 @@ export class MemoryDreamService {
       )
         throw Error("重复记忆尚不能无损合并。");
       targets.add(duplicate.id);
-      this.validateSource(job, keep.source);
+      this.validateSource(job, keep.source, state, statuses);
       retirements.push({
         targetId: duplicate.id,
         targetVersion: duplicate.version,
@@ -943,20 +910,13 @@ export class MemoryDreamService {
       const r = find(forget.target);
       if (!["experience", "proposal"].includes(r.kind) || targets.has(r.id))
         throw Error("后台遗忘不改变用户决定或未决问题。");
-      const evidence = forget.sources.map((s) => this.validateSource(job, s));
+      const evidence = forget.sources.map((s) =>
+        this.validateSource(job, s, state, statuses),
+      );
       const fresh = evidence.find(
         (s) =>
           s.type === "item" &&
-          [
-            "commandExecution",
-            "fileChange",
-            "mcpToolCall",
-            "dynamicToolCall",
-            "webSearch",
-            "imageView",
-            "imageGeneration",
-            "localImageView",
-          ].includes(this.store.item(s.runId, s.id).type) &&
+          memoryEvidenceTypes.has(this.store.item(s.runId, s.id).type) &&
           r.sourceBoundary &&
           memorySource(this.store, s)!.sequence > r.sourceBoundary.item,
       );

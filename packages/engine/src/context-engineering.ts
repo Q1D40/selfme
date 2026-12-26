@@ -9,6 +9,7 @@ import {
 import type {
   ContextBundle,
   ContextRef,
+  ContextSource,
 } from "../../contracts/src/project-context.ts";
 import {
   composerReferenceContext,
@@ -24,6 +25,7 @@ import {
   conversationExcerpt,
   conversationSourceKey,
   protectedConversationSources,
+  publishedRepliesSQL,
   type ConversationCursor,
   type ConversationMessage,
 } from "./conversation-context.ts";
@@ -32,6 +34,8 @@ import {
   isMemoryMaintenanceActivity,
   memorySourcePolicy,
   memoryStatuses,
+  readableMemoryHistory,
+  sameMemorySource,
 } from "./project-memory.ts";
 
 // A quote captures what the sender selected. It neither changes the workspace nor grants a capability.
@@ -71,14 +75,31 @@ const object = (v: unknown): Record<string, unknown> =>
     ? (v as Record<string, unknown>)
     : {};
 const terminal = new Set(["completed", "failed", "declined", "interrupted"]);
+// A worker's directed instruction also has a local input row. Until the
+// mailbox delivery is confirmed it must not surface through input replay,
+// bypass mailbox paging, or cause the runtime to manufacture a receipt.
+const directedInputSQL = `NOT EXISTS (
+  SELECT 1 FROM agent_messages m
+  WHERE m.id=i.id || ':' || s.agentId AND (
+    m.root_run_id<>s.rootId OR json_extract(m.data,'$.to') IS NOT s.agentId OR
+    json_extract(m.data,'$.key') IS NOT i.id OR json_extract(m.data,'$.from') IS NOT 'user' OR
+    COALESCE(json_extract(m.data,'$.sourceRunId'),i.run_id)<>i.run_id OR
+    json_extract(m.data,'$.text') IS NOT json_extract(i.data,'$.text') OR
+    COALESCE(json_extract(m.data,'$.state'),'') NOT IN ('delivered','acknowledged') OR
+    json_extract(i.data,'$.delivery') IS NOT 'delivered'
+  )
+)`;
 type Source = ContextSourcePointer & {
   text: string;
   turnId?: string;
   publicText?: string;
+  publishedOnly?: true;
+  publishedTruncated?: boolean;
   at: string;
   kind: string;
   status: string;
 };
+type Pointer = Pick<ContextSourcePointer, "runId" | "type" | "id">;
 interface NativeContext {
   boot: string;
   generation: number;
@@ -287,25 +308,98 @@ export class ContextEngineeringService {
     } else return;
     this.store.putPreference(this.nativeKey(run, threadId), state);
   }
-  private source(
-    run: Run,
-    pointer: Pick<ContextSourcePointer, "runId" | "type" | "id">,
-  ): Source | null {
+  private assertScope(run: Run) {
+    const conversation = this.store.conversation(run.conversationId ?? run.id);
+    if (conversation.deletedAt) throw Error("来源对话已删除。");
+    if (
+      (conversation.scopeId ?? conversation.projectId) !== run.projectId ||
+      (conversation.executionEpoch ?? 0) !== (run.executionEpoch ?? 0)
+    )
+      throw Error("工作作用域已变化，不能继续读取旧来源。");
+  }
+  private visibleWorkerInputs(run: Run, id?: string) {
+    if (!run.agent) return null;
+    const rows = this.store.db
+      .prepare(
+        `SELECT i.id FROM inputs i JOIN
+        (SELECT ? AS agentId, ? AS rootId) s
+        WHERE i.run_id=? ${id ? "AND i.id=?" : ""} AND ${directedInputSQL}`,
+      )
+      .all(run.agent.id, run.agent.rootRunId, run.id, ...(id ? [id] : []));
+    return new Set(rows.map((row) => String(row.id)));
+  }
+  /** The explicit history index can show stopped sources as history. Automatic
+   * frames and current state tools may only replay available inputs. */
+  currentInputs(run: Run) {
+    this.assertScope(run);
+    const all = this.store.inputs(run.id),
+      visible = this.visibleWorkerInputs(run),
+      state = this.store.projectContext(run.projectId),
+      statuses = memoryStatuses(this.store, state);
+    const inputs = all.filter(
+      (input) =>
+        (!visible || visible.has(input.id)) &&
+        (input.delivery === "delivered" ||
+          (input.delivery === "queued" &&
+            (!input.runningMessageState ||
+              input.runningMessageState === "adjustment-waiting"))) &&
+        memorySourcePolicy(
+          this.store,
+          state,
+          { runId: run.id, type: "input", id: input.id },
+          run.conversationId ?? run.id,
+          statuses,
+        ).use === "available",
+    );
+    // An answer to an earlier public question can start a new run. The
+    // initial input then has kind=answer while still supplying run.goal.
+    const goalInput =
+      all.find((input) => input.kind === "goal") ??
+      all.find((input) => input.kind === "answer" && input.revision === 1);
+    return {
+      inputs,
+      goal: goalInput && !inputs.includes(goalInput) ? "" : run.goal,
+    };
+  }
+  private source(run: Run, pointer: Pointer): Source | null {
     try {
       const other = this.store.run(pointer.runId);
       if (
+        other.localDiscussion ||
         other.projectId !== run.projectId ||
         (other.conversationId ?? other.id) !== (run.conversationId ?? run.id) ||
         (other.executionEpoch ?? 0) !== (run.executionEpoch ?? 0) ||
-        (run.agent ? other.id !== run.id : !!other.agent)
+        (run.agent && other.id !== run.id)
       )
         return null;
+      if (!run.agent && other.agent) {
+        if (pointer.type !== "item") return null;
+        const reply = this.store.db
+          .prepare(
+            `WITH scoped AS (SELECT ? AS id), ${publishedRepliesSQL}
+           SELECT text,at,truncated FROM published WHERE runId=? AND id=?`,
+          )
+          .get(other.agent.rootRunId, pointer.runId, pointer.id);
+        if (!reply) return null;
+        const text = String(reply.text);
+        return {
+          ...pointer,
+          text,
+          at: String(reply.at),
+          hash: hash([text, "published"]),
+          kind: "agentMessage",
+          publishedOnly: true,
+          publishedTruncated: !!reply.truncated,
+          status: "completed",
+        };
+      }
       if (pointer.type === "input") {
         const input = this.store.input(pointer.id);
         if (
           !input ||
           input.runId !== other.id ||
-          input.delivery !== "delivered"
+          input.delivery !== "delivered" ||
+          this.visibleWorkerInputs(other, input.id)?.has(input.id) === false
         )
           return null;
         return {
@@ -332,12 +426,21 @@ export class ContextEngineeringService {
       if (isMemoryMaintenanceActivity(details)) return null;
       if (
         !terminal.has(item.status) ||
-        ["reasoning", "userMessage", "contextCompaction"].includes(item.type)
+        [
+          "reasoning",
+          "userMessage",
+          "contextCompaction",
+          "discussionReply",
+        ].includes(item.type) ||
+        (item.type === "agentMessage" && !item.text.trim())
       )
         return null;
-      const text = [item.text, item.command ?? "", item.details]
-        .filter(Boolean)
-        .join("\n");
+      const text =
+        item.type === "agentMessage"
+          ? item.text
+          : [item.text, item.command ?? "", item.details]
+              .filter(Boolean)
+              .join("\n");
       return {
         ...pointer,
         hash: hash([text, item.status]),
@@ -376,19 +479,20 @@ export class ContextEngineeringService {
     for (const term of terms)
       parameters.push("%" + term.replace(/[\\%_]/g, "\\$&") + "%");
     const cte = `WITH scoped AS (
-      SELECT id FROM runs WHERE project_id=? AND COALESCE(json_extract(data,'$.conversationId'),id)=? AND COALESCE(json_extract(data,'$.executionEpoch'),0)=?
+      SELECT id,json_extract(data,'$.agent.id') AS agentId,json_extract(data,'$.agent.rootRunId') AS rootId
+      FROM runs WHERE project_id=? AND COALESCE(json_extract(data,'$.conversationId'),id)=? AND COALESCE(json_extract(data,'$.executionEpoch'),0)=?
       AND ${run.agent ? "id=?" : "json_extract(data,'$.agent') IS NULL AND json_extract(data,'$.localDiscussion') IS NULL"}
-    ), sources AS (
+    ), ${publishedRepliesSQL}, sources AS (
       SELECT i.run_id AS runId,'input' AS type,i.id AS id,json_extract(i.data,'$.createdAt') AS at,${terms.length ? "json_extract(i.data,'$.text')" : "''"} AS body
       FROM inputs i JOIN scoped s ON s.id=i.run_id WHERE json_extract(i.data,'$.delivery')='delivered'
+        ${run.agent ? "AND " + directedInputSQL : ""}
       UNION ALL
-      SELECT i.run_id,'item',i.id,i.created_at,${terms.length ? "i.text || char(10) || COALESCE(i.command,'') || char(10) || i.details" : "''"}
+      SELECT i.run_id,'item',i.id,i.created_at,${terms.length ? "CASE WHEN i.type='agentMessage' THEN i.text ELSE i.text || char(10) || COALESCE(i.command,'') || char(10) || i.details END" : "''"}
       FROM visible_work_items i JOIN scoped s ON s.id=i.run_id WHERE i.status IN ('completed','failed','declined','interrupted') AND i.type NOT IN ('reasoning','userMessage','contextCompaction','discussionReply') AND length(i.text || COALESCE(i.command,'') || i.details)>0
       AND (i.type!='agentMessage' OR length(trim(i.text,char(9,10,13,32)))>0)
-      AND CASE WHEN json_valid(i.details) THEN COALESCE(json_extract(i.details,'$.tool'),'') ELSE '' END NOT GLOB 'selfme_*'
-      AND CASE WHEN json_valid(i.details) THEN COALESCE(json_extract(i.details,'$.tool'),'') ELSE '' END NOT GLOB 'mcp__selfme__*'
-      AND CASE WHEN json_valid(i.details) THEN CASE WHEN json_extract(i.details,'$.tool')='run_code'
-        THEN selfme_internal_bridge(json_extract(i.details,'$.arguments.code')) ELSE 0 END ELSE 0 END=0
+      AND selfme_internal_activity(i.details)=0
+      UNION ALL
+      SELECT runId,'item',id,at,${terms.length ? "text" : "''"} FROM published
     )`;
     const total = Number(
       (
@@ -400,7 +504,7 @@ export class ContextEngineeringService {
     const rows = this.store.db
       .prepare(
         cte +
-          ` SELECT runId,type,id FROM sources ${match} ORDER BY at DESC,type DESC,id DESC LIMIT ? OFFSET ?`,
+          ` SELECT runId,type,id FROM sources ${match} ORDER BY at DESC,type DESC,id DESC,runId DESC LIMIT ? OFFSET ?`,
       )
       .all(...parameters, limit, offset) as unknown as Pick<
       ContextSourcePointer,
@@ -481,13 +585,14 @@ export class ContextEngineeringService {
   }
   history(runId: string, request: unknown) {
     const query = contextHistorySchema.parse(request),
-      run = this.store.run(runId),
-      { total, sources: rows } = this.sourcePage(
-        run,
-        query.limit,
-        query.offset,
-        query.query,
-      );
+      run = this.store.run(runId);
+    this.assertScope(run);
+    const { total, sources: rows } = this.sourcePage(
+      run,
+      query.limit,
+      query.offset,
+      query.query,
+    );
     const memoryState = this.store.projectContext(run.projectId),
       statuses = memoryStatuses(this.store, memoryState);
     return {
@@ -511,9 +616,93 @@ export class ContextEngineeringService {
       readWith: "selfme_context_source",
     };
   }
-  maintenance(runId: string) {
+  readSource(
+    runId: string,
+    query: Pointer & { offset: number; limit: number },
+    delegated: () => ContextSource[] = () => [],
+  ) {
     const run = this.store.run(runId),
-      sources = this.sources(run),
+      origin = this.store.run(query.runId);
+    if (origin.projectId !== run.projectId) throw Error("来源不属于当前项目。");
+    this.assertScope(run);
+    this.assertScope(origin);
+    const state = this.store.projectContext(run.projectId),
+      statuses = memoryStatuses(this.store, state),
+      conversationId = run.conversationId ?? run.id;
+    const policy = (source: Pointer & { quote?: string }) =>
+      memorySourcePolicy(this.store, state, source, conversationId, statuses);
+    let memory = policy(query);
+    const local = this.source(run, query);
+    let text = local?.text;
+    if (!local) {
+      // A shared citation grants its verified quote only. Do not expand a
+      // project decision, attachment or delegation into the sender's full input.
+      const withinTeam =
+        conversationId === (origin.conversationId ?? origin.id) &&
+        !!(run.agent || origin.agent);
+      const shared = withinTeam
+        ? delegated()
+        : !origin.agent && !this.store.project(run.projectId).internal
+          ? latestMemories(state)
+              .filter(
+                (record) =>
+                  record.scope === "project" &&
+                  statuses.get(record.id) === "current",
+              )
+              .flatMap((record) => [record.source, ...(record.evidence ?? [])])
+          : [];
+      const allowed = shared.filter(
+        (source) =>
+          sameMemorySource(source, query) && policy(source).use === "available",
+      );
+      if (allowed.length && this.source(origin, query)) {
+        // Both providers verify each excerpt against the original. The same
+        // input can also contain an unrelated, withdrawn clause.
+        memory = policy(allowed[0]);
+        text = [...new Set(allowed.map((source) => source.quote))].join(
+          "\n…\n",
+        );
+      }
+    }
+    if (!text) throw Error("来源不在当前可读取的对话、项目或委派范围内。");
+    let end = Math.min(text.length, query.offset + query.limit);
+    if (
+      end < text.length &&
+      /[\ud800-\udbff]/.test(text[end - 1]) &&
+      /[\udc00-\udfff]/.test(text[end])
+    )
+      end += query.limit === 1 ? 1 : -1;
+    const references =
+      local && query.type === "input" && memory.use === "available"
+        ? this.store
+            .input(query.id)
+            ?.references?.filter(
+              (mark) => mark.end > query.offset && mark.start < end,
+            )
+        : undefined;
+    return {
+      ...query,
+      memory,
+      ...referenceFields(references),
+      conversationId: origin.conversationId ?? origin.id,
+      ...(local?.publishedOnly && {
+        publishedOnly: true,
+        publishedTruncated: local.publishedTruncated,
+      }),
+      ...(!local && {
+        excerpt: true,
+        notice: "只包含已共享的原文摘录，分页位置相对摘录。",
+      }),
+      text: text.slice(query.offset, end),
+      totalLength: text.length,
+      hasMore: end < text.length,
+      nextOffset: end < text.length ? end : null,
+    };
+  }
+  maintenance(runId: string) {
+    const run = this.store.run(runId);
+    this.assertScope(run);
+    const sources = this.sources(run),
       prior = this.validCheckpoint(run, sources);
     const state = this.maintenanceState(run, sources, prior);
     if (!state.requested) return state;
@@ -816,9 +1005,14 @@ export class ContextEngineeringService {
           r.conversationId === (run.conversationId ?? run.id)) &&
         (r.version > 1 || memoryStatus.get(r.id) !== "current"),
     );
+    const visibleChanges = memoryChanges.filter(
+      (r) =>
+        memoryStatus.get(r.id) === "current" ||
+        readableMemoryHistory(this.store, memoryState, r),
+    );
     data.projectMemory = {
       revision: memoryState.revision,
-      changes: memoryChanges.slice(-20).map((r) => {
+      changes: visibleChanges.slice(-20).map((r) => {
         const status = memoryStatus.get(r.id);
         const sourceRemoved =
           status !== "current" && this.store.isRunSourceDeleted(r.source.runId);
@@ -832,13 +1026,14 @@ export class ContextEngineeringService {
             : (r.retirement?.reason ?? "已更新，请按当前有效记录使用。"),
         };
       }),
-      omittedChanges: Math.max(0, memoryChanges.length - 20),
+      omittedChanges: Math.max(0, visibleChanges.length - 20),
       readWith: "selfme_context_read",
       history: true,
       notice:
         "已停用或被取代的内容只作历史，不从旧摘要、助手陈述或旧原话恢复。经验需要核对适用条件；记忆不授予新操作权限。",
     };
-    const allInputs = this.store.inputs(runId);
+    const { inputs: allInputs, goal } = this.currentInputs(run);
+    if (data.goal === run.goal) data.goal = goal;
     const required = allInputs.filter(
       (i) => i.delivery === "queued" || i.id === allInputs.at(-1)?.id,
     );
@@ -1041,18 +1236,6 @@ export class ContextEngineeringService {
       .slice(-30)
       .filter((i) => !required.includes(i))
       .reverse()) {
-      if (
-        memorySourcePolicy(
-          this.store,
-          memoryState,
-          { runId, type: "input", id: input.id },
-          run.conversationId ?? run.id,
-          memoryStatus,
-        ).use !== "available"
-      ) {
-        omitted.push("historicalOnlyInput:" + input.id);
-        continue;
-      }
       if (!full && native.inputs.includes(input.id)) continue;
       (data.userInputs as unknown[]).unshift(toInput(input));
       if (!fits()) {

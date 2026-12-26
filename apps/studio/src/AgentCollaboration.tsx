@@ -6,6 +6,10 @@ import type {
   HarnessAgent,
   Snapshot,
 } from "../../../packages/contracts/src/contracts.ts";
+import {
+  publishedExpertReply,
+  collaborationProgress,
+} from "../../../packages/contracts/src/collaboration.ts";
 import { RoleTool } from "./ConversationExperts.tsx";
 import { modelLabelForId } from "./role-models.ts";
 import { DesignIcon } from "./DesignIcon.tsx";
@@ -21,29 +25,24 @@ import {
 } from "./ApprovalRequests.tsx";
 import { questionBindings } from "./activity-bindings.ts";
 import type { SourceLocation, SourceReference } from "./source-navigation.ts";
-import { useT } from "./localization.tsx";
+import { useLocale, useT } from "./localization.tsx";
 import { agentToolName } from "../../../packages/contracts/src/ui-services.ts";
 import {
   roleDisplayName,
   type AgentRole,
 } from "../../../packages/contracts/src/agent-roles.ts";
 
-const settled = (a: HarnessAgent) =>
-  ["completed", "failed", "blocked", "stale", "cancelled"].includes(a.status);
-const labels: Record<HarnessAgent["status"], string> = {
-  proposed: "准备安排",
-  queued: "等待安排",
-  running: "进行中",
-  waiting: "等待协作结果",
-  awaiting_input: "等待回答",
-  paused: "已暂停",
-  uncertain: "待核对现场",
-  completed: "已完成",
-  failed: "发现问题",
-  blocked: "暂时受阻",
-  stale: "依据已更新",
-  cancelled: "未执行",
-};
+import {
+  collaborationOverview,
+  collaborationLabel,
+  taskExchange,
+  proposedChanges,
+  outcomeLabel,
+  publishedOnly,
+  settled,
+  needsReview,
+} from "./collaboration-review.ts";
+import { CollaborationDetails } from "./CollaborationDetails.tsx";
 
 export function AgentCollaboration({
   owner,
@@ -70,6 +69,7 @@ export function AgentCollaboration({
   sourceTarget?: SourceLocation | null;
   onSource?: (source: SourceReference) => void;
 }) {
+  const en = useLocale() === "en";
   const tr = useT(),
     [editing, setEditing] = useState<string | null>(null),
     [text, setText] = useState(""),
@@ -77,26 +77,42 @@ export function AgentCollaboration({
     [error, setError] = useState("");
   const view = owner.collaboration;
   if (!view) return null;
-  const participantName = (agent?: HarnessAgent) =>
-    agent?.role
-      ? roleDisplayName(agent.role, tr, experts)
-      : tr(agent?.title ?? "默认助手");
-  const tasks = view.agents.filter((a) => a.relation !== "root");
-  const current = executions.filter((r) =>
-    tasks.some((a) => a.executionRunId === r.id),
-  );
-  const active = tasks.filter((a) => !settled(a));
-  const finished = tasks.filter((a) => a.status === "completed").length;
-  const running = active.filter((a) => {
-    const r = current.find((r) => r.id === a.executionRunId);
-    return (
-      a.status === "running" &&
-      !r?.waitingForRunId &&
-      !r?.prompts.some((p) => p.blocking !== false)
-    );
-  }).length;
+  const byId = new Map(view.agents.map((a) => [a.id, a]));
+  const coordinator = byId.get(view.rootAgentId)?.role ?? owner.role;
+  const participantName = (a?: HarnessAgent) => {
+    if (!a || a.id === view.rootAgentId)
+      return coordinator ? roleDisplayName(coordinator, tr, experts) : "SelfMe";
+    return a.role ? roleDisplayName(a.role, tr, experts) : a.title;
+  };
+  const person = (id: string) => participantName(byId.get(id));
+  const overview = collaborationOverview(view, owner.expertTeam);
+  const {
+    tasks,
+    active,
+    experts: members,
+    absent,
+    messages,
+    disputes,
+    issues,
+    nestedIssues,
+  } = overview;
+  const warning =
+    issues.length || nestedIssues.length || disputes.length || absent.length;
+  const origin =
+    members.size === 1
+      ? tr("1 位专家")
+      : members.size
+        ? tr("{0} 位专家", members.size)
+        : tasks.some((t) => t.role)
+          ? tr("专家协作")
+          : person(view.rootAgentId);
+  const byRun = new Map(tasks.map((a) => [a.executionRunId, a]));
+  const current = executions.filter((r) => byRun.has(r.id));
+  const runs = new Map(current.map((r) => [r.id, r]));
+  const progress = view.progress ?? collaborationProgress(view, current, owner);
+  const running = progress.working;
   const requests = current.map((run) => {
-    const task = tasks.find((agent) => agent.executionRunId === run.id)!;
+    const task = byRun.get(run.id)!;
     const questions = questionBindings([run]).filter(
       (q) => q.question.status === "open",
     );
@@ -115,21 +131,17 @@ export function AgentCollaboration({
     ({ questions, prompts }) =>
       questions.length || prompts.some((p) => p.blocking !== false),
   );
-  const label = view.paused
-    ? tr("协作已暂停 · {0} 项工作", tasks.length)
-    : approvalCount
-      ? running
-        ? tr("{0} 项待你确认 · 另有 {1} 项工作进行中", approvalCount, running)
-        : tr("{0} 项待你确认", approvalCount)
-      : needsUser
-        ? tr("协作进展 · 等待你的处理")
-        : view.progress?.completing
-          ? tr("正在补交协作结果")
-          : running
-            ? tr("{0} 项工作进行中", running)
-            : active.length
-              ? tr("协作进展 · {0} 项工作", tasks.length)
-              : tr("协作结果 · {0}/{1} 项完成", finished, tasks.length);
+  const label = collaborationLabel(
+    overview,
+    {
+      paused: view.paused,
+      approvalCount,
+      needsUser,
+      completing: progress.completing,
+      running,
+    },
+    tr,
+  );
   const command = async (c: RendererCommand) => {
     setPending(true);
     setError("");
@@ -167,12 +179,16 @@ export function AgentCollaboration({
   );
   if (coordinatorApproval) approvalSources.unshift(coordinatorApproval);
   return (
-    <section className="agent-collaboration" data-collaboration-run={owner.id}>
+    <section
+      className="agent-collaboration collaboration-review"
+      data-review={!!warning && !active.length}
+      data-collaboration-run={owner.id}
+    >
       <ActivityDisclosure
         storageKey={`${owner.id}/collaboration`}
         className="activity-disclosure agent-collaboration-disclosure"
         label={label}
-        origin={tasks.some((task) => task.role) ? tr("专家协作") : "SelfMe"}
+        origin={origin}
         spinner={!!running && !view.paused}
         revealRequest={
           current.some((r) => r.id === sourceTarget?.runId)
@@ -182,9 +198,17 @@ export function AgentCollaboration({
       >
         {() => (
           <div className="agent-task-list">
+            {absent.length > 0 && !active.length && (
+              <div className="review-absent">
+                {absent
+                  .map((role) => roleDisplayName(role, tr, experts))
+                  .join(en ? ", " : "、")}
+                {" · " + tr("未收到分工")}
+              </div>
+            )}
             {tasks.map((a) => {
-              const run = current.find((r) => r.id === a.executionRunId),
-                parent = view.agents.find((p) => p.id === a.parentId);
+              const run = runs.get(a.executionRunId),
+                parent = a.parentId ? byId.get(a.parentId) : undefined;
               const reported = run?.configuration?.reportedModel;
               const reportedLabel =
                 reported && run?.configuration
@@ -193,60 +217,156 @@ export function AgentCollaboration({
                       reported,
                     )
                   : undefined;
+              const tool =
+                run?.configuration?.tool ??
+                run?.toolId ??
+                (a.attempts.length ? a.role?.toolId : undefined);
+              const actual =
+                a.result && a.result.agentId !== a.id
+                  ? byId.get(a.result.agentId)
+                  : undefined;
+              const delivered =
+                actual &&
+                a.status === "completed" &&
+                actual.status === "completed" &&
+                a.result?.outcome === "succeeded";
+              const changes = proposedChanges(a, run);
+              const candidate =
+                changes.size === 1 ? changes.values().next().value : undefined;
+              const ownReceipts = actual ? [] : (a.result?.evidence ?? []);
+              const exchange = taskExchange(a.id, messages);
+              const point = disputes
+                .filter(
+                  (m) =>
+                    m.from === a.id ||
+                    (m.from === view.rootAgentId &&
+                      m.responseTo?.agentId === a.id),
+                )
+                .at(-1);
+              const lastDecision = exchange
+                .filter(
+                  (m) =>
+                    m.from === a.id &&
+                    !publishedOnly(m) &&
+                    m.responseTo?.adoption,
+                )
+                .at(-1);
+              // Published replies already have a signed message in the conversation.
+              const reason =
+                delivered || publishedExpertReply(a)
+                  ? undefined
+                  : a.reason && a.reason !== a.result?.summary
+                    ? tr(a.reason)
+                    : a.result?.summary;
               const ownMessages = view.messages.filter(
                 (m) =>
                   m.to === a.id && m.from === "user" && m.state !== "cancelled",
               );
               const latest = ownMessages.at(-1);
               const waiting = a.dependsOn
-                .map((id) => view.agents.find((b) => b.id === id))
+                .map((id) => byId.get(id))
                 .filter(
                   (b): b is HarnessAgent => !!b && b.status !== "completed",
                 );
+              const showDetails =
+                run ||
+                ownReceipts.length ||
+                exchange.length ||
+                a.workspace ||
+                a.outputFiles?.length ||
+                a.result?.assessments?.some((item) =>
+                  item.limitations.trim(),
+                ) ||
+                (a.dependsOn.length &&
+                  (settled(a) || a.dependsOn.length > waiting.length));
+              const pendingDelivery = ownMessages.filter(
+                (m) => m.state === "queued",
+              ).length;
+              const receipt = pendingDelivery
+                ? settled(a)
+                  ? tr("{0} 条补充未送达", pendingDelivery)
+                  : tr("{0} 条补充等待送达", pendingDelivery)
+                : latest?.state === "acknowledged"
+                  ? tr("补充已读")
+                  : latest?.state === "delivered"
+                    ? tr("补充已送达")
+                    : undefined;
+              const resume = a.status === "paused" || a.status === "uncertain";
+              const resumeOwnerFirst =
+                view.paused || !["running", "starting"].includes(owner.status);
+              const controlLabel = resume
+                ? tr("接续这项工作")
+                : tr("暂停这项工作");
               const blockedPrompt = run?.prompts.find(
                 (p) => p.blocking !== false,
               );
               const meta =
                 run?.status === "pausing"
                   ? tr("正在暂停")
-                  : blockedPrompt
-                    ? tr(
-                        blockedPrompt.kind === "input"
-                          ? "等待回答"
-                          : "等待许可",
-                      )
-                    : run?.waitingForRunId
-                      ? tr("等待共享工作区")
-                      : a.status === "queued" && waiting.length
-                        ? tr("等待前置工作")
-                        : a.completionRetry && a.status === "running"
-                          ? tr("正在补交已有结果。")
-                          : tr(labels[a.status]);
-              const statusIcon =
-                a.status === "completed"
-                  ? "check-circle"
-                  : ["failed", "blocked", "uncertain"].includes(a.status)
-                    ? "alert-circle"
-                    : a.status === "paused"
-                      ? "pause"
-                      : "branch";
+                  : run?.question
+                    ? tr("等待回答")
+                    : blockedPrompt
+                      ? tr(
+                          blockedPrompt.kind === "input"
+                            ? "等待回答"
+                            : "等待许可",
+                        )
+                      : run?.waitingForRunId
+                        ? tr("等待共享工作区")
+                        : a.status === "queued" && waiting.length
+                          ? tr("等待前置工作")
+                          : a.completionRetry && a.status === "running"
+                            ? tr("正在补交已有结果。")
+                            : outcomeLabel(a, tr);
+              const statusIcon = needsReview(a)
+                ? a.status === "cancelled"
+                  ? "circle-slash"
+                  : "alert-circle"
+                : a.status === "completed"
+                  ? actual
+                    ? "branch"
+                    : a.resultKind === "discussion"
+                      ? "message"
+                      : "check-circle"
+                  : a.status === "paused"
+                    ? "pause"
+                    : "branch";
               return (
                 <div
                   key={a.id}
                   className="agent-task"
                   data-agent-id={a.id}
                   data-state={a.status}
+                  data-warning={needsReview(a)}
+                  data-subtask={overview.depth.get(a.id) || undefined}
                 >
                   <div className="agent-task-heading">
                     {a.status === "running" &&
                     !view.paused &&
-                    !run?.waitingForRunId &&
+                    run &&
+                    ["starting", "running"].includes(run.status) &&
+                    !run.question &&
+                    !run.waitingForRunId &&
                     !blockedPrompt ? (
                       <span className="ui-spinner" aria-hidden="true" />
                     ) : (
                       <DesignIcon name={statusIcon} />
                     )}
-                    <span className="agent-task-title">{a.title}</span>
+                    <div className="review-task-heading">
+                      <span className="agent-task-title">{a.title}</span>
+                      {(a.role || tool) && (
+                        <span className="agent-task-role" data-role-tool={tool}>
+                          {a.role && <span>{participantName(a)}</span>}
+                          {tool && (
+                            <RoleTool
+                              id={tool}
+                              configuration={run?.configuration}
+                              toolSettings={toolSettings}
+                            />
+                          )}
+                        </span>
+                      )}
+                    </div>
                     <span className="agent-task-status">{meta}</span>
                     {!readOnly && !settled(a) && (
                       <span className="agent-task-controls">
@@ -271,110 +391,101 @@ export function AgentCollaboration({
                             busy ||
                             pending ||
                             run?.status === "pausing" ||
-                            (view.paused && a.status === "paused")
+                            resumeOwnerFirst
                           }
-                          aria-label={tr(
-                            a.status === "paused"
-                              ? "接续这项工作"
-                              : "暂停这项工作",
-                          )}
-                          data-tooltip={tr(
-                            a.status === "paused"
-                              ? "接续这项工作"
-                              : "暂停这项工作",
-                          )}
+                          aria-label={controlLabel}
+                          data-tooltip={
+                            resumeOwnerFirst
+                              ? tr("请先接续整体工作。")
+                              : controlLabel
+                          }
                           onClick={() =>
                             void command({
-                              type:
-                                a.status === "paused"
-                                  ? "agent.resume"
-                                  : "agent.pause",
+                              type: resume ? "agent.resume" : "agent.pause",
                               runId: owner.id,
                               agentId: a.id,
                               commandId: crypto.randomUUID(),
                             })
                           }
                         >
-                          <DesignIcon
-                            name={a.status === "paused" ? "play" : "pause"}
-                          />
+                          <DesignIcon name={resume ? "play" : "pause"} />
                         </button>
                       </span>
                     )}
                   </div>
-                  {a.role && (
-                    <p
-                      className="agent-task-context agent-task-role"
-                      data-role-tool={a.role.toolId}
-                    >
-                      <span>{participantName(a)}</span>
-                      {run?.configuration ? (
-                        <RoleTool
-                          id={run.configuration.tool}
-                          configuration={run.configuration}
-                          toolSettings={toolSettings}
-                        />
-                      ) : (
-                        <span>{agentToolName(a.role.toolId)}</span>
-                      )}
-                      {reportedLabel && (
-                        <span
-                          data-tooltip={
-                            reportedLabel !== reported && reported !== "auto"
-                              ? reported
-                              : undefined
-                          }
-                        >
-                          {reportedLabel}
-                        </span>
-                      )}
-                    </p>
-                  )}
-                  {parent && parent.id !== view.rootAgentId && (
+                  {parent &&
+                    parent.id !== view.rootAgentId &&
+                    parent.result?.agentId !== a.id && (
+                      <p className="agent-task-context">
+                        {a.relation === "handoff"
+                          ? tr("接手自{0}", person(parent.id))
+                          : tr("来自「{0}」的进一步分工", parent.title)}
+                      </p>
+                    )}
+                  {actual && (
                     <p className="agent-task-context">
-                      {tr("来自「{0}」的进一步分工", parent.title)}
+                      {actual.role
+                        ? (delivered
+                            ? tr("由{0}交付", person(actual.id))
+                            : tr("由{0}接手", person(actual.id))) +
+                          " · " +
+                          actual.title
+                        : delivered
+                          ? tr("由「{0}」交付", actual.title)
+                          : tr("由「{0}」接手", actual.title)}
                     </p>
                   )}
-                  {!!waiting.length && (
+                  {!settled(a) && !!waiting.length && (
                     <p className="agent-task-context">
-                      {tr("依赖：{0}", waiting.map((b) => b.title).join("、"))}
+                      {tr(
+                        "等待 {0}",
+                        waiting.map((b) => b.title).join(en ? ", " : "、"),
+                      )}
                     </p>
                   )}
-                  {a.reason && (
+                  {(reason || (candidate && onSource)) && (
                     <p className="agent-task-result">
-                      {tr(a.reason)}
-                      {a.role && a.result?.evidence[0] && onSource && (
+                      {reason && (
+                        <span className="review-result-text">{reason}</span>
+                      )}
+                      {candidate && onSource && (
                         <button
                           type="button"
                           className="activity-link agent-result-source"
-                          onClick={() => onSource(a.result!.evidence[0])}
+                          onClick={() =>
+                            onSource({
+                              runId: candidate.runId,
+                              id: candidate.id,
+                              type: "item",
+                            })
+                          }
                         >
-                          {tr("查看出处")}
+                          {tr("定位副本改动")}
                         </button>
                       )}
                     </p>
                   )}
-                  {a.phase === "reconcile" && !settled(a) && (
+                  {point && (
+                    <p className="review-alert">
+                      <span>{tr("分歧未解决")}</span>
+                      {point.responseTo!.quote}
+                    </p>
+                  )}
+                  {a.phase === "reconcile" && !settled(a) && !reason && (
                     <p className="agent-task-context">
                       {tr("先核对已有现场，保留已发生的改动。")}
                     </p>
                   )}
-                  {latest && (
+                  {receipt && (
                     <p className="agent-task-receipt">
                       <DesignIcon
                         name={
-                          latest.state === "acknowledged" ? "check" : "message"
+                          !pendingDelivery && latest?.state === "acknowledged"
+                            ? "check"
+                            : "message"
                         }
                       />
-                      <span>
-                        {tr(
-                          latest.state === "acknowledged"
-                            ? "补充已读"
-                            : latest.state === "delivered"
-                              ? "补充已送达"
-                              : "补充已收到，等待接入",
-                        )}
-                      </span>
+                      <span>{receipt}</span>
                     </p>
                   )}
                   {editing === a.id && (
@@ -420,12 +531,35 @@ export function AgentCollaboration({
                       </div>
                     </form>
                   )}
-                  {run && (
+                  {!!showDetails && (
                     <ActivityDisclosure
+                      className="activity-disclosure review-process"
                       storageKey={`${owner.id}/agent/${a.id}`}
-                      label={tr("过程与依据")}
+                      label={tr("查看过程")}
+                      expandedLabel={tr("工作过程")}
+                      meta={
+                        <>
+                          {ownReceipts.length > 0 && (
+                            <span>
+                              {ownReceipts.length === 1
+                                ? tr("1 条依据")
+                                : tr("{0} 条依据", ownReceipts.length)}
+                            </span>
+                          )}
+                          {lastDecision && !point && (
+                            <span>
+                              {lastDecision.responseTo?.adoption === "adopted"
+                                ? tr("已采纳意见")
+                                : lastDecision.responseTo?.adoption ===
+                                    "declined"
+                                  ? tr("未采纳意见")
+                                  : tr("暂缓采纳")}
+                            </span>
+                          )}
+                        </>
+                      }
                       revealRequest={
-                        run.id === sourceTarget?.runId
+                        run && run.id === sourceTarget?.runId
                           ? sourceTarget?.requestId
                           : undefined
                       }
@@ -433,38 +567,17 @@ export function AgentCollaboration({
                       {(open) =>
                         open ? (
                           <div className="agent-task-execution">
-                            {view.messages
-                              .filter(
-                                (message) =>
-                                  (message.to === a.id ||
-                                    message.from === a.id) &&
-                                  message.from !== "user" &&
-                                  (message.state === "delivered" ||
-                                    message.state === "acknowledged" ||
-                                    !!message.publicAt),
-                              )
-                              .map((message) => {
-                                const sender = view.agents.find(
-                                  (agent) => agent.id === message.from,
-                                );
-                                const receiver = view.agents.find(
-                                  (agent) => agent.id === message.to,
-                                );
-                                return (
-                                  <p
-                                    className="agent-task-context agent-peer-message"
-                                    key={message.id}
-                                  >
-                                    <strong>
-                                      {participantName(sender)}
-                                      {" → "}
-                                      {participantName(receiver)}
-                                    </strong>
-                                    <span>{message.text}</span>
-                                  </p>
-                                );
-                              })}
-                            {renderExecution(run, a)}
+                            <CollaborationDetails
+                              task={a}
+                              actual={actual}
+                              changes={changes}
+                              messages={exchange}
+                              person={person}
+                              byId={byId}
+                              model={reportedLabel}
+                              onSource={onSource}
+                            />
+                            {run && renderExecution(run, a)}
                           </div>
                         ) : null
                       }

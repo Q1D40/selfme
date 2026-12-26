@@ -34,6 +34,7 @@ import {
   type HoverWitness,
 } from "./browser-input.ts";
 import { openBrowserPage } from "./browser-launch.ts";
+import { InteractiveDisplay } from "./interactive-display.ts";
 import {
   verifyLocalApp,
   verifyPrototype,
@@ -88,6 +89,7 @@ interface Entry {
 }
 type PreparedBrowserCall = BrowserCall & { context?: BrowserContext };
 interface PageHandoff {
+  releaseDisplay: () => void;
   runId: string;
   pageId: string;
   instructionId?: string;
@@ -100,6 +102,12 @@ export interface BrowserResult {
   image?: { type: "inputImage"; imageUrl: string };
 }
 type StartedAction = BrowserResult & { monitor?: () => Promise<BrowserResult> };
+interface BrowserJob {
+  runId: string;
+  hash: string;
+  promise: Promise<BrowserResult>;
+  retired?: boolean;
+}
 const mutations = new Set([
   "navigate",
   "click",
@@ -156,13 +164,14 @@ export class BrowserService {
   private closingContexts = new WeakMap<BrowserContext, Promise<void>>();
   private closingJobs = new Set<Promise<void>>();
   private pages = new Map<string, Entry>();
+  private openingPages = 0;
   private status: BrowserView["status"] = "idle";
   private error?: string;
-  private tail: Promise<unknown> = Promise.resolve();
-  private receipts = new Map<
-    string,
-    { hash: string; promise: Promise<BrowserResult> }
-  >();
+  private queues = new Map<string, Promise<void>>();
+  private running = new Map<string, BrowserJob>();
+  private pendingClicks = new Map<Promise<void>, string>();
+  private receipts = new Map<string, BrowserJob>();
+  private expired = new Map<string, Set<string>>();
   private closed = false;
   private profileRoot?: Promise<string>;
   private temporaryProfiles?: string;
@@ -171,6 +180,7 @@ export class BrowserService {
     private store: Store,
     private publish: () => void,
     private options: BrowserOptions = {},
+    private display = new InteractiveDisplay(),
   ) {
     const saved = store.preference(
       "browser.configuration.v2",
@@ -298,8 +308,22 @@ export class BrowserService {
       if (held?.runId === runId) {
         held.confirmed = false;
         held.ended = true;
+        held.releaseDisplay();
       }
     }
+    this.expired.delete(runId);
+    for (const job of this.running.values())
+      if (job.runId === runId) job.retired = true;
+    for (const [key, job] of this.receipts)
+      if (job.runId === runId) this.receipts.delete(key);
+  }
+  pendingAction(runId: string) {
+    const pending: Promise<unknown>[] = [];
+    for (const job of this.running.values())
+      if (job.runId === runId) pending.push(job.promise);
+    for (const [click, owner] of this.pendingClicks)
+      if (owner === runId) pending.push(click);
+    if (pending.length) return Promise.allSettled(pending).then(() => {});
   }
   private pageView(e: Entry): BrowserPageView {
     const loadFailed = pageLoadFailed(e);
@@ -317,13 +341,24 @@ export class BrowserService {
       handedOff,
     };
   }
-  private serial<T>(work: () => Promise<T>): Promise<T> {
-    const next = this.tail.catch(() => {}).then(work);
-    this.tail = next;
+  private queueKey(scope: BrowserScope, display: BrowserDisplay) {
+    return JSON.stringify([
+      scope.conversationId,
+      scope.executionEpoch,
+      display,
+    ]);
+  }
+  private serial<T>(key: string, work: () => Promise<T>): Promise<T> {
+    const next = (this.queues.get(key) ?? Promise.resolve()).then(work);
+    const release = () => {
+      if (this.queues.get(key) === tail) this.queues.delete(key);
+    };
+    const tail = next.then(release, release);
+    this.queues.set(key, tail);
     return next;
   }
   prefer(preference: BrowserPreference, expected: number) {
-    return this.serial(async () => {
+    return this.serial("configuration", async () => {
       if (this.closed) throw Error("浏览器服务已关闭。");
       if (expected !== this.configuration.revision)
         throw Error("浏览器偏好已有变化，请重试。");
@@ -353,7 +388,9 @@ export class BrowserService {
         "未找到可用的浏览器，请先安装 Chrome 或 Edge。",
       );
     let identity = createHash("sha256")
-      .update(`${executablePath}:${scope.conversationId}:${display}`)
+      .update(
+        `${executablePath}:${scope.conversationId}:${display}${scope.executionEpoch ? ":" + scope.executionEpoch : ""}`,
+      )
       .digest("hex");
     for (;;) {
       const held = this.contexts.get(identity);
@@ -376,6 +413,11 @@ export class BrowserService {
       if (this.closed) throw Error("浏览器服务已关闭。");
       const directory = path.join(root, identity);
       await mkdir(directory, { recursive: true, mode: 0o700 });
+      if (this.closed || !scope.active())
+        throw new BrowserTaskError(
+          "work_stopped",
+          "工作已暂停，浏览器操作没有继续。",
+        );
       const context = await chromium.launchPersistentContext(directory, {
         executablePath,
         headless: display === "background",
@@ -398,6 +440,7 @@ export class BrowserService {
             e.cleanup();
             this.pages.delete(e.id);
           }
+        this.handoffs.get(context)?.releaseDisplay();
         this.handoffs.delete(context);
         this.status = this.contexts.size ? "ready" : "idle";
         this.notify();
@@ -407,6 +450,10 @@ export class BrowserService {
       this.notify();
       return context;
     })().catch((cause) => {
+      if (cause instanceof BrowserTaskError && cause.code === "work_stopped") {
+        this.status = this.contexts.size ? "ready" : "idle";
+        throw cause;
+      }
       if (!this.closed) {
         this.status = this.contexts.size ? "ready" : "failed";
         this.error = String(
@@ -593,6 +640,11 @@ export class BrowserService {
     const close = () => {
       entry.cleanup();
       this.pages.delete(entry.id);
+      const held = this.handoffs.get(context);
+      if (held?.pageId === entry.id) {
+        held.ended = true;
+        held.releaseDisplay();
+      }
       if (context && context.pages().length === 0) {
         for (const [key, value] of this.contexts)
           if (value === context) this.contexts.delete(key);
@@ -609,7 +661,8 @@ export class BrowserService {
     };
     const popup = (p: Page) => {
       // A popup created by a task page belongs to that work; never adopt unrelated tabs.
-      if (this.pages.size < 16) this.track(p, display, owner, epoch, context);
+      if (this.pages.size + this.openingPages < 16)
+        this.track(p, display, owner, epoch, context);
       else void p.close().catch(() => {});
       this.notify();
     };
@@ -770,11 +823,20 @@ export class BrowserService {
       );
     }
     const args = parsed.data;
+    if (this.closed || !scope.active())
+      return Promise.reject(
+        new BrowserTaskError(
+          "work_stopped",
+          "工作已暂停，浏览器操作没有继续。",
+          { action: "not_started" },
+        ),
+      );
     if (scope.observation) {
       const inspection = [
         "status",
         "pages",
         "read",
+        "resume",
         "wait",
         "screenshot",
         "console",
@@ -808,30 +870,106 @@ export class BrowserService {
     const hash = createHash("sha256")
       .update(JSON.stringify(args))
       .digest("hex");
-    const key = `${scope.runId}:${scope.conversationId}:${scope.executionEpoch}:${scope.instructionId || "initial"}:${scope.turnId || "turn"}:${callId}`;
-    const existing = this.receipts.get(key);
+    const key = JSON.stringify([
+      scope.runId,
+      scope.conversationId,
+      scope.executionEpoch,
+      scope.turnId ?? scope.instructionId,
+      callId,
+    ]);
+    const existing = this.running.get(key) ?? this.receipts.get(key);
     if (existing) {
       if (existing.hash !== hash)
         return Promise.reject(Error("同一调用身份不能用于不同浏览器操作。"));
       return existing.promise;
     }
-    const promise = this.prepare(scope, args)
-      .then((prepared) => this.serial(() => this.execute(scope, prepared)))
-      // Serialize the pointer input, not the minutes spent watching one page.
-      .then((started) => (started.monitor ? started.monitor() : started))
-      .catch((cause) => {
-        throw cause instanceof BrowserTaskError
-          ? cause
-          : new BrowserTaskError(
-              "browser_operation_failed",
-              cause instanceof Error ? cause.message : String(cause),
-              { pageId: args.pageId, action: "uncertain" },
-            );
-      });
-    this.receipts.set(key, { hash, promise });
-    if (this.receipts.size > 64)
-      this.receipts.delete(this.receipts.keys().next().value!);
+    if (this.expired.get(scope.runId)?.has(key))
+      return Promise.reject(
+        new BrowserTaskError(
+          "receipt_expired",
+          "此调用已处理，原回执已过期。请核对当前页面，不要重复操作。",
+          { action: "not_started" },
+        ),
+      );
+    const promise = this.dispatch(scope, args).catch((cause) => {
+      throw cause instanceof BrowserTaskError
+        ? cause
+        : new BrowserTaskError(
+            "browser_operation_failed",
+            cause instanceof Error ? cause.message : String(cause),
+            { pageId: args.pageId, action: "uncertain" },
+          );
+    });
+    const job: BrowserJob = { runId: scope.runId, hash, promise };
+    this.running.set(key, job);
+    // Never evict a live call. Retiring a large snapshot must not make its
+    // invocation id usable for a second click, form submission or open.
+    const settle = () => {
+      this.running.delete(key);
+      if (job.retired) return;
+      this.receipts.set(key, job);
+      if (this.receipts.size <= 64) return;
+      const [oldKey, oldJob] = this.receipts.entries().next().value!;
+      this.receipts.delete(oldKey);
+      const expired = this.expired.get(oldJob.runId) ?? new Set<string>();
+      expired.add(oldKey);
+      this.expired.set(oldJob.runId, expired);
+    };
+    void promise.then(settle, settle);
     return promise;
+  }
+  private async dispatch(
+    scope: BrowserScope,
+    args: BrowserCall,
+  ): Promise<BrowserResult> {
+    if (args.operation === "status" || args.operation === "pages")
+      return this.execute(scope, args);
+    // New windows and external links never inherit an existing page's
+    // display or handoff, even if a caller sends a superfluous pageId.
+    const page =
+      args.pageId &&
+      !["open", "search", "open_external"].includes(args.operation)
+        ? this.taskEntries(scope).find((e) => e.id === args.pageId)
+        : undefined;
+    const display =
+      args.operation === "open_external"
+        ? "window"
+        : (page?.display ?? args.display ?? "background");
+    let release: (() => void) | undefined;
+    try {
+      const started = await this.serial(
+        this.queueKey(scope, display),
+        async () => {
+          const held =
+            display === "window" ? this.pendingHandoff(scope) : undefined;
+          if (
+            display === "window" &&
+            (held ||
+              !["read", "network", "console", "wait"].includes(args.operation))
+          ) {
+            if (held && held.pageId !== page?.id)
+              throw new BrowserTaskError(
+                "user_operating",
+                "网页操作已暂停，等待你确认继续。",
+                { action: "not_started" },
+              );
+            release = this.display.acquire("browser:" + scope.runId);
+            if (!release)
+              throw new BrowserTaskError(
+                "display_busy",
+                "桌面正在使用中。请稍后再试。",
+                { action: "not_started" },
+              );
+          }
+          return this.execute(scope, await this.prepare(scope, args));
+        },
+      );
+      // Monitoring may use the same context queue for a corrective movement.
+      // Retain the display reservation while letting other pages be inspected.
+      return started.monitor ? await started.monitor() : started;
+    } finally {
+      release?.();
+    }
   }
   private async execute(
     scope: BrowserScope,
@@ -886,7 +1024,7 @@ export class BrowserService {
       };
     }
     if (args.operation === "open" || args.operation === "search") {
-      if (this.pages.size >= 16)
+      if (this.pages.size + this.openingPages >= 16)
         throw Error("已有较多浏览器页面，请先关闭不再使用的任务页面。");
       const context = args.context;
       if (!context?.browser()?.isConnected())
@@ -901,7 +1039,15 @@ export class BrowserService {
         );
       const display = args.display ?? "background";
       const url = browserURL(args.url!);
-      const page = await this.newTaskPage(context, display);
+      // Independent profiles may create pages simultaneously. Count the
+      // pending targets until they can be registered, including failed opens.
+      this.openingPages++;
+      let page: Page;
+      try {
+        page = await this.newTaskPage(context, display);
+      } finally {
+        this.openingPages--;
+      }
       const entry = this.track(
         page,
         display,
@@ -987,13 +1133,21 @@ export class BrowserService {
         "页面所属的任务已结束，这个窗口仍由你操作。",
         { action: "not_started" },
       );
+    if (handoff && (handoff.runId !== scope.runId || handoff.pageId !== e.id))
+      throw new BrowserTaskError(
+        "user_operating",
+        "网页操作已暂停，等待你确认继续。",
+        { action: "not_started" },
+      );
     const confirmed =
       !!handoff?.confirmed &&
       handoff.runId === scope.runId &&
       handoff.pageId === e.id;
     const freshInstruction =
       confirmed ||
-      (!!scope.instructionId && scope.instructionId !== handoff?.instructionId);
+      (!scope.observation &&
+        !!scope.instructionId &&
+        scope.instructionId !== handoff?.instructionId);
     if (
       args.operation === "resume" ||
       (confirmed && args.operation === "read")
@@ -1006,6 +1160,7 @@ export class BrowserService {
           "网页操作已暂停，等待你确认继续。",
         );
       this.handoffs.delete(e.context);
+      handoff.releaseDisplay();
       for (const entry of this.pages.values())
         if (entry.context === e.context) {
           entry.revision++;
@@ -1327,12 +1482,23 @@ export class BrowserService {
           notify = resolve;
           e.page.once("dialog", notify);
         });
+        // A dialog can unblock the tool result while Playwright is still
+        // completing the input. Its reservation lives until that call settles.
         const click = locator!.click({ timeout: 6000, signal });
+        const release =
+          e.display === "window"
+            ? this.display.acquire("browser:" + scope.runId)
+            : undefined;
+        this.pendingClicks.set(click, scope.runId);
+        const settle = () => {
+          this.pendingClicks.delete(click);
+          release?.();
+        };
+        void click.then(settle, settle);
         try {
           await Promise.race([click, dialog]);
         } finally {
           if (notify) e.page.off("dialog", notify);
-          void click.catch(() => {});
         }
       } else if (args.operation === "hover" && args.durationMs) {
         const target = await locator!.elementHandle({ timeout: 3000 });
@@ -1437,7 +1603,20 @@ export class BrowserService {
     scope: BrowserScope,
     progress?: Record<string, unknown>,
   ) {
+    if (this.closed || !scope.active() || e.page.isClosed())
+      throw new BrowserTaskError(
+        "work_stopped",
+        "工作已暂停，浏览器操作没有继续。",
+      );
+    if (this.handoffs.has(e.context)) return;
+    const releaseDisplay = this.display.acquire("browser:" + scope.runId);
+    if (!releaseDisplay)
+      throw new BrowserTaskError(
+        "display_busy",
+        "桌面正在使用中。请稍后再试。",
+      );
     this.handoffs.set(e.context, {
+      releaseDisplay,
       runId: scope.runId,
       pageId: e.id,
       instructionId: scope.currentInstruction
@@ -1564,19 +1743,22 @@ export class BrowserService {
             retryAt = now + 500;
             // Only the page pointer can be restored. Revalidate immediately
             // before dispatch. No scrolling, focusing, clicking or OS input.
-            const moved = await this.serial(async () => {
-              if (!active() || !current()) return false;
-              const fresh = await inspect();
-              if (!active() || !current()) return false;
-              if (fresh === "input") return "input" as const;
-              if (!fresh || fresh === "changed") return false;
-              if (!fresh.ready || !fresh.outside || fresh.exits !== exits)
-                return true;
-              return entry.page.mouse.move(fresh.point.x, fresh.point.y).then(
-                () => true,
-                () => false,
-              );
-            });
+            const moved = await this.serial(
+              this.queueKey(scope, entry.display),
+              async () => {
+                if (!active() || !current()) return false;
+                const fresh = await inspect();
+                if (!active() || !current()) return false;
+                if (fresh === "input") return "input" as const;
+                if (!fresh || fresh === "changed") return false;
+                if (!fresh.ready || !fresh.outside || fresh.exits !== exits)
+                  return true;
+                return entry.page.mouse.move(fresh.point.x, fresh.point.y).then(
+                  () => true,
+                  () => false,
+                );
+              },
+            );
             if (moved === "input") return await stopOnInput();
             if (!moved) break;
           }
@@ -1909,23 +2091,27 @@ export class BrowserService {
   async close() {
     if (this.closed) return;
     this.closed = true;
+    await Promise.allSettled(
+      [...this.running.values()].map((job) => job.promise),
+    );
+    await Promise.allSettled([...this.queues.values()]);
     await Promise.allSettled([...this.contextJobs.values()]);
-    await this.serial(async () => {
-      for (const e of this.pages.values()) {
-        await clearBrowserPointer(e.page);
-        e.cleanup();
-      }
-      this.pages.clear();
-      await Promise.allSettled(
-        [...this.contexts.values()].map((context) =>
-          this.closeContext(context),
-        ),
-      );
-      await Promise.allSettled([...this.closingJobs]);
-      this.contexts.clear();
-      this.contextJobs.clear();
-      this.receipts.clear();
-    });
+    for (const e of this.pages.values()) {
+      await clearBrowserPointer(e.page);
+      e.cleanup();
+    }
+    this.pages.clear();
+    await Promise.allSettled(
+      [...this.contexts.values()].map((context) => this.closeContext(context)),
+    );
+    await Promise.allSettled([...this.closingJobs]);
+    await Promise.allSettled([...this.pendingClicks.keys()]);
+    for (const context of this.contexts.values())
+      this.handoffs.get(context)?.releaseDisplay();
+    this.contexts.clear();
+    this.contextJobs.clear();
+    this.receipts.clear();
+    this.expired.clear();
     if (this.temporaryProfiles)
       await rm(this.temporaryProfiles, {
         recursive: true,

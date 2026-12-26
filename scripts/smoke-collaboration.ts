@@ -51,7 +51,7 @@ try {
     text:
       "这是 SelfMe 自己多智能体协作机制的真实隔离验证。只能修改当前目录的 query.mjs：让 normalize 对拉丁字母大小写不敏感，保留去除两端空格、中文和空输入语义。测试、README 与其他文件不能修改。\n" +
       "请实际使用 selfme_agents_delegate 组织4项完整任务：inspect-code 只读核对 query.mjs；inspect-tests 只读核对已有测试与使用说明（两项独立并行）；implement 依赖前两项结果，唯一授权写入 query.mjs；verify 依赖 implement，在独立只读会话实际运行 node --test query.test.mjs 并核对实现。每个任务写明 task、verification、access、dependsOn 和已经交付的用户输入出处。委派工具返回后结束当前回合，不要自行替代受托者完成实施。\n" +
-      "受托任务的 collaboration.parentAgentId 非空，使用自己的完整原生工具；完成后 selfme_agent_result 提交 agentId、attemptId 和当前回合真实工具证据，再正常结束。不要重新提出同一协作组。总控在受托任务接回后核对结果，使用 selfme_handoff finish 交付。若未发送建议因版本变化而 stale，可用同一 key 和 replacesAgentId 按当前版本重审。\n" +
+      "受托任务的 collaboration.parentAgentId 非空，使用自己的完整原生工具；完成后用 selfme_agent_result 按验收要求提交结果和当前回合真实工具证据，再正常结束。不要重新提出同一协作组。总控在受托任务接回后核对结果，使用 selfme_handoff finish 交付。若未发送建议因版本变化而 stale，可用同一 key 和 replacesAgentId 按当前版本重审。\n" +
       "不联网、不安装依赖、不调用浏览器或部署平台、不启动服务、不发布、不操作其他目录、不查看凭证或本机配置。不要提出其他功能，不需要人选择或审批，不用自有顺序 action 循环替代此次协作验证。",
   });
   const id = accepted.runId!;
@@ -103,6 +103,19 @@ try {
         4,
       );
       assert.ok(tasks.every((a) => !!a.result?.evidence.length));
+      for (const task of tasks) {
+        const result = task.result!;
+        const assessment = result.assessments?.find(
+          (a) => a.agentId === task.id,
+        );
+        assert.equal(assessment?.verdict, "met");
+        assert.ok(assessment?.evidenceIds.length);
+        assert.ok(
+          assessment.evidenceIds.every((id) =>
+            result.evidence.some((e) => e.type === "item" && e.id === id),
+          ),
+        );
+      }
       assert.equal(
         await readFile(path.join(cwd, "query.test.mjs"), "utf8"),
         tests,

@@ -1,3 +1,4 @@
+import { AGENT_TOOLS } from "../packages/engine/src/codex/agent-tools.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -746,5 +747,36 @@ test("completed ACP shell calls preserve nonzero subprocess exits without parsin
       assert.equal(item.exitCode, code);
       assert.equal(item.status, code === 0 ? "completed" : "failed");
     }
+  }
+});
+
+test("only a registered, observed Grok bridge call with matching session and payload can proceed once", async () => {
+  const f = await setup();
+  try {
+    f.client.on("request", (request: ServerRequest) =>
+      f.client.respond(request.id, {
+        decision: { nativeApproval: { id: "reject-once" } },
+      }),
+    );
+    const { thread } = await f.client.request<any>("thread/start", {
+      cwd: f.root,
+      readOnly: true,
+      dynamicTools: [AGENT_TOOLS[0]],
+    });
+    await f.client.request("turn/start", {
+      threadId: thread.id,
+      input: [{ type: "text", text: "[BRIDGE_APPROVAL]" }],
+    });
+    await until(() => f.ended() === 1);
+    const results = JSON.parse(
+      await readFile(path.join(f.root, "native/bridge-decisions.json"), "utf8"),
+    );
+    assert.deepEqual(results[0], ["internal", "allow-once"]);
+    assert.equal(results.length, 11);
+    for (const [scenario, choice] of results.slice(1))
+      assert.equal(choice, "reject-once", scenario);
+    assert.equal(f.requests.length, 10);
+  } finally {
+    await f.close();
   }
 });

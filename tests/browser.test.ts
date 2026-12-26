@@ -1069,6 +1069,16 @@ test("periodic browser input stays bounded and native activity correlation rejec
       tool_input: input,
     },
   };
+  const grokName = "selfme_1ac920fe345dc678__selfme_browser";
+  const grokWrapper = {
+    ...wrapped,
+    title: grokName,
+    rawInput: { ...wrapped.rawInput, variant: "MCPTool", tool_name: grokName },
+  };
+  assert.equal(
+    nativeHostCallId([grokWrapper], "selfme_browser", input),
+    "actual-native-id",
+  );
   assert.equal(
     nativeHostCallId([wrapped], "selfme_browser", input),
     "actual-native-id",

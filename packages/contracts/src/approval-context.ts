@@ -22,6 +22,41 @@ function parsed(value: unknown): Value {
   }
 }
 
+/** Additional structured scope hints can narrow an approval, never create one.
+ * Check every supplied path, even when the primary operation is a command. */
+export function approvalScopePaths(params: Value) {
+  const call = object(params.nativeCall ?? parsed(params.detail));
+  const tool = object(params.nativeTool);
+  const inputs = [
+    params,
+    call,
+    call.args,
+    call.rawInput,
+    tool.input,
+    nativeToolInput(
+      tool.input ?? call.rawInput,
+      text(tool.name) || text(call.name),
+    ),
+  ].map(object);
+  const paths = inputs
+    .flatMap((i) => [
+      i.grantRoot,
+      i.cwd,
+      i.workingDirectory,
+      i.file_path,
+      i.filePath,
+      i.path,
+      i.Path,
+      ...[
+        ...(Array.isArray(i.locations) ? i.locations : []),
+        ...(Array.isArray(i.content) ? i.content : []),
+      ].map((entry) => object(entry).path),
+    ])
+    .map(text)
+    .filter(Boolean);
+  return [...new Set(paths)];
+}
+
 /** Uses structured native fields. Titles/commands are never parsed into grants. */
 export function approvalContext(params: Value): {
   operation?: PendingPrompt["operation"];

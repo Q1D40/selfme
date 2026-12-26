@@ -5604,7 +5604,17 @@ test("all eight CLIs can offer project follow-up from current user input without
         method: "turn/completed",
         params: {
           threadId: run().threadId,
-          turn: { id: run().turnId, status: "completed", items: [] },
+          turn: {
+            id: run().turnId,
+            status: "completed",
+            items: [
+              {
+                id: randomUUID(),
+                type: "agentMessage",
+                text: "已核对你的要求。",
+              },
+            ],
+          },
         },
       });
       await until(() => run().status === "completed");
@@ -5929,7 +5939,17 @@ test("follow-up recognition keeps independent requests and attachments and disca
         method: "turn/completed",
         params: {
           threadId: run().threadId,
-          turn: { id: run().turnId, status: "completed", items: [] },
+          turn: {
+            id: run().turnId,
+            status: "completed",
+            items: [
+              {
+                id: randomUUID(),
+                type: "agentMessage",
+                text: "已核对你的要求。",
+              },
+            ],
+          },
         },
       });
       await until(() => run().status === "completed");
@@ -8999,3 +9019,131 @@ test("all CLIs share current personal preferences across projects, with no memor
     await f.close();
   }
 });
+
+for (const tool of AGENT_TOOL_IDS) {
+  test(`${tool}: failed session setup releases the project, a lost execution holds it until reconciled`, async () => {
+    const f = await setup();
+    let setupStarted = false;
+    const releaseSetup = Promise.withResolvers<void>();
+    const releaseFirstTurn = Promise.withResolvers<void>();
+    let firstTurn = true;
+    const client = f.fixtures[tool];
+    const other = tool === "codex" ? "claude" : "codex";
+    const request = client.request.bind(client);
+    client.request = async <T>(method: string, params: unknown) => {
+      if (
+        method === "thread/start" &&
+        !(params as { ephemeral?: boolean }).ephemeral
+      ) {
+        setupStarted = true;
+        await releaseSetup.promise;
+      }
+      const result = await request<T>(method, params);
+      if (method === "turn/start" && firstTurn) {
+        firstTurn = false;
+        await releaseFirstTurn.promise;
+      }
+      return result;
+    };
+    const start = async (toolId: AgentToolId, text: string) =>
+      (
+        await f.runtime.command({
+          type: "conversation.start",
+          projectId: f.projectId,
+          text,
+          toolId,
+          commandId: randomUUID(),
+        })
+      ).runId!;
+    const pause = (runId: string) =>
+      f.runtime.command({ type: "run.pause", runId, commandId: randomUUID() });
+    const dispatches = () =>
+      client.calls.filter((c) => c.method === "turn/start").length;
+    try {
+      const setupOnly = await start(tool, "Check the supply list.");
+      await until(() => setupStarted);
+      const next = await start(other, "Check the stock room.");
+      await until(() => f.store.run(next).waitingForRunId === setupOnly);
+      client.emit(
+        "disconnected",
+        Error("Disconnected before thread acceptance"),
+      );
+      await until(() => !!f.store.run(next).turnId);
+      assert.equal(f.store.run(setupOnly).status, "failed");
+      releaseSetup.resolve();
+      await pause(next);
+      await until(() => f.store.run(next).status === "paused");
+      assert.equal(f.store.run(setupOnly).threadId, null);
+      assert.equal(dispatches(), 0);
+
+      const owner = await start(tool, "Revise the shared stock list.");
+      await until(() => !!f.store.run(owner).turnId);
+      const first = await start(other, "Recount the same items.");
+      const second = await start(tool, "Publish the counts.");
+      await until(() =>
+        [first, second].every(
+          (id) => f.store.run(id).waitingForRunId === owner,
+        ),
+      );
+      const { threadId, turnId } = f.store.run(owner);
+      client.emit("notification", {
+        method: "item/started",
+        params: {
+          threadId,
+          turnId,
+          item: {
+            id: randomUUID(),
+            type: "commandExecution",
+            command: "node update-stock.mjs",
+            status: "inProgress",
+          },
+        },
+      });
+      client.emit("disconnected", Error("Disconnected during execution"));
+      assert.equal(f.store.run(owner).status, "recoverable");
+      assert.equal(f.store.run(second).status, "starting");
+      await assert.rejects(start(other, "Review new stock."), /核对上一项任务/);
+      // Pausing a different waiter schedules all runs sharing the project.
+      await pause(second);
+      await until(() => f.store.run(second).status === "paused");
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(f.store.run(first).waitingForRunId, owner);
+      assert.equal(f.store.run(first).turnId, null);
+      // An older paused conversation already has an accepted turn. Its
+      // explicit continuation must pass the same gate as a first dispatch.
+      const original = f.store.run(next).turnId;
+      await f.runtime.command({
+        type: "run.resume",
+        runId: next,
+        commandId: randomUUID(),
+      });
+      await until(() => f.store.run(next).waitingForRunId === owner);
+      assert.equal(f.store.run(next).turnId, original);
+      await pause(next);
+      await until(() => f.store.run(next).status === "paused");
+      assert.equal(dispatches(), 1);
+      client.turns.get(threadId!)!.status = "interrupted";
+      await f.runtime.command({
+        type: "run.resume",
+        runId: owner,
+        commandId: randomUUID(),
+      });
+      await until(() => dispatches() === 2);
+      assert.equal(f.store.run(first).turnId, null);
+      const recoveredTurn = f.store.run(owner).turnId;
+      assert.notEqual(recoveredTurn, turnId);
+      releaseFirstTurn.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.equal(f.store.run(owner).turnId, recoveredTurn);
+      await client.finish(threadId!, "Checked the existing counts.");
+      await until(() => !!f.store.run(first).turnId);
+      assert.equal(f.store.run(first).waitingForRunId, null);
+      assert.equal(f.store.run(second).status, "paused");
+      assert.equal(dispatches(), 2);
+    } finally {
+      releaseSetup.resolve();
+      releaseFirstTurn.resolve();
+      await f.close();
+    }
+  });
+}

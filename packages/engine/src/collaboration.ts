@@ -1,12 +1,19 @@
 import { randomUUID } from "node:crypto";
 import {
+  formatAppText,
+  translateAppText,
+} from "../../contracts/src/localization.ts";
+import {
   collaborationProgress,
   agentDelegateSchema,
   agentReportSchema,
   agentMessageSchema,
   publishedExpertReply,
   type HarnessAgent,
+  type AgentAttempt,
+  type AgentStateQuery,
   type AgentMessage,
+  type AgentReport,
   type AgentTask,
   type CollaborationView,
 } from "../../contracts/src/collaboration.ts";
@@ -16,7 +23,11 @@ import type {
 } from "../../contracts/src/action-loop.ts";
 import type { CapabilityInvocation } from "../../contracts/src/capability-runtime.ts";
 import { expertsForTask } from "../../contracts/src/expert-membership.ts";
-import type { Conversation, Run } from "../../contracts/src/contracts.ts";
+import type {
+  Conversation,
+  Run,
+  WorkItem,
+} from "../../contracts/src/contracts.ts";
 import type { ContextSource } from "../../contracts/src/project-context.ts";
 import {
   addressedExpertIds,
@@ -32,13 +43,28 @@ import {
   nativeThreadTool,
   type AgentToolId,
 } from "../../contracts/src/ui-services.ts";
-import { actionEvidence } from "./action-loop.ts";
+import { actionEvidence, evidenceExcerpt } from "./action-loop.ts";
 import { capabilityHash } from "./capability-registry.ts";
 import { Store } from "./store.ts";
 import type { ExecutionCapabilities } from "./execution-capabilities.ts";
+import { assertOutputFiles } from "./workspace-copy.ts";
+import {
+  CollaborationWorkspaces,
+  deliveryView,
+  separateOutputs,
+  type WorkspaceCheck,
+} from "./collaboration-workspace.ts";
 import { DelegationError } from "./delegation-error.ts";
 import { memorySourcePolicy, memoryStatuses } from "./project-memory.ts";
 import { referenceFields } from "./context-engineering.ts";
+import {
+  messageStart,
+  originalPage,
+  ownsAssignment,
+  prefix,
+  readsResult,
+  resultIndex,
+} from "./collaboration-context.ts";
 import { publicReplyText } from "./public-reply.ts";
 
 // Resolve the same binding when listing available experts and dispatching them.
@@ -67,10 +93,60 @@ export const agentSettled = (a: HarnessAgent) =>
   ["completed", "failed", "blocked", "stale", "cancelled"].includes(a.status);
 const same = (a: ActionBasis, b: ActionBasis) =>
   capabilityHash(a) === capabilityHash(b);
+const textDelivery = (task: Pick<AgentTask, "resultKind">) =>
+  task.resultKind === "reply" || task.resultKind === "discussion";
+
+function matchesCommand(item: WorkItem, expected: string) {
+  const actions = JSON.parse(item.details).commandActions;
+  if (Array.isArray(actions) && actions.length > 1) return false;
+  if (item.command === expected) return true;
+  // A native shell receipt can wrap the command in a quoted -c argument.
+  // Require the only recorded action AND the entire argument to agree. A
+  // pipeline or conditional can exit successfully even when one action fails.
+  const argument = item.command?.match(
+    /^(?:[\w./-]*\/)?(?:sh|bash|dash|zsh|ksh) -l?c (.+)$/s,
+  )?.[1];
+  if (!argument) return false;
+  if (
+    !Array.isArray(actions) ||
+    actions.length !== 1 ||
+    actions[0]?.command !== expected
+  )
+    return false;
+  if (/^[\w./-]+$/.test(argument)) return argument === expected;
+  // The native renderer can concatenate adjacent quoted spans. Accept only
+  // literal spans, without evaluating expansions, operators or extra words.
+  const spans = argument.match(/'[^']*'|"(?:[^"$`\\]|\\["$`\\])*"/g);
+  return (
+    spans?.join("") === argument &&
+    spans
+      .map((span) =>
+        span[0] === "'"
+          ? span.slice(1, -1)
+          : span.slice(1, -1).replace(/\\(["$`\\])/g, "$1"),
+      )
+      .join("") === expected
+  );
+}
+
+function stopAttempt(a: HarnessAgent) {
+  const t = a.attempts.at(-1);
+  if (!t || !["running", "dispatching"].includes(t.state)) return;
+  // Only a locally prepared attempt is known not to have reached the CLI.
+  // A missing native turn id alone does not prove that, including old records.
+  if (t.prepared && t.state === "dispatching" && !t.turnId) {
+    a.attempts.pop();
+    return;
+  }
+  t.state = "unknown";
+  t.completedAt = now();
+  a.phase = "reconcile";
+}
 
 /** Durable agent identities, dependency graph, mailboxes and result acceptance.
  * Execution uses independent native sessions through Runtime, never another model API. */
 export class CollaborationService {
+  readonly workspaces: CollaborationWorkspaces;
   readonly limits: {
     concurrent: number;
     depth: number;
@@ -87,6 +163,7 @@ export class CollaborationService {
     ) => ExecutionCapabilities,
     private toolAvailable: (toolId: AgentToolId) => boolean = () => true,
   ) {
+    this.workspaces = new CollaborationWorkspaces(store);
     this.limits = { concurrent: 4, depth: 8, tasks: 80, turns: 40, ...limits };
     if (
       Object.values(this.limits).some(
@@ -100,21 +177,46 @@ export class CollaborationService {
       .all()) {
       const a = JSON.parse(String(row.data)) as HarnessAgent;
       if (a.relation === "root") continue;
-      if (a.status === "proposed") {
+      if (a.workspace?.status === "applying") {
+        const receipt = this.workspaces.apply(a, true);
+        a.workspace.status = receipt.status;
+        a.workspace.changed = receipt.files;
+        a.workspace.reason = receipt.reason;
+        // The crash may have happened between disk commit and durable acceptance.
+        // Never dispatch or claim success until the coordinator has reviewed it.
+        a.status = "blocked";
+        a.reason =
+          receipt.status === "merged"
+            ? "文件已合入，交付确认中断，请核对现有成果，勿重复执行。"
+            : "合入中断，请核对原件和副本。";
+        this.save(a, "workspace.recovered");
+        continue;
+      }
+      if (a.workspace?.status === "merged" && a.status === "completed")
+        void this.workspaces.cleanup(a);
+      // Older versions collapsed staged proposals and committed queue entries
+      // into the same paused state. Only the latest proposal's acceptance counts.
+      const uncommitted =
+        a.status === "paused" &&
+        !a.attempts.length &&
+        store.db
+          .prepare(
+            "SELECT json_extract(data,'$.status') AS status FROM events WHERE run_id=? AND kind IN ('agent.proposed','agent.accepted') AND json_extract(data,'$.agentId')=? ORDER BY sequence DESC LIMIT 1",
+          )
+          .get(a.rootRunId, a.id)?.status !== "queued";
+      if (a.status === "proposed" || uncommitted) {
         a.status = "cancelled";
         a.reason = "委派回合未完成，未发送。";
-      } else if (["running", "waiting"].includes(a.status)) {
-        const attempt = a.attempts.at(-1);
-        if (attempt && ["running", "dispatching"].includes(attempt.state)) {
-          attempt.state = "unknown";
-          attempt.completedAt = now();
+      } else if (["running", "waiting", "queued"].includes(a.status)) {
+        stopAttempt(a);
+        if (a.attempts.at(-1)?.state === "unknown") {
+          a.status = "uncertain";
+          a.phase = "reconcile";
+          a.reason = "连接中断；接续时先核对现场，不重放写入。";
+        } else {
+          a.status = "paused";
+          a.reason = "等待显式接续。";
         }
-        a.status = "uncertain";
-        a.phase = "reconcile";
-        a.reason = "连接中断；接续时先核对现场，不重放写入。";
-      } else if (a.status === "queued") {
-        a.status = "paused";
-        a.reason = "等待显式接续。";
       }
       this.save(a, "restored");
     }
@@ -161,6 +263,24 @@ export class CollaborationService {
       status: a.status,
       reason: a.reason,
     });
+    // A peer can finish between the sender's commit and a successful steer.
+    // Preserve the feedback for the coordinator without reopening the peer.
+    const reassigned =
+      a.status === "proposed" &&
+      a.previousProposals?.length &&
+      a.previousProposals.at(-1)?.role?.id !== a.role?.id;
+    if (a.workspace && agentSettled(a)) this.workspaces.release(a.workspace);
+    if (a.parentId && (agentSettled(a) || reassigned)) {
+      for (const m of this.messages(a.rootRunId)) {
+        if (m.to !== a.id || m.state !== "queued") continue;
+        if (this.routeLateFeedback(m)) this.saveMessage(m);
+        else if (reassigned) {
+          // A replacement can reuse the task ID without inheriting private mail.
+          m.state = "cancelled";
+          this.saveMessage(m);
+        }
+      }
+    }
   }
   root(runId: string): HarnessAgent {
     const existing = this.forRun(runId);
@@ -212,15 +332,89 @@ export class CollaborationService {
     this.activeRun(runId, invocation);
     return this.root(runId);
   }
-  private fresh(a: HarnessAgent) {
+  // The memory verdict is scoped to one synchronous read, never to a later turn.
+  private snapshot?: {
+    rootRunId: string;
+    basis: ActionBasis;
+    memory: ReturnType<Store["projectContext"]>;
+    statuses: ReturnType<typeof memoryStatuses>;
+  };
+  private withSnapshot<T>(rootRunId: string, read: () => T) {
+    const previous = this.snapshot;
+    if (previous?.rootRunId === rootRunId) return read();
+    const memory = this.store.projectContext(
+      this.store.run(rootRunId).projectId,
+    );
+    this.snapshot = {
+      rootRunId,
+      memory,
+      statuses: memoryStatuses(this.store, memory),
+      basis: this.basis(rootRunId),
+    };
     try {
-      return a.sources.every(
-        (s) =>
-          actionEvidence(this.store, s.source.runId, s.source).hash === s.hash,
+      return read();
+    } finally {
+      this.snapshot = previous;
+    }
+  }
+  private sourceAvailable(
+    source: Pick<ContextSource, "runId" | "type" | "id"> & { quote?: string },
+  ) {
+    const run = this.store.findRun(source.runId);
+    if (!run || (source.type === "input" && this.directedInput(run, source.id)))
+      return false;
+    return this.memoryAvailable(run, source);
+  }
+  private memoryAvailable(
+    run: Run,
+    source: Pick<ContextSource, "runId" | "type" | "id"> & { quote?: string },
+  ) {
+    const snapshot =
+      this.snapshot?.memory.projectId === run.projectId
+        ? this.snapshot
+        : undefined;
+    return (
+      memorySourcePolicy(
+        this.store,
+        snapshot?.memory ?? this.store.projectContext(run.projectId),
+        source,
+        run.conversationId ?? run.id,
+        snapshot?.statuses,
+      ).use === "available"
+    );
+  }
+  private sourceCurrent(s: ActionEvidence) {
+    try {
+      return (
+        this.sourceAvailable(s.source) &&
+        actionEvidence(this.store, s.source.runId, s.source).hash === s.hash
       );
     } catch {
       return false;
     }
+  }
+  private fresh(a: HarnessAgent) {
+    if (a.relation === "root") {
+      const goal = this.store
+        .inputs(a.rootRunId)
+        .find((input) => input.kind === "goal");
+      return (
+        !goal ||
+        this.sourceAvailable({ runId: a.rootRunId, id: goal.id, type: "input" })
+      );
+    }
+    return a.sources.every((s) => this.sourceCurrent(s));
+  }
+  // Active workers also receive their directed notes as local inputs. Keep
+  // those inputs out of the source picker for subsequent delegations.
+  private directedInput(run: Run, inputId: string) {
+    return (
+      !!run.agent &&
+      (this.store.input(inputId)?.kind === "answer" ||
+        !!this.store.db
+          .prepare("SELECT 1 FROM agent_messages WHERE id=? AND root_run_id=?")
+          .get(`${inputId}:${run.agent.id}`, run.agent.rootRunId))
+    );
   }
   private failures(runId: string) {
     const basis = capabilityHash(this.basis(runId));
@@ -229,23 +423,55 @@ export class CollaborationService {
     ) as { basis: string; count: number; blocked: boolean } | null;
     return saved?.basis === basis ? saved : { basis, count: 0, blocked: false };
   }
+  /** Assignment is not evidence of participation. Track actual turns of the
+   * requested member on their chosen tool, even when a task was handed off. */
+  private addressedParticipation(run: Run) {
+    if (!run.expertTeam) return [];
+    const agents = this.list(run.id);
+    return run.expertTeam.roles.map((role) => {
+      const tasks = agents.filter(
+        (agent) =>
+          agent.parentId &&
+          agent.role?.id === role.id &&
+          agent.role.toolId === role.toolId &&
+          !["proposed", "cancelled", "stale"].includes(agent.status),
+      );
+      const participation = !tasks.length
+        ? "unassigned"
+        : tasks.some((task) => !agentSettled(task))
+          ? "pending"
+          : tasks.every(
+                (task) =>
+                  task.status === "completed" &&
+                  task.result?.agentId === task.id &&
+                  this.validDelivery(task),
+              )
+            ? "completed"
+            : tasks.some((task) =>
+                  task.attempts.some((attempt) => attempt.turnId),
+                )
+              ? "incomplete"
+              : "not-started";
+      return { role, participation };
+    });
+  }
+
   unassignedExperts(runId: string) {
-    const team = this.store.run(runId).expertTeam;
-    if (!team) return [];
-    const assigned = new Set(
-      this.list(runId)
-        .filter(
-          (agent) =>
-            agent.parentId &&
-            !["proposed", "cancelled", "stale"].includes(agent.status),
-        )
-        .map((agent) => agent.role?.id),
-    );
-    return team.roles.filter((role) => !assigned.has(role.id));
+    return this.addressedParticipation(this.store.run(runId))
+      .filter(({ participation }) => participation === "unassigned")
+      .map(({ role }) => role);
   }
   canCompleteWithReplies(run: Run, coordinator: HarnessAgent): boolean {
     if (
       !run.expertTeam ||
+      this.store.inputs(run.id).some((input) => input.delivery === "queued") ||
+      this.store
+        .pendingRunningMessages(run.id)
+        .some(
+          (message) =>
+            message.state === "adjustment-waiting" ||
+            message.state === "adjustment-sending",
+        ) ||
       run.prompts.length ||
       run.question ||
       run.userQuestions?.some((question) => question.status === "open")
@@ -255,19 +481,19 @@ export class CollaborationService {
       (task) =>
         task.attempts.length || !["stale", "cancelled"].includes(task.status),
     );
-    const basis = this.basis(run.id);
     return (
       run.expertTeam.roles.every((role) =>
-        tasks.some((task) => task.role?.id === role.id),
+        tasks.some(
+          (task) =>
+            task.role?.id === role.id && task.role.toolId === role.toolId,
+        ),
       ) &&
       tasks.every((task) => {
         const answer = publishedExpertReply(task);
-        const attempt = task.attempts.at(-1);
         return !!(
           task.completesTurnWithReply &&
-          answer &&
-          attempt?.id === answer.result.attemptId &&
-          same(attempt.basis, basis)
+          answer?.result.agentId === task.id &&
+          this.validDelivery(task)
         );
       })
     );
@@ -291,7 +517,11 @@ export class CollaborationService {
       .filter(
         (i) =>
           (i.delivery === "delivered" ||
-            (includeQueued && i.delivery === "queued")) &&
+            (includeQueued &&
+              i.delivery === "queued" &&
+              (!i.runningMessageState ||
+                i.runningMessageState === "adjustment-waiting"))) &&
+          !this.directedInput(run, i.id) &&
           memorySourcePolicy(
             this.store,
             memory,
@@ -303,6 +533,7 @@ export class CollaborationService {
       .slice(-2);
     const latestInput = availableInputs.at(-1);
     const explicit = latestInput ? addressedExpertIds(latestInput) : [];
+    const recipients = this.addressedParticipation(run);
     const namedInInput = explicit.length
       ? catalog.filter(({ id }) => explicit.includes(id))
       : namedExperts(catalog, latestInput?.text ?? "");
@@ -313,14 +544,24 @@ export class CollaborationService {
       execution,
       ...(run.expertTeam
         ? {
-            addressedExperts: run.expertTeam.roles.map((role) => ({
+            ...(run.expertTeam.retried &&
+            recipients.some(
+              ({ participation }) => participation === "unassigned",
+            )
+              ? {
+                  nextAction:
+                    "结束前请用 selfme_agents_delegate 邀请 unassignedExpertIds 中尚未参与的专家，保留其 roleId 和工具。未能参与时说明原因，不要代答。",
+                }
+              : {}),
+            addressedExperts: recipients.map(({ role, participation }) => ({
               id: role.id,
               name: roleDisplayName(role),
               toolId: role.toolId,
+              participation,
             })),
-            unassignedExpertIds: this.unassignedExperts(runId).map(
-              ({ id }) => id,
-            ),
+            unassignedExpertIds: recipients
+              .filter(({ participation }) => participation === "unassigned")
+              .map(({ role }) => role.id),
           }
         : {}),
       experts: experts.map((expert) => {
@@ -351,6 +592,7 @@ export class CollaborationService {
       failedAttempts: failure.count,
       attemptLimit: 3,
       canPropose:
+        !this.forRun(runId)?.outputFiles &&
         !run.experience &&
         !failure.blocked &&
         failure.count < 3 &&
@@ -432,6 +674,13 @@ export class CollaborationService {
     return this.store.transaction(() => {
       const parent = this.actor(runId, invocation),
         run = this.store.run(runId);
+      if (parent.outputFiles)
+        throw new DelegationError(
+          "invalid-proposal",
+          "独立工作区只交付指定文件，不能继续委派。",
+          undefined,
+          false,
+        );
       if (parent.completionRetry)
         throw new DelegationError(
           "invalid-proposal",
@@ -441,10 +690,16 @@ export class CollaborationService {
         );
       const basis = this.basis(parent.rootRunId),
         all = this.list(parent.rootRunId);
+      const issuing = parent.attempts.at(-1);
       if (run.experience) throw Error("当前体验阶段沿用既有阶段闭环。");
       if (
         input.basisRunRevision !== run.revision ||
-        input.basisProjectRevision !== basis.projectRevision
+        input.basisProjectRevision !== basis.projectRevision ||
+        (parent.relation !== "root" &&
+          (!issuing ||
+            issuing.turnId !== invocation.turnId ||
+            issuing.state !== "running" ||
+            !this.attemptCurrent(parent, issuing, basis)))
       )
         throw new DelegationError(
           "stale-basis",
@@ -531,7 +786,7 @@ export class CollaborationService {
         const matches = namedExperts(experts, task.title, true);
         if (matches.length === 1) return { ...task, roleId: matches[0].id };
         if (
-          input.tasks.length === 1 &&
+          (input.tasks.length === 1 || explicit.length > 0) &&
           mentioned.length > 0 &&
           task.sources.some(
             (source) =>
@@ -542,7 +797,7 @@ export class CollaborationService {
         )
           throw new DelegationError(
             "invalid-proposal",
-            "当前输入提到了专家，请填写实际执行者的 roleId；明确使用普通分工时填 null。",
+            "请为本批每项点名工作填写 addressedExperts 中的 roleId 和所需 resultKind。仅辅助分工可显式填 roleId=null，不能代替受邀专家的答复。",
             { taskKey: task.key, field: "roleId", sourceId: latestInput?.id },
           );
         return task;
@@ -571,6 +826,23 @@ export class CollaborationService {
       if (depth >= this.limits.depth)
         throw Error("当前委派已达到本次协作深度预算，请汇总现有工作后继续。");
       const tasks = proposals.map((t) => {
+        if (t.outputFiles) {
+          try {
+            if (
+              t.access !== "write" ||
+              textDelivery(t) ||
+              t.relation === "handoff"
+            )
+              throw Error("仅独立写入任务可以声明成果文件。");
+            assertOutputFiles(t.outputFiles);
+          } catch (error) {
+            throw new DelegationError(
+              "invalid-proposal",
+              error instanceof Error ? error.message : "请检查预期成果文件。",
+              { taskKey: t.key, field: "outputFiles" },
+            );
+          }
+        }
         const hash = capabilityHash(
           completesTurnWithReply ? { ...t, completesTurnWithReply } : t,
         );
@@ -603,6 +875,22 @@ export class CollaborationService {
         const addressed = team?.roles.find(
           (profile) => profile.id === expert?.id,
         );
+        if (
+          t.relation === "handoff" &&
+          parent.relation !== "root" &&
+          (textDelivery(t) || !this.transferable(parent))
+        )
+          throw new DelegationError(
+            "invalid-proposal",
+            "交接须保留原任务的执行验收要求。点名或需要本人回答的专家可委派辅助工作，须自行交回结果。",
+            { taskKey: t.key, field: "relation" },
+          );
+        if (t.check && textDelivery(t))
+          throw new DelegationError(
+            "invalid-proposal",
+            "带有执行检查的任务须按 verified 验收。",
+            { taskKey: t.key, field: "resultKind" },
+          );
         const role =
           addressed ??
           (expert &&
@@ -680,7 +968,10 @@ export class CollaborationService {
           throw Error(
             "只有能够确认尚未分派的失效或取消任务可以重审，已发送或结果未知的工作不能重放。",
           );
-        if (parent.access === "read" && t.access === "write")
+        if (
+          (parent.access === "read" || issuing?.phase === "reconcile") &&
+          t.access === "write"
+        )
           throw Error("只读任务不能授予写入权限。");
         if (
           t.access === "write" &&
@@ -720,6 +1011,10 @@ export class CollaborationService {
           );
         const sources = t.sources.map((s) => {
           try {
+            if (s.type === "input" && this.directedInput(run, s.id))
+              throw Error(
+                "定向补充只交给本任务。请使用原任务输入作为分工来源。",
+              );
             const memory = this.store.projectContext(run.projectId);
             if (
               memorySourcePolicy(
@@ -770,6 +1065,9 @@ export class CollaborationService {
                     title: existing.title,
                     ...(existing.role ? { role: existing.role } : {}),
                     verification: existing.verification,
+                    check: existing.check,
+                    resultKind: existing.resultKind,
+                    outputFiles: existing.outputFiles,
                     basis: existing.basis,
                     sources: existing.sources,
                     parentRevision: existing.parentRevision,
@@ -822,6 +1120,41 @@ export class CollaborationService {
         visited.add(id);
       };
       tasks.forEach((a) => visit(a.id));
+      const depends = (
+        from: string,
+        to: string,
+        seen = new Set<string>(),
+      ): boolean => {
+        if (seen.has(from)) return false;
+        seen.add(from);
+        return (
+          graph.get(from)?.some((id) => id === to || depends(id, to, seen)) ??
+          false
+        );
+      };
+      for (const a of tasks) {
+        if (!a.outputFiles) continue;
+        for (const b of new Map(
+          [...siblings].map((item) => [item.id, item]),
+        ).values()) {
+          if (
+            !b.outputFiles ||
+            a.id === b.id ||
+            agentSettled(b) ||
+            separateOutputs(a.outputFiles, b.outputFiles) ||
+            depends(a.id, b.id) ||
+            depends(b.id, a.id)
+          )
+            continue;
+          throw new DelegationError(
+            "invalid-proposal",
+            "任务 " +
+              b.key +
+              " 也要修改相同或重叠的文件，请合成一项或用 dependsOn 排序。",
+            { taskKey: a.key, field: "outputFiles" },
+          );
+        }
+      }
       for (const a of tasks)
         if (
           !all.some((b) => b.id === a.id && b.proposalHash === a.proposalHash)
@@ -857,7 +1190,71 @@ export class CollaborationService {
       id: m.id,
       from: m.from,
       to: m.to,
+      ...(m.intendedRecipientId
+        ? { intendedRecipientId: m.intendedRecipientId }
+        : {}),
     });
+  }
+  private routeLateFeedback(m: AgentMessage) {
+    if (m.kind !== "feedback" || m.from === "user") return false;
+    const root = this.forRun(m.rootRunId);
+    if (!root || root.id === m.to || agentSettled(root)) return false;
+    if (root.id === m.from) {
+      // Retain the coordinator's decision without sending it back to itself
+      // or reopening the original author. Proposals still require commit.
+      if (!m.responseTo?.messageId || m.responseTo.agentId !== m.to)
+        return false;
+      if (m.state === "queued") m.state = "recorded";
+      return true;
+    }
+    m.intendedRecipientId = m.to;
+    m.to = root.id;
+    return true;
+  }
+  private validateResponse(
+    from: HarnessAgent,
+    to: HarnessAgent,
+    response: NonNullable<AgentMessage["responseTo"]>,
+    messages: AgentMessage[],
+  ) {
+    const author = this.get(response.agentId);
+    if (
+      author.rootRunId !== from.rootRunId ||
+      author.id === from.id ||
+      (author.role && author.role.id === from.role?.id)
+    )
+      throw Error("回应须指向当前协作中另一位成员的具体任务。");
+    if (to.id !== author.id && (to.parentId || !from.parentId))
+      throw Error("回应只能发给原作者或总控。");
+    let original: string | undefined;
+    if (response.messageId) {
+      const message = messages.find((m) => m.id === response.messageId);
+      if (
+        message &&
+        this.messageAvailable(message) &&
+        message.from === author.id &&
+        (message.state === "delivered" || message.state === "acknowledged") &&
+        message.basisRevision === this.store.run(from.rootRunId).revision &&
+        (message.to === from.id ||
+          // A point relayed in an assignment is not a decision by the recipient.
+          (!response.adoption &&
+            message.to === from.parentId &&
+            from.task.includes(response.quote)))
+      )
+        original = message.text;
+    } else if (
+      !response.adoption &&
+      from.parentId &&
+      author.parentId &&
+      (readsResult(from, author) || from.task.includes(response.quote)) &&
+      author.result?.agentId === author.id &&
+      this.validDelivery(author)
+    )
+      original = this.resultText(author);
+    if (!original?.includes(response.quote))
+      throw Error(
+        "请引用当前版本中已收到的消息或已完成的意见原文。采纳决定须引用本人直接收到的消息。",
+      );
   }
   message(runId: string, raw: unknown, invocation: CapabilityInvocation) {
     const input = agentMessageSchema.parse(raw),
@@ -866,20 +1263,28 @@ export class CollaborationService {
       input.publicUpdate && publicReplyText(input.publicUpdate).trim();
     if (input.publicUpdate && !publicUpdate)
       throw Error("公开进展需要可阅读的内容。");
-    const existing = this.messages(from.rootRunId).find(
+    const messages = this.messages(from.rootRunId);
+    const existing = messages.find(
       (m) => m.from === from.id && m.key === input.key,
     );
     if (existing) {
       if (
         existing.text !== input.text ||
-        existing.to !== input.to ||
+        (existing.intendedRecipientId ?? existing.to) !== input.to ||
         existing.kind !== input.kind ||
+        JSON.stringify(existing.responseTo) !==
+          JSON.stringify(input.responseTo) ||
         existing.publicUpdate !== publicUpdate
       )
         throw Error("消息标识已用于其他内容。");
       return existing;
     }
     const to = this.get(input.to);
+    if (input.responseTo) {
+      if (input.kind !== "feedback")
+        throw Error("请用 feedback 回应其他成员的意见。");
+      this.validateResponse(from, to, input.responseTo, messages);
+    }
     if (
       publicUpdate &&
       (!from.parentId ||
@@ -894,10 +1299,10 @@ export class CollaborationService {
       from.relation !== "root"
     )
       throw Error("只有责任上级可以调整受托指令，平级协作请发送发现或反馈。");
-    if (this.messages(from.rootRunId).length >= 1200)
+    if (messages.length >= 1200)
       throw Error("本次协作消息预算已用完，请汇总已有内容。");
-    if (to.rootRunId !== from.rootRunId || agentSettled(to))
-      throw Error("接收任务已结束或不属于本次协作。");
+    if (to.rootRunId !== from.rootRunId)
+      throw Error("接收任务不属于本次协作。");
     const m: AgentMessage = {
       ...input,
       ...(publicUpdate ? { publicUpdate } : {}),
@@ -909,11 +1314,14 @@ export class CollaborationService {
       proposalTurnId: invocation.turnId,
       createdAt: now(),
     };
+    if (agentSettled(to) && !this.routeLateFeedback(m))
+      throw Error("接收任务已结束。");
     this.saveMessage(m);
     return m;
   }
   userMessage(rootRunId: string, id: string, text: string, targetId?: string) {
     const all = this.list(rootRunId);
+    const sourceRunId = this.store.input(id)?.runId;
     for (const a of all.filter(
       (a) =>
         !agentSettled(a) &&
@@ -925,6 +1333,7 @@ export class CollaborationService {
         key: id,
         rootRunId,
         from: "user",
+        sourceRunId,
         to: a.id,
         kind: "instruction",
         text,
@@ -934,39 +1343,66 @@ export class CollaborationService {
       };
       if (!this.messages(rootRunId).some((old) => old.id === m.id))
         this.saveMessage(m);
-      // New instructions invalidate unsent proposals, but never erase in-flight outcomes.
-      if (a.status === "proposed") {
+      // A directed note belongs to this proposal. Only a change to the
+      // overall request invalidates all proposals based on the old version.
+      if (!targetId && a.status === "proposed") {
         a.status = "cancelled";
         a.reason = "委派尚未发送，用户要求已更新。";
         this.save(a, "invalidated");
       }
     }
   }
+  private recordDelivery(m: AgentMessage, turnId: string) {
+    this.store.transaction(() => {
+      m.state = "delivered";
+      m.deliveredTurnId = turnId;
+      this.saveMessage(m);
+      if (m.from !== "user") return;
+      const input = this.store.input(m.key);
+      if (
+        input?.delivery === "queued" &&
+        input.runId !== m.rootRunId &&
+        input.runId === this.get(m.to).executionRunId &&
+        input.text === m.text
+      ) {
+        this.store.putInput({ ...input, delivery: "delivered" });
+      }
+    });
+  }
   deliver(runId: string, turnId: string, ids: string[] = []) {
     const a = this.forRun(runId);
     if (!a) return;
     for (const m of this.messages(a.rootRunId).filter(
-      (m) => m.to === a.id && m.state === "queued" && ids.includes(m.id),
-    )) {
-      m.state = "delivered";
-      m.deliveredTurnId = turnId;
-      this.saveMessage(m);
-    }
+      (m) =>
+        m.to === a.id &&
+        m.state === "queued" &&
+        ids.includes(m.id) &&
+        this.messageAvailable(m),
+    ))
+      this.recordDelivery(m, turnId);
   }
   acknowledge(runId: string, ids: string[], invocation: CapabilityInvocation) {
     const a = this.actor(runId, invocation);
     this.store.transaction(() => {
+      const messages = this.messages(a.rootRunId);
       for (const id of ids) {
-        const m = this.messages(a.rootRunId).find(
-          (m) => m.id === id && m.to === a.id,
-        );
-        if (!m || !["delivered", "acknowledged"].includes(m.state))
+        const m = messages.find((m) => m.id === id && m.to === a.id);
+        if (
+          !m ||
+          !this.messageAvailable(m) ||
+          !["delivered", "acknowledged"].includes(m.state)
+        )
           throw Error("只能确认本任务已经收到的消息。");
+        if (m.state === "acknowledged") continue;
         m.state = "acknowledged";
+        m.acknowledgedTurnId = invocation.turnId;
         this.saveMessage(m);
       }
     });
-    return { acknowledged: ids, note: "确认已读；不表示相关修改已经完成。" };
+    return {
+      acknowledged: ids,
+      note: "已读回执仅表示确认阅读，回应、采纳及实施各需依据。",
+    };
   }
   children(a: HarnessAgent) {
     return this.list(a.rootRunId).filter((b) => b.parentId === a.id);
@@ -991,9 +1427,7 @@ export class CollaborationService {
       )) {
         child.status = !success
           ? "cancelled"
-          : same(child.basis, basis) &&
-              child.parentRevision === this.store.run(runId).revision &&
-              this.fresh(child)
+          : this.assignmentCurrent(child, basis)
             ? "queued"
             : "stale";
         if (child.status === "stale") {
@@ -1012,10 +1446,15 @@ export class CollaborationService {
       )) {
         m.state =
           success &&
-          !agentSettled(this.get(m.to)) &&
           m.basisRevision === this.store.run(actor.rootRunId).revision
             ? "queued"
             : "cancelled";
+        if (
+          m.state === "queued" &&
+          agentSettled(this.get(m.to)) &&
+          !this.routeLateFeedback(m)
+        )
+          m.state = "cancelled";
         if (
           m.state === "queued" &&
           m.publicUpdate &&
@@ -1035,30 +1474,89 @@ export class CollaborationService {
       return needsReview;
     });
   }
+  // A directed correction advances the owner's input revision without changing
+  // the root or exposing that input to descendants. A new read-only check gets
+  // its own snapshot, so it can settle work begun before the correction.
+  private ancestorRevisions(a: HarnessAgent, original = false) {
+    const revisions: Record<string, number> = {};
+    while (a.parentId) {
+      const parent = this.get(a.parentId);
+      if (parent.relation === "root") break;
+      revisions[parent.executionRunId] = original
+        ? a.parentRevision
+        : this.store.run(parent.executionRunId).revision;
+      a = parent;
+    }
+    return revisions;
+  }
+  private attemptCurrent(
+    a: HarnessAgent,
+    attempt: AgentAttempt,
+    basis = this.basis(a.rootRunId),
+  ) {
+    const ancestors =
+      attempt.ancestorRevisions ?? this.ancestorRevisions(a, true);
+    return (
+      same(attempt.basis, basis) &&
+      attempt.revision === this.store.run(a.executionRunId).revision &&
+      Object.entries(ancestors).every(
+        ([id, revision]) => this.store.findRun(id)?.revision === revision,
+      )
+    );
+  }
+  assignmentCurrent(a: HarnessAgent, basis = this.basis(a.rootRunId)) {
+    if (!a.parentId || !same(a.basis, basis) || !this.fresh(a)) return false;
+    const parent = this.get(a.parentId);
+    if (a.parentRevision !== this.store.run(parent.executionRunId).revision)
+      return false;
+    if (parent.relation === "root") return true;
+    const issuing = parent.attempts.findLast(
+      (t) => t.turnId === a.proposalTurnId,
+    );
+    return (
+      !!issuing &&
+      ["running", "completed"].includes(issuing.state) &&
+      (a.access === "read" || issuing.phase !== "reconcile") &&
+      this.attemptCurrent(parent, issuing, basis)
+    );
+  }
   ready(rootRunId: string): HarnessAgent[] {
     const all = this.list(rootRunId),
       root = this.store.run(rootRunId);
     if (!["starting", "running"].includes(root.status)) return [];
+    // A pause request does not release the slot. The native turn must stop.
     const running = all.filter(
-      (a) => a.relation !== "root" && a.status === "running",
+      (a) =>
+        a.relation !== "root" &&
+        (a.status === "running" ||
+          (a.status === "paused" &&
+            this.store.findRun(a.executionRunId)?.status === "pausing")),
     ).length;
     const result: HarnessAgent[] = [];
     for (const a of all.filter(
       (a) => a.status === "queued" && a.relation !== "root",
     )) {
-      const deps = a.dependsOn.map((id) => this.get(id));
-      if (deps.some((d) => agentSettled(d) && d.status !== "completed")) {
-        a.status = "blocked";
-        a.reason = "前置任务未完成，未开始后续操作。";
-        this.save(a, "dependency.blocked");
-        continue;
+      if (!a.attempts.length) {
+        const deps = a.dependsOn.map((id) => this.get(id));
+        if (deps.some((d) => agentSettled(d) && !this.validDelivery(d))) {
+          a.status = "blocked";
+          a.reason = "前置任务未通过验收，未开始后续操作。";
+          this.save(a, "dependency.blocked");
+          continue;
+        }
+        if (deps.some((d) => d.status !== "completed")) continue;
       }
-      if (deps.some((d) => d.status !== "completed")) continue;
-      if (!same(a.basis, this.basis(rootRunId)) && !a.attempts.length) {
-        a.status = "stale";
-        a.reason = "发送前依据已变化，等待重新判断。";
-        this.save(a, "stale");
-        continue;
+      if (!this.assignmentCurrent(a)) {
+        if (!a.attempts.length) {
+          a.status = "stale";
+          a.reason = "发送前依据已变化，等待重新判断。";
+          this.save(a, "stale");
+          continue;
+        }
+        if (a.phase !== "reconcile") {
+          a.phase = "reconcile";
+          this.save(a, "reconciliation.required");
+        }
       }
       if (running + result.length < this.limits.concurrent) result.push(a);
     }
@@ -1123,12 +1621,49 @@ export class CollaborationService {
     this.save(a, "dispatched");
     return run;
   }
+  async prepareWorkspace(run: Run) {
+    const a = this.get(run.agent!.id);
+    const { workspace, working } = await this.workspaces.prepare(
+      a,
+      this.list(a.rootRunId),
+    );
+    try {
+      // Copying is asynchronous. Keep any messages or revisions received meanwhile.
+      this.store.transaction(() => {
+        const latest = this.get(a.id);
+        if (
+          latest.proposalHash !== a.proposalHash ||
+          (latest.workspace &&
+            latest.workspace.directory !== workspace.directory)
+        )
+          throw Error("协作目标已经变化，未启动独立工作区。");
+        if (!latest.workspace) {
+          latest.workspace = workspace;
+          this.save(latest, "workspace.prepared");
+        }
+        const child = this.store.run(run.id);
+        child.cwd = working;
+        this.store.putRun(child);
+      });
+    } catch (error) {
+      if (
+        !a.workspace &&
+        this.forRun(run.id)?.workspace?.directory !== workspace.directory
+      )
+        await this.workspaces.discard(workspace);
+      throw error;
+    }
+    return this.store.run(run.id);
+  }
   start(runId: string) {
     const a = this.forRun(runId);
     if (!a || a.relation === "root") return null;
     const root = this.store.run(a.rootRunId),
       run = this.store.run(runId);
-    if (!["running", "starting"].includes(root.status) || a.status === "paused")
+    if (
+      !["running", "starting"].includes(root.status) ||
+      a.status !== "running"
+    )
       throw Error("整体工作已暂停，不能继续分派。");
     if (
       a.attempts.filter((t) => t.phase === "reconcile").length >= 3 ||
@@ -1146,8 +1681,10 @@ export class CollaborationService {
       id: randomUUID(),
       phase: a.phase,
       basis: this.basis(a.rootRunId),
+      ancestorRevisions: this.ancestorRevisions(a),
       revision: run.revision,
       state: "dispatching" as const,
+      prepared: true as const,
       threadId: run.threadId,
       turnId: null,
       startedAt: now(),
@@ -1157,20 +1694,41 @@ export class CollaborationService {
     this.save(a, "attempt.prepared");
     return attempt;
   }
+  // A sibling can replace an upstream file while a worker is still deriving
+  // its output. Check the same input versions at dispatch and at publication.
+  private dependenciesCurrent(a: HarnessAgent) {
+    return a.dependsOn.every((id) => {
+      const upstream = this.get(id);
+      return (
+        this.validDelivery(upstream) &&
+        this.workspaces.previousOutputCurrent(upstream)
+      );
+    });
+  }
   readyToSend(runId: string) {
     const a = this.forRun(runId),
       t = a?.attempts.at(-1);
-    if (!a || !t || t.state !== "dispatching" || a.status !== "running")
-      return false;
     if (
-      same(t.basis, this.basis(a.rootRunId)) &&
-      t.revision === this.store.run(runId).revision &&
-      a.status === "running"
+      !a ||
+      !t?.prepared ||
+      t.state !== "dispatching" ||
+      a.status !== "running"
     )
+      return false;
+    delete t.prepared;
+    if (
+      this.attemptCurrent(a, t) &&
+      (t.phase === "reconcile" ||
+        (this.assignmentCurrent(a) && this.dependenciesCurrent(a)))
+    ) {
+      this.save(a, "attempt.dispatching");
       return true;
+    }
     t.state = "cancelled";
     t.completedAt = now();
-    a.status = a.attempts.some((attempt) => !!attempt.turnId)
+    a.status = a.attempts.some(
+      (attempt) => !!attempt.turnId || attempt.state === "unknown",
+    )
       ? "uncertain"
       : "stale";
     if (a.status === "uncertain") a.phase = "reconcile";
@@ -1188,12 +1746,31 @@ export class CollaborationService {
       ["dispatching", "running"].includes(t.state)
     ) {
       if (t.turnId && t.turnId !== turnId) throw Error("协作执行回合不符。");
+      delete t.prepared;
       t.turnId = turnId;
       t.threadId = this.store.run(runId).threadId;
       t.state = "running";
       this.save(a, "attempt.started");
     }
     this.deliver(runId, turnId, messageIds);
+  }
+  private transferable(a: HarnessAgent) {
+    return (
+      !textDelivery(a) &&
+      !this.store
+        .run(a.rootRunId)
+        .expertTeam?.roles.some((role) => role.id === a.role?.id)
+    );
+  }
+  // Handoffs add requirements. An ordinary subtask starts its own contract.
+  private deliveryChain(agent: HarnessAgent) {
+    const chain = [agent];
+    while (agent.relation === "handoff" && agent.parentId) {
+      agent = this.get(agent.parentId);
+      if (agent.relation === "root") break;
+      chain.unshift(agent);
+    }
+    return chain;
   }
   private resultEvidence(
     a: HarnessAgent,
@@ -1208,8 +1785,7 @@ export class CollaborationService {
         (attempt) =>
           attempt.turnId === a.completionRetry &&
           attempt.state === "completed" &&
-          attempt.revision === this.store.run(a.executionRunId).revision &&
-          same(attempt.basis, this.basis(a.rootRunId)),
+          this.attemptCurrent(a, attempt),
       );
     return actionEvidence(
       this.store,
@@ -1218,69 +1794,236 @@ export class CollaborationService {
       retry ? a.completionRetry : turnId,
     );
   }
+  // Some adapters show the tool output without a host item ID. Only the
+  // executing worker can list receipts, from its own current, eligible turn.
+  private reportRecords(actor: HarnessAgent, turnId?: string) {
+    if (!actor.parentId || textDelivery(actor)) return undefined;
+    const runId = actor.executionRunId;
+    const t = actor.attempts.at(-1);
+    if (
+      turnId
+        ? t?.turnId !== turnId || t.state !== "running"
+        : !actor.completionRetry
+    )
+      return undefined;
+    return this.store
+      .items(runId)
+      .filter(
+        (item) =>
+          item.turnId === turnId || item.turnId === actor.completionRetry,
+      )
+      .filter((item) => this.successfulRecord(actor, item))
+      .slice(-24)
+      .flatMap((item) => {
+        const quote = prefix(evidenceExcerpt(item), 240);
+        if (!quote || item.id.length > 500) return [];
+        const source = { runId, type: "item" as const, id: item.id, quote };
+        try {
+          const receipt = this.resultEvidence(actor, source, turnId ?? "");
+          return [{ source, type: receipt.type, exitCode: item.exitCode }];
+        } catch {
+          return [];
+        }
+      })
+      .slice(-10);
+  }
+  private successfulRecord(a: HarnessAgent, item: WorkItem) {
+    if (
+      item.status !== "completed" ||
+      (item.type === "commandExecution" && item.exitCode !== 0) ||
+      (a.phase === "reconcile" &&
+        item.type === "fileChange" &&
+        item.turnId === a.attempts.at(-1)?.turnId)
+    )
+      return false;
+    try {
+      const native = JSON.parse(item.details);
+      return !(
+        native.success === false ||
+        native.isError === true ||
+        native.error ||
+        native.result?.isError === true
+      );
+    } catch {
+      return false;
+    }
+  }
+  private checkAssessments(a: HarnessAgent, report: AgentReport) {
+    if (textDelivery(a) || report.outcome !== "succeeded") return;
+    const records = new Map(
+      report.evidence
+        .map((source) => this.store.item(a.executionRunId, source.id))
+        .filter((item) => this.successfulRecord(a, item))
+        .map((item) => [item.id, item]),
+    );
+    if (!records.size)
+      throw Error(
+        "请提供已完成的工具记录作为检查证据。用户输入和回复正文只用于说明任务和结果。",
+      );
+    const criteria = this.deliveryChain(a);
+    if (report.assessments?.length !== criteria.length)
+      throw Error(
+        "请逐项核对 collaboration.criteria 的验收要求并填写 assessments。工具成功本身不能证明结论。",
+      );
+    for (const { id, check } of criteria) {
+      const assessment = report.assessments.find(
+        (entry) => entry.agentId === id,
+      );
+      if (
+        assessment?.verdict !== "met" ||
+        !assessment.evidenceIds.length ||
+        !assessment.evidenceIds.every((itemId) => records.has(itemId))
+      )
+        throw Error(
+          `验收要求 ${id} 未确认或缺少对应的成功记录。证据不足时请如实报告受阻或未知。`,
+        );
+      if (
+        check &&
+        !assessment.evidenceIds.some((itemId) => {
+          const item = records.get(itemId)!;
+          return (
+            item.type === "commandExecution" &&
+            matchesCommand(item, check.command) &&
+            (!check.outputIncludes || item.text.includes(check.outputIncludes))
+          );
+        })
+      )
+        throw Error(`验收要求 ${id} 的命令或输出与实际执行记录不符。`);
+    }
+  }
+  private validReport(a: HarnessAgent, attempt: AgentAttempt) {
+    const report = attempt.report;
+    if (
+      !report ||
+      report.agentId !== a.id ||
+      report.attemptId !== attempt.id ||
+      report.sources.length !== report.evidence.length
+    )
+      return false;
+    try {
+      this.checkAssessments(a, report);
+      // A repaired result may reference the prior turn explicitly authorized
+      // in resultEvidence. Keep that recorded turn even after clearing the retry.
+      return report.sources.every(
+        (s, index) =>
+          s.turnId &&
+          this.sourceAvailable(report.evidence[index]) &&
+          actionEvidence(
+            this.store,
+            a.executionRunId,
+            report.evidence[index],
+            s.turnId,
+          ).hash === s.hash,
+      );
+    } catch {
+      return false;
+    }
+  }
   report(runId: string, raw: unknown, invocation: CapabilityInvocation) {
-    const proposed = agentReportSchema.parse(raw),
+    const run = this.activeRun(runId, invocation),
+      locale = run.executionLocale ?? "zh-CN",
+      tr = (source: string) => translateAppText(source, locale),
+      a = this.forRun(runId),
+      t = a?.attempts.at(-1);
+    if (
+      !a?.parentId ||
+      run.agent?.id !== a.id ||
+      !t ||
+      t.turnId !== invocation.turnId ||
+      t.state !== "running" ||
+      !raw ||
+      typeof raw !== "object" ||
+      !("agentId" in raw && raw.agentId === a.id) ||
+      !("attemptId" in raw && raw.attemptId === t.id)
+    )
+      throw Error(
+        tr(
+          "结果不属于当前智能体和执行尝试。请核对 collaboration.agentId 和 collaboration.attemptId。",
+        ),
+      );
+    if (this.waiting(runId))
+      throw Error("仍有受托工作未接回，请先等结果或明确结束子任务。");
+    const rejected = (reason: string) => {
+      if ((a.access === "read" || a.outputFiles) && !t.resultRejected) {
+        t.resultRejected = true;
+        this.save(a, "result.rejected");
+      }
+      // Never echo rejected inputs or supply a receipt on the caller's behalf.
+      // Only the scoped state read can return eligible records.
+      const guidance = textDelivery(a)
+        ? tr("答复或讨论可填写 evidence=[]。请直接交回本人的答复，勿重复执行。")
+        : formatAppText(
+            "调用 selfme_agents_state({})，把 availableEvidence 中支持结论的 source 原样放入 evidence。成功时 assessments 必须恰好 {0} 项，每个 collaboration.criteria 的 agentId 一项。仅填 agentId、verdict（met / unmet / unknown）、evidenceIds（source.id 数组）、finding 和 limitations（均为非空文本）。证据不足报 blocked 或 unknown。只修正报告，勿重复执行。",
+            [this.deliveryChain(a).length],
+            locale,
+          );
+      return Error(reason + " " + guidance);
+    };
+    const parsed = agentReportSchema.safeParse(raw);
+    if (!parsed.success) {
+      if (t.report) throw Error("已提交的结果不能覆盖。");
+      // Strict schema paths contain declared keys and indices. Zod messages
+      // and unrecognized keys can contain arbitrary submitted data.
+      const fields = parsed.error.issues
+        .slice(0, 4)
+        .map(
+          ({ path }) =>
+            path.reduce<string>(
+              (field, key) =>
+                typeof key === "number"
+                  ? `${field}[${key}]`
+                  : field
+                    ? `${field}.${String(key)}`
+                    : String(key),
+              "",
+            ) || "selfme_agent_result",
+        );
+      const message = formatAppText(
+        "请修正 selfme_agent_result 的字段 {0}，仅使用声明的字段。",
+        [fields.join(", ")],
+        locale,
+      );
+      throw rejected(
+        [
+          message,
+          ...(fields.includes("outcome")
+            ? [tr("outcome 只能填 succeeded、failed、blocked 或 unknown。")]
+            : []),
+          ...(fields.includes("summary")
+            ? [tr("summary 需为 1 至 6000 个字符的文字。")]
+            : []),
+        ].join(" "),
+      );
+    }
+    const proposed = parsed.data,
       report = {
         ...proposed,
         evidence: proposed.evidence.filter((source) => source.type === "item"),
-      },
-      a = this.actor(runId, invocation),
-      t = a.attempts.at(-1);
-    if (
-      a.id !== report.agentId ||
-      !t ||
-      t.id !== report.attemptId ||
-      t.turnId !== invocation.turnId ||
-      t.state !== "running"
-    )
-      throw Error("结果不属于当前智能体和执行尝试。");
-    if (this.waiting(runId))
-      throw Error("仍有受托工作未接回，请先等结果或明确结束子任务。");
+      };
     if (t.report) {
       const { sources: _, invocationId: __, ...old } = t.report;
       if (capabilityHash(old) !== capabilityHash(report))
         throw Error("已提交的结果不能覆盖。");
       return { accepted: true, duplicate: true, applied: false };
     }
-    let sources: ActionEvidence[];
-    try {
-      sources = report.evidence.map((source) =>
-        this.resultEvidence(a, source, invocation.turnId),
-      );
-      if (
-        report.outcome === "succeeded" &&
-        a.resultKind !== "reply" &&
-        a.resultKind !== "discussion" &&
-        !sources.some(({ source }) => {
-          const item = this.store.item(runId, source.id);
-          if (
-            item.status !== "completed" ||
-            (item.type === "commandExecution" && item.exitCode !== 0) ||
-            (a.phase === "reconcile" && item.type === "fileChange")
-          )
-            return false;
-          try {
-            const native = JSON.parse(item.details);
-            return !(
-              native.success === false ||
-              native.isError === true ||
-              native.error ||
-              native.result?.isError === true
-            );
-          } catch {
-            return false;
-          }
-        })
-      )
-        throw Error(
-          "请提供已完成的工具记录作为检查证据。用户输入和回复正文只用于说明任务和结果。",
+    const sources = report.evidence.map((source) => {
+      try {
+        return this.resultEvidence(a, source, invocation.turnId);
+      } catch {
+        throw rejected(
+          formatAppText(
+            "evidence[{0}] 需要本任务实际完成的工具记录和准确摘录。",
+            [proposed.evidence.indexOf(source)],
+            locale,
+          ),
         );
-    } catch (error) {
-      if (a.access === "read" && !t.resultRejected) {
-        t.resultRejected = true;
-        this.save(a, "result.rejected");
       }
-      throw error;
+    });
+    try {
+      this.checkAssessments(a, report);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      throw rejected(tr(error.message));
     }
     t.report = { ...report, sources, invocationId: invocation.id };
     this.save(a, "result.received");
@@ -1300,6 +2043,7 @@ export class CollaborationService {
     runId: string,
     turnId: string,
     success: boolean,
+    check?: WorkspaceCheck,
   ): "wait" | "continue" | "done" | "question" | null {
     const a = this.forRun(runId);
     if (!a || a.relation === "root") return null;
@@ -1329,12 +2073,8 @@ export class CollaborationService {
       this.save(a, "continuing");
       return "continue";
     }
-    const current =
-      success &&
-      same(t.basis, this.basis(a.rootRunId)) &&
-      t.revision === run.revision;
-    const textResult =
-      a.resultKind === "reply" || a.resultKind === "discussion";
+    const current = success && this.attemptCurrent(a, t);
+    const textResult = textDelivery(a);
     if (
       current &&
       textResult &&
@@ -1346,10 +2086,11 @@ export class CollaborationService {
           agentId: a.id,
           attemptId: t.id,
           outcome: "succeeded",
-          summary: reply.text.trim().slice(0, 6000),
+          summary: prefix(reply.text.trim(), 6000),
           evidence: [],
         };
         a.replyItemId = reply.itemId;
+        a.replyHash = capabilityHash(reply.text.trim());
         delete a.completionRetry;
         delete a.reason;
         a.status = "completed";
@@ -1364,21 +2105,23 @@ export class CollaborationService {
       current &&
       t.report &&
       !(textResult && t.report.outcome === "succeeded") &&
-      t.report.sources.every((s) => {
-        try {
-          return this.resultEvidence(a, s.source, turnId).hash === s.hash;
-        } catch {
-          return false;
-        }
-      });
+      this.validReport(a, t);
     const needsResult = !valid || t.report?.outcome === "unknown";
     if (
       current &&
       needsResult &&
-      a.access === "read" &&
-      (t.resultRejected || a.completionRetry || textResult)
+      (a.access === "read" ||
+        (a.outputFiles && (!t.report || a.completionRetry))) &&
+      (t.resultRejected || a.completionRetry || textResult || !!a.outputFiles)
     ) {
       if (a.completionRetry) {
+        if (a.outputFiles) {
+          a.status = "blocked";
+          a.reason = "缺少有效的核对记录，副本已保留，原项目未改动。";
+          delete a.completionRetry;
+          this.save(a, "result.repair.blocked");
+          return "done";
+        }
         const draft = this.store.finalReply(runId, a.completionRetry);
         a.status = "blocked";
         a.reason = "补交结果未通过核对，保留已有内容并交回总控。";
@@ -1386,10 +2129,11 @@ export class CollaborationService {
           agentId: a.id,
           attemptId: t.id,
           outcome: "blocked",
-          summary: draft.text.trim().slice(0, 6000) || a.reason,
+          summary: prefix(draft.text.trim(), 6000) || a.reason,
           evidence: [],
         };
         a.replyItemId = draft.itemId;
+        a.replyHash = capabilityHash(draft.text.trim());
         delete a.completionRetry;
         this.save(a, "result.repair.blocked");
         return "done";
@@ -1413,6 +2157,48 @@ export class CollaborationService {
       invocationId: _invocation,
       ...acceptedReport
     } = t.report!;
+    if (a.outputFiles && acceptedReport.outcome === "succeeded") {
+      const w = a.workspace;
+      const root = this.store.run(a.rootRunId);
+      const ready =
+        w?.status === "working" &&
+        check?.turnId === turnId &&
+        check.hashes &&
+        ["running", "starting"].includes(root.status) &&
+        a.status === "running" &&
+        this.assignmentCurrent(a) &&
+        this.dependenciesCurrent(a);
+      if (!ready || !w) {
+        a.status = "blocked";
+        a.reason = check?.reason
+          ? "文件核对未通过，原件未改动，已保留工作副本。"
+          : "交付依据或文件核对记录已变化，未合入原项目。";
+        if (w?.status === "working") {
+          w.status = "conflict";
+          w.reason = check?.reason ?? a.reason;
+        }
+        this.save(a, "workspace.blocked");
+        return "done";
+      }
+      w.hashes = check.hashes;
+      w.status = "applying";
+      this.save(a, "workspace.applying");
+      const receipt = this.workspaces.apply(a);
+      w.status = receipt.status;
+      w.changed = receipt.files;
+      w.reason = receipt.reason;
+      if (w.status !== "merged") {
+        a.status = "blocked";
+        a.reason =
+          w.status === "rolledBack"
+            ? "合入未完成，已回滚本次改动并保留工作副本。"
+            : w.status === "conflict"
+              ? "合入时发现冲突，已保留原件和工作副本。"
+              : "有文件未能安全恢复，已保留工作副本和恢复记录，请先核对。";
+        this.save(a, "workspace." + w.status);
+        return "done";
+      }
+    }
     a.result = acceptedReport;
     delete a.completionRetry;
     a.status =
@@ -1423,6 +2209,7 @@ export class CollaborationService {
           : "blocked";
     a.reason = a.result.summary;
     this.save(a, "result.accepted");
+    if (a.workspace?.status === "merged") void this.workspaces.cleanup(a);
     return "done";
   }
   setStatus(id: string, status: HarnessAgent["status"], reason?: string) {
@@ -1431,6 +2218,65 @@ export class CollaborationService {
     if (reason) a.reason = reason;
     this.save(a, "status");
   }
+  // Recheck the actual receipt before handing it back or starting a dependent
+  // task. Historical completion alone is insufficient after a revision or restart.
+  validDelivery(a: HarnessAgent) {
+    if (a.status !== "completed" || a.result?.outcome !== "succeeded")
+      return false;
+    const author = this.get(a.result.agentId);
+    const attempt = author.attempts.at(-1);
+    if (
+      author.status !== "completed" ||
+      (author.outputFiles && author.workspace?.status !== "merged") ||
+      author.rootRunId !== a.rootRunId ||
+      author.result?.attemptId !== a.result.attemptId ||
+      attempt?.id !== a.result.attemptId
+    )
+      return false;
+    const chain = this.deliveryChain(author);
+    const basis =
+      this.snapshot?.rootRunId === a.rootRunId
+        ? this.snapshot.basis
+        : this.basis(a.rootRunId);
+    if (!chain.some((owner) => owner.id === a.id)) return false;
+    for (const [index, owner] of chain.entries()) {
+      const latest = owner.attempts.at(-1);
+      const successor = chain[index + 1];
+      if (
+        latest?.state !== "completed" ||
+        !this.attemptCurrent(owner, latest, basis) ||
+        !this.fresh(owner) ||
+        (successor &&
+          (!this.transferable(owner) ||
+            successor.proposalTurnId !== latest.turnId))
+      )
+        return false;
+    }
+    if (textDelivery(author)) {
+      if (chain.length !== 1 || !attempt.turnId) return false;
+      const reply = this.store.finalReply(
+        author.executionRunId,
+        attempt.turnId,
+      );
+      const text = reply.text.trim();
+      return (
+        (!author.replyItemId ||
+          (reply.itemId === author.replyItemId &&
+            this.sourceAvailable({
+              runId: author.executionRunId,
+              type: "item",
+              id: author.replyItemId,
+            }))) &&
+        (author.replyHash ? prefix(text, 6000) : text.slice(0, 6000)) ===
+          a.result.summary &&
+        (!author.replyHash || capabilityHash(text) === author.replyHash)
+      );
+    }
+    return (
+      attempt.report?.outcome === "succeeded" &&
+      this.validReport(author, attempt)
+    );
+  }
   resolveHandoff(runId: string) {
     const parent = this.forRun(runId);
     if (!parent || parent.relation === "root" || parent.status !== "waiting")
@@ -1438,35 +2284,31 @@ export class CollaborationService {
     const children = this.children(parent),
       successor = children.findLast((a) => a.relation === "handoff");
     if (!successor || children.some((a) => !agentSettled(a))) return false;
-    // The successor's accepted receipt retains its actual author and native evidence.
-    parent.result = successor.result
-      ? {
-          ...successor.result,
-          agentId: parent.id,
-          attemptId: parent.attempts.at(-1)?.id ?? successor.result.attemptId,
-          summary: `由「${successor.title}」接续：${successor.result.summary}`,
-        }
-      : undefined;
+    if (successor.status === "completed" && !this.validDelivery(successor)) {
+      parent.status = "blocked";
+      parent.reason = "交接结果未通过原任务的验收核对，保留接手者的记录。";
+      this.save(parent, "handoff.blocked");
+      return true;
+    }
+    parent.result = successor.result;
     parent.status =
       successor.status === "completed"
         ? "completed"
         : successor.status === "failed"
           ? "failed"
           : "blocked";
-    parent.reason = parent.result?.summary ?? successor.reason;
+    parent.reason = parent.result
+      ? `由「${successor.title}」接续：${parent.result.summary}`
+      : successor.reason;
     this.save(parent, "handoff.accepted");
     return true;
   }
   interrupted(runId: string, reason: string) {
     const a = this.forRun(runId);
     if (!a || a.relation === "root" || agentSettled(a)) return;
-    const t = a.attempts.at(-1);
-    if (t && ["running", "dispatching"].includes(t.state)) {
-      t.state = "unknown";
-      t.completedAt = now();
-    }
-    a.status = "uncertain";
-    a.phase = "reconcile";
+    stopAttempt(a);
+    a.status = a.attempts.at(-1)?.state === "unknown" ? "uncertain" : "paused";
+    if (a.status === "uncertain") a.phase = "reconcile";
     a.reason = reason;
     this.save(a, "interrupted");
   }
@@ -1476,16 +2318,28 @@ export class CollaborationService {
     for (const a of all)
       if (a.parentId && selected.has(a.parentId)) selected.add(a.id);
     for (const a of all.filter((a) => selected.has(a.id) && !agentSettled(a))) {
-      const t = a.attempts.at(-1);
-      if (t && ["running", "dispatching"].includes(t.state)) {
-        t.state = "unknown";
-        t.completedAt = now();
-        a.phase = "reconcile";
+      if (a.status === "proposed") {
+        a.status = "cancelled";
+        a.reason = "委派回合未完成，未发送。";
+        this.save(a, "cancelled");
+        continue;
       }
-      a.status = "paused";
-      a.reason = "已暂停；已有改动保留，接续先核对在途结果。";
-      this.save(a, "paused");
+      stopAttempt(a);
+      if (a.status !== "uncertain") {
+        a.status = "paused";
+        a.reason = "已有改动保留，接续先核对在途结果。";
+        this.save(a, "paused");
+      }
     }
+    for (const m of this.messages(rootRunId))
+      if (
+        m.state === "proposed" &&
+        (selected.has(m.from) ||
+          (selected.has(m.to) && agentSettled(this.get(m.to))))
+      ) {
+        m.state = "cancelled";
+        this.saveMessage(m);
+      }
     return all
       .filter(
         (a) => selected.has(a.id) && a.relation !== "root" && !agentSettled(a),
@@ -1496,11 +2350,7 @@ export class CollaborationService {
     for (const agent of this.list(rootRunId).filter(
       (value) => !agentSettled(value),
     )) {
-      const attempt = agent.attempts.at(-1);
-      if (attempt && ["running", "dispatching"].includes(attempt.state)) {
-        attempt.state = "unknown";
-        attempt.completedAt = now();
-      }
+      stopAttempt(agent);
       agent.status = "cancelled";
       agent.reason = "整体任务已结束。";
       this.save(agent, "ended");
@@ -1512,18 +2362,47 @@ export class CollaborationService {
       this.saveMessage(message);
     }
   }
-  resume(rootRunId: string, agentId?: string) {
+  resume(
+    rootRunId: string,
+    agentId?: string,
+    eligible: (agent: HarnessAgent) => boolean = () => true,
+  ) {
     const all = this.list(rootRunId),
       selected = new Set(agentId ? [agentId] : all.map((a) => a.id));
     for (const a of all)
       if (a.parentId && selected.has(a.parentId)) selected.add(a.id);
-    for (const a of all.filter(
-      (a) => selected.has(a.id) && ["paused", "uncertain"].includes(a.status),
-    )) {
-      a.status = a.attempts.length ? "running" : "queued";
+    const resumed = all.filter(
+      (a) =>
+        selected.has(a.id) &&
+        ["paused", "uncertain"].includes(a.status) &&
+        eligible(a),
+    );
+    for (const a of resumed) {
+      // Resuming grants eligibility, never a slot. Keep parents parked until
+      // their children are settled and preserve unanswered user choices.
+      const run = this.store.findRun(a.executionRunId);
+      const latest = a.attempts.at(-1);
+      const waiting = all.some(
+        (child) =>
+          child.parentId === a.id &&
+          (!agentSettled(child) ||
+            (child.relation === "handoff" &&
+              latest?.state === "completed" &&
+              child.proposalTurnId === latest.turnId)),
+      );
+      a.status =
+        run?.status === "awaiting_input" && run.question
+          ? "awaiting_input"
+          : waiting
+            ? "waiting"
+            : a.relation === "root"
+              ? "running"
+              : "queued";
       if (a.attempts.some((t) => t.state === "unknown")) a.phase = "reconcile";
+      delete a.reason;
       this.save(a, "resumed");
     }
+    return resumed;
   }
   view(runId: string): CollaborationView | undefined {
     const all = this.list(runId);
@@ -1571,8 +2450,101 @@ export class CollaborationService {
     return this.authorizedSourceInput(runId, inputId, input)?.references;
   }
 
+  messageAvailable(message: AgentMessage) {
+    if (message.state === "cancelled" || message.state === "proposed")
+      return false;
+    if (message.from !== "user") return true;
+    const input = this.store.input(message.key);
+    // Notes to a worker that has not started yet have no separate input record.
+    if (!input)
+      return (
+        !message.sourceRunId &&
+        !this.store.isRunSourceDeleted(message.rootRunId)
+      );
+    if (
+      (message.sourceRunId && input.runId !== message.sourceRunId) ||
+      input.text !== message.text ||
+      (input.runId !== message.rootRunId &&
+        input.runId !== this.get(message.to).executionRunId) ||
+      (input.runningMessageState &&
+        input.runningMessageState !== "adjustment-delivered")
+    )
+      return false;
+    const run = this.store.findRun(input.runId);
+    return (
+      !!run &&
+      this.memoryAvailable(run, {
+        runId: input.runId,
+        type: "input",
+        id: input.id,
+      })
+    );
+  }
+  private resultText(task: HarnessAgent) {
+    if (!task.result) return "";
+    const turn = task.attempts.at(-1)?.turnId;
+    // Pre-hash records attest only to the stored summary.
+    return textDelivery(task) &&
+      task.replyHash &&
+      turn &&
+      task.result.outcome === "succeeded"
+      ? this.store.finalReply(task.executionRunId, turn).text.trim()
+      : task.result.summary;
+  }
+  private currentResult(task: HarnessAgent) {
+    if (!task.result) return false;
+    if (task.result.outcome === "succeeded") return this.validDelivery(task);
+    const attempt = task.attempts.at(-1);
+    if (task.replyItemId) {
+      if (
+        !this.sourceAvailable({
+          runId: task.executionRunId,
+          type: "item",
+          id: task.replyItemId,
+        })
+      )
+        return false;
+      try {
+        const item = this.store.item(task.executionRunId, task.replyItemId);
+        const reply = this.store.finalReply(task.executionRunId, item.turnId);
+        if (
+          reply.itemId !== task.replyItemId ||
+          (task.replyHash
+            ? capabilityHash(reply.text.trim()) !== task.replyHash
+            : reply.text.trim().slice(0, 6000) !== task.result.summary)
+        )
+          return false;
+      } catch {
+        return false;
+      }
+    }
+    // A current failure is still useful to the coordinator, but cannot unlock a dependency.
+    return (
+      (task.status === "failed" || task.status === "blocked") &&
+      attempt?.id === task.result.attemptId &&
+      this.attemptCurrent(task, attempt) &&
+      this.fresh(task) &&
+      (!attempt.report || this.validReport(task, attempt))
+    );
+  }
+  publicSources(runId: string, sourceRunId: string): ContextSource[] {
+    const actor = this.forRun(runId);
+    if (!actor) return [];
+    const assigned = actor.sources
+      .filter((s) => s.source.runId === sourceRunId && this.sourceCurrent(s))
+      .map((s) => s.source);
+    const evidence = this.list(actor.rootRunId).flatMap((task) =>
+      readsResult(actor, task) &&
+      task.result?.evidence.some((e) => e.runId === sourceRunId) &&
+      this.currentResult(task)
+        ? task.result.evidence.filter((e) => e.runId === sourceRunId)
+        : [],
+    );
+    return [...assigned, ...evidence];
+  }
+
   messageReferences(message: AgentMessage) {
-    if (message.from !== "user") return;
+    if (message.from !== "user" || !this.messageAvailable(message)) return;
     const input = this.store.input(message.key);
     if (!input?.references?.length) return;
     const ownerId =
@@ -1582,33 +2554,58 @@ export class CollaborationService {
     return this.inputReferences(ownerId, message.key, input);
   }
 
-  context(runId: string, includeRoleInstructions = true) {
+  context(
+    runId: string,
+    includeRoleInstructions = true,
+    mode: "launch" | "inspect" = "launch",
+  ) {
     const a = this.forRun(runId);
-    if (!a) return null;
+    return a
+      ? this.withSnapshot(a.rootRunId, () =>
+          this.frame(a, includeRoleInstructions, mode),
+        )
+      : null;
+  }
+  private frame(
+    a: HarnessAgent,
+    includeRoleInstructions: boolean,
+    mode: "launch" | "inspect",
+  ) {
     const all = this.list(a.rootRunId);
-    const mailbox = this.messages(a.rootRunId).filter(
-      (m) => m.to === a.id && m.state !== "cancelled" && m.state !== "proposed",
+    const messages = this.messages(a.rootRunId).filter(
+      (m) =>
+        (m.to === a.id || (!a.parentId && m.from !== "user")) &&
+        this.messageAvailable(m),
     );
-    let resultBudget = 18000;
-    const resultFor = (b: HarnessAgent) => {
-      if (!b.result || resultBudget < 1600) return null;
-      if (
-        a.relation !== "root" &&
-        b.parentId !== a.id &&
-        !a.dependsOn.includes(b.id)
-      )
-        return null;
-      const summary = b.result.summary.slice(0, 1600);
-      resultBudget -= summary.length;
-      return {
-        outcome: b.result.outcome,
-        summary,
-        truncated: summary.length < b.result.summary.length,
-        evidence: b.result.evidence
-          .slice(0, 4)
-          .map((e) => ({ ...e, quote: e.quote.slice(0, 400) })),
-      };
-    };
+    // A passive project-state read cannot acknowledge or reveal queued mail.
+    const pending =
+      mode === "inspect"
+        ? messages.filter((m) => m.to === a.id && m.state === "queued")
+        : [];
+    const mailbox = messages.filter(
+      (m) =>
+        m.to === a.id &&
+        m.state !== "recorded" &&
+        (mode === "launch" || m.state !== "queued"),
+    );
+    const first = messageStart(mailbox, mailbox.length, 40);
+    const included = mailbox.slice(first);
+    const communications = a.parentId
+      ? undefined
+      : messages.filter(
+          (m) =>
+            m.from !== "user" &&
+            !(mode === "inspect" && m.to === a.id && m.state === "queued"),
+        );
+    const results = resultIndex(
+      a,
+      all,
+      (task) => this.currentResult(task),
+      (task) => this.resultText(task),
+    );
+    const assignmentAvailable = this.fresh(a);
+    const older = mailbox.slice(0, first).filter((m) => m.state === "queued");
+    const inFrame = new Set(included.map((m) => m.id));
     return {
       agentId: a.id,
       rootRunId: a.rootRunId,
@@ -1623,59 +2620,107 @@ export class CollaborationService {
           ? { instructions: a.role.instructions }
           : {}),
       },
-      task: a.task,
-      verification: a.verification,
+      task: assignmentAvailable ? a.task : "",
+      verification: assignmentAvailable ? a.verification : "",
       resultKind: a.resultKind,
+      ...deliveryView(a),
+      criteria:
+        a.relation !== "root" && !textDelivery(a)
+          ? this.deliveryChain(a)
+              .filter((t) => this.fresh(t))
+              .map(({ id, task, verification, check }) => ({
+                agentId: id,
+                task,
+                verification,
+                check,
+              }))
+          : undefined,
       completionRetry: a.completionRetry
-        ? { sourceTurnId: a.completionRetry }
+        ? {
+            sourceTurnId: a.completionRetry,
+            availableEvidence: this.reportRecords(a),
+          }
         : undefined,
       access: a.access,
       phase: a.phase,
       attemptId: a.attempts.at(-1)?.id ?? null,
-      basis: this.basis(a.rootRunId),
+      basis: this.snapshot!.basis,
       tasks: all.map((b) => ({
         id: b.id,
         key: b.key,
         parentId: b.parentId,
         title: b.title,
+        resultKind: b.resultKind,
+        ...(ownsAssignment(a, b) && this.fresh(b) ? deliveryView(b) : {}),
         role: b.role && {
+          id: b.role.id,
           name: roleDisplayName(b.role),
           toolId: b.role.toolId,
         },
         status: b.status,
         dependsOn: b.dependsOn,
-        reason: b.reason?.slice(0, 800),
-        result: resultFor(b),
+        reason:
+          b.reason && !b.result && ownsAssignment(a, b) && this.fresh(b)
+            ? b.reason?.slice(0, 400)
+            : undefined,
+        ...results.entry(b),
       })),
-      mailbox: mailbox.slice(-12).map((m) => ({
+      mailbox: included.map((m) => ({
         ...m,
-        text: m.text.slice(0, 1600),
         ...referenceFields(this.messageReferences(m)),
-        truncated: m.text.length > 1600,
+        truncated: false,
       })),
-      olderMessages: Math.max(0, mailbox.length - 12),
-      communications:
-        a.relation === "root"
-          ? this.messages(a.rootRunId)
-              .filter((m) => !["proposed", "cancelled"].includes(m.state))
-              .slice(-16)
-              .map((m) => ({
-                ...m,
-                text: m.text.slice(0, 1200),
-                truncated: m.text.length > 1200,
-              }))
-          : undefined,
-      dependencyResults: a.dependsOn
-        .map((id) => this.get(id))
-        .map((b) => ({ agentId: b.id, title: b.title, result: resultFor(b) })),
-      originalSources: a.sources.map(({ source }) => {
+      olderMessages: first,
+      olderUndelivered: older.length,
+      // Point to pending instructions without turning a partial view into delivery.
+      ...(pending.length
+        ? { pendingMessages: pending.length, readWith: "selfme_agents_state" }
+        : {}),
+      pendingInstructions: [...older, ...pending]
+        .filter((m) => m.kind === "instruction")
+        .slice(-12)
+        .map((m) => ({
+          messageId: m.id,
+          from: m.from,
+          basisRevision: m.basisRevision,
+          length: m.text.length,
+        })),
+      communications: communications?.slice(-16).map((m) => ({
+        ...m,
+        ...(inFrame.has(m.id)
+          ? { text: undefined, inMailbox: true }
+          : { text: prefix(m.text, 600), truncated: m.text.length > 600 }),
+      })),
+      earlierReviewPoints: communications
+        ?.slice(0, -16)
+        .filter(
+          (m) =>
+            m.responseTo?.decision === "unresolved" ||
+            m.responseTo?.adoption === "deferred",
+        )
+        .slice(-12)
+        .map((m) => ({
+          messageId: m.id,
+          from: m.from,
+          to: m.to,
+          basisRevision: m.basisRevision,
+        })),
+      olderFeedback: communications
+        ?.slice(0, -16)
+        .filter((m) => m.kind === "feedback").length,
+      dependencyResults: results.dependencyResults,
+      originalSources: a.sources.flatMap((s, index) => {
+        if (!this.sourceCurrent(s)) return [];
+        const { source } = s;
         const input =
           source.type === "input"
             ? this.authorizedSourceInput(source.runId, source.id)
             : undefined;
         return {
           ...source,
-          quote: source.quote.slice(0, 1200),
+          index,
+          quote: prefix(source.quote, 1200),
+          truncated: source.quote.length > 1200,
           ...referenceFields(input?.references),
           ...(input?.sampleMaterials?.length
             ? { sampleMaterials: input.sampleMaterials }
@@ -1686,6 +2731,7 @@ export class CollaborationService {
         a.relation === "handoff" && a.parentId
           ? (() => {
               const previous = this.get(a.parentId!);
+              if (!this.fresh(previous)) return null;
               return {
                 agentId: previous.id,
                 task: previous.task,
@@ -1694,95 +2740,253 @@ export class CollaborationService {
               };
             })()
           : null,
-      userInstructions: this.messages(a.rootRunId)
-        .filter((m) => m.from === "user" && m.state !== "cancelled")
+      userInstructions: included
+        .filter((m) => m.from === "user")
         .slice(-12)
         .map((m) => ({
-          ...m,
-          text: m.text.slice(0, 1200),
-          truncated: m.text.length > 1200,
+          id: m.id,
+          basisRevision: m.basisRevision,
+          text: prefix(m.text, 160),
+          truncated: m.text.length > 160,
         })),
       limits: this.limits,
     };
   }
+  // Derive decisions from committed replies. A quoted point can have several
+  // decisions over time, and a new assignment cannot speak for its recipient.
+  private responsePage(
+    message: AgentMessage,
+    messages: AgentMessage[],
+    beforeResponseId?: string,
+  ) {
+    const responses = messages.flatMap((reply) => {
+      const link = reply.responseTo;
+      if (
+        (message.state !== "delivered" && message.state !== "acknowledged") ||
+        reply.kind !== "feedback" ||
+        reply.from !== message.to ||
+        link?.messageId !== message.id ||
+        link.agentId !== message.from ||
+        !message.text.includes(link.quote) ||
+        reply.basisRevision !== message.basisRevision ||
+        !reply.proposalTurnId ||
+        !this.messageAvailable(reply)
+      )
+        return [];
+      // The reply body is read separately under its own access rules.
+      return [
+        {
+          messageId: reply.id,
+          agentId: reply.from,
+          turnId: reply.proposalTurnId,
+          recipientId: reply.to,
+          ...(reply.intendedRecipientId
+            ? { intendedRecipientId: reply.intendedRecipientId }
+            : {}),
+          state: reply.state,
+          quote: link.quote,
+          decision: link.decision,
+          ...(link.adoption ? { adoption: link.adoption } : {}),
+        },
+      ];
+    });
+    const end = beforeResponseId
+      ? responses.findIndex((reply) => reply.messageId === beforeResponseId)
+      : responses.length;
+    if (end < 0) throw Error("该消息的回应分页位置不存在。");
+    const first = Math.max(0, end - 10);
+    return {
+      responded: responses.length > 0,
+      responses: responses.slice(first, end),
+      olderResponses: first,
+    };
+  }
   state(
     runId: string,
-    query: { agentId?: string; messageId?: string; beforeMessageId?: string },
+    query: AgentStateQuery,
     invocation: CapabilityInvocation,
   ) {
     const actor = this.actor(runId, invocation);
     if (query.messageId) {
-      const m = this.messages(actor.rootRunId).find(
-        (m) =>
-          m.id === query.messageId &&
-          m.to === actor.id &&
-          !["cancelled", "proposed"].includes(m.state),
-      );
-      if (!m) throw Error("消息不属于当前智能体的收件箱。");
-      this.deliver(runId, invocation.turnId, [m.id]);
+      const messages = this.messages(actor.rootRunId);
+      const m = messages.find((m) => m.id === query.messageId);
+      if (!m || !this.messageAvailable(m))
+        throw Error("消息不属于当前智能体的收件箱。");
+      const recipient = m.to === actor.id && m.state !== "recorded";
+      const coordinator =
+        !actor.parentId && m.from !== "user" && m.kind === "feedback";
+      if (!recipient && m.from !== actor.id && !coordinator)
+        throw Error("消息不属于当前智能体的收件箱。");
+      const page = this.responsePage(m, messages, query.beforeResponseId);
+      // Sender and coordinator lookups never deliver a message to someone else.
+      if (recipient && m.state === "queued")
+        this.recordDelivery(m, invocation.turnId);
       return {
-        message: this.messages(actor.rootRunId).find(
-          (current) => current.id === m.id,
-        )!,
+        message: m,
+        receipt: {
+          current: m.basisRevision === this.store.run(m.rootRunId).revision,
+          recipientId: m.to,
+          ...(m.intendedRecipientId
+            ? { intendedRecipientId: m.intendedRecipientId }
+            : {}),
+          state: m.state,
+          deliveredTurnId: m.deliveredTurnId,
+          acknowledgedTurnId: m.acknowledgedTurnId,
+          ...page,
+        },
       };
     }
     if (query.agentId) {
       const a = this.get(query.agentId);
-      if (a.rootRunId !== actor.rootRunId) throw Error("任务不属于当前协作。");
+      if (!readsResult(actor, a))
+        throw Error("这项任务的原文不在当前分工范围内。");
+      const owner = ownsAssignment(actor, a) && this.fresh(a);
+      const current = this.currentResult(a);
+      const report = current ? a.result : undefined;
+      if (query.section) {
+        const index = query.index ?? -1;
+        const source =
+          query.section === "source" &&
+          actor.id === a.id &&
+          a.sources[index] &&
+          this.sourceCurrent(a.sources[index])
+            ? a.sources[index].source
+            : query.section === "evidence"
+              ? report?.evidence[index]
+              : undefined;
+        const text =
+          query.section === "result" && report
+            ? this.resultText(a)
+            : source?.quote;
+        if (!text) throw Error("此处原文不可用，请检查分工、版本和材料序号。");
+        return {
+          original: {
+            agentId: a.id,
+            section: query.section,
+            index: query.index,
+            ...(source
+              ? { runId: source.runId, type: source.type, id: source.id }
+              : {}),
+            ...originalPage(text, query.offset),
+          },
+        };
+      }
       return {
         agent: {
           id: a.id,
           parentId: a.parentId,
           title: a.title,
           role: a.role && {
+            id: a.role.id,
             name: roleDisplayName(a.role),
             toolId: a.role.toolId,
           },
-          task: a.task,
-          access: a.access,
-          verification: a.verification,
-          status: a.status,
-          reason: a.reason,
-          dependsOn: a.dependsOn,
-          result: a.result
+          ...(owner
             ? {
-                ...a.result,
-                evidence: a.result.evidence.map((e) => ({
+                task: a.task,
+                verification: a.verification,
+                check: a.check,
+                access: a.access,
+                reason: !a.result ? a.reason : undefined,
+              }
+            : {}),
+          ...(owner ? deliveryView(a) : {}),
+          ...(actor.id === a.id
+            ? {
+                availableEvidence: this.reportRecords(actor, invocation.turnId),
+              }
+            : {}),
+          resultKind: a.resultKind,
+          status: a.status,
+          dependsOn: a.dependsOn,
+          ...(actor.id === a.id
+            ? {
+                sources: a.sources.flatMap((s, index) =>
+                  this.sourceCurrent(s)
+                    ? [
+                        {
+                          ...s.source,
+                          index,
+                          quote: prefix(s.source.quote, 400),
+                          truncated: s.source.quote.length > 400,
+                        },
+                      ]
+                    : [],
+                ),
+              }
+            : {}),
+          feedback:
+            actor.parentId && actor.id !== a.id
+              ? undefined
+              : this.messages(actor.rootRunId)
+                  .filter(
+                    (m) =>
+                      m.from === a.id &&
+                      m.kind === "feedback" &&
+                      this.messageAvailable(m),
+                  )
+                  .map(({ id, to, state, intendedRecipientId }) => ({
+                    messageId: id,
+                    to,
+                    state,
+                    intendedRecipientId,
+                  })),
+          resultState: a.result ? (current ? "current" : "stale") : undefined,
+          result: report
+            ? {
+                ...report,
+                ...(a.replyHash && textDelivery(a)
+                  ? {
+                      truncated:
+                        this.resultText(a).length > report.summary.length,
+                    }
+                  : {}),
+                evidence: report.evidence.map((e, index) => ({
                   ...e,
-                  quote: e.quote.slice(0, 1200),
+                  index,
+                  quote: prefix(e.quote, 600),
+                  truncated: e.quote.length > 600,
                 })),
               }
             : null,
-          attempts: a.attempts.map((t) => ({
-            id: t.id,
-            phase: t.phase,
-            state: t.state,
-            turnId: t.turnId,
-            summary: t.report?.summary,
-          })),
+          attempts: owner
+            ? a.attempts.map(({ id, phase, state, turnId }) => ({
+                id,
+                phase,
+                state,
+                turnId,
+              }))
+            : undefined,
         },
       };
     }
     const mailbox = this.messages(actor.rootRunId).filter(
-      (m) => m.to === actor.id && !["cancelled", "proposed"].includes(m.state),
+      (m) =>
+        m.to === actor.id && m.state !== "recorded" && this.messageAvailable(m),
     );
     const end = query.beforeMessageId
       ? mailbox.findIndex((m) => m.id === query.beforeMessageId)
       : mailbox.length;
     if (end < 0) throw Error("消息分页位置不存在。");
-    const page = mailbox.slice(Math.max(0, end - 10), end);
+    const start = messageStart(mailbox, end, 10);
+    const page = mailbox.slice(start, end);
     this.deliver(
       runId,
       invocation.turnId,
       page.map((m) => m.id),
     );
     return {
-      ...this.context(runId),
-      delegation: this.delegationContext(runId),
+      ...(query.beforeMessageId
+        ? {}
+        : {
+            ...this.context(runId, true, "inspect"),
+            availableEvidence: this.reportRecords(actor, invocation.turnId),
+            delegation: this.delegationContext(runId),
+          }),
       mailbox: this.messages(actor.rootRunId).filter((m) =>
         page.some((p) => p.id === m.id),
       ),
-      hasEarlierMessages: end > 10,
+      hasEarlierMessages: start > 0,
     };
   }
 }

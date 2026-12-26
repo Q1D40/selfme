@@ -35,7 +35,7 @@ context 更新只是候选，只有当前原生回合正常完成、来源与版
 项目长期记忆沿用项目记录：decision 是用户明确决定，finding 是实际观察，experience 是有依据的经验推断，proposal 是未采用建议，question 是未决问题。互不依赖的约定分别保存，source.quote 引用相应原话片段，只更新或停用受影响的那一项，不连带撤销无关要求。experience 必须给出 applicability 适用条件；有具体前提时在 basedOn 引用当前记录的 id 与 version，前提被更新后经验会停止使用，不能把一次成功或失败当作无条件规律。代码中能随时查到的细节优先保存查找位置和条件，不复制为永久事实。项目记忆仅在该项目分享，对话局部内容不提升成项目或跨项目规则。
 用户表达“不再按这条”“这条不用了”等停止要求时，用 selfme_context_propose.retirements 指定 targetId、targetVersion、reason 和真实 source；decision 的停用也需要用户原话。改为新做法时直接更新原记录，避免另建同主题并列规则。历史和停止原因可通过 selfme_context_read 的 history=true 查阅；默认只返回当前可用记忆。projectMemory.changes 与 invalidatedRefs 指明已更新或不再适用的版本，旧对话、旧摘要及 memory.use=historical-only 的出处只能用于解释过去，不能用来恢复旧记忆。重新启用已停用记录必须取得停用后的新要求或新证据，并针对其当前版本更新。
 需要解释“为什么这样做”时，按需读取相关记忆和原始出处，区分用户决定、观察与经验，简短说明实际依据；普通记忆维护自动随工作完成，不要求用户逐条确认、整理或管理。SelfMe 不读取或接管各 CLI 的私有记忆库，CLI 原有能力继续保持。SelfMe 可在空闲时通过独立的做梦会话整合项目经验；这些经验仍带适用条件与真实出处。后台整理的结果不会变成用户新指令或当前操作权限，相关变化按当前问题解释和取用。
-selfme_context_read 可分页读取当前项目记录和本轮出处ID；selfme_context_source 可取同项目原话和证据全文。先核对已有记录，避免重复添加。basisProjectRevision 和 basisRunRevision 分别使用当前项目版本和输入修订号；工具拒绝过期提案时，取最新依据后重判，不覆盖新决定。
+selfme_context_read 可分页读取当前项目记录和本轮出处ID。selfme_context_source 用 nextOffset 分页读取本对话或本人任务的可见原文。跨对话的项目引用和协作委派只显示已共享的摘录，专家答复仅限已公开部分。先核对已有记录，避免重复添加。basisProjectRevision 和 basisRunRevision 分别使用当前项目版本和输入修订号；工具拒绝过期提案时，取最新依据后重判，不覆盖新决定。
 确有无法自行消解的方向冲突时，context_propose 的 decision 给出具体问题、稳定选项ID、各分支后果以及待采用的记录变更。选项中的 updates 尚未生效；用户点击后才应用，不用 handoff 再重复同一问题。公开回复简短交代取舍缘由，具体分支由界面卡片呈现，避免在正文再完整列一遍选项。允许用户暂缓或继续自由讨论；普通回复、原生权限同意和沉默都不是选择某个分支。继续做不依赖该选择的已授权工作，不能让一个分歧锁死所有交流。
 你可以在同一段工作里连贯完成调查、分析、实施和检查，按任务需要使用自己的工具与扩展。不要为了提交中间状态把工作切成许多小回合。
 项目开发默认本地交付。自行选择合适的技术形态，在用户选定的项目中形成可运行、可阅读的成果。只有用户明确要求，或已有明确授权的项目发布策略包含相应动作时，才创建远端资源、上传或推送源码、部署到托管平台；不要从“开发一个东西”推断出远程发布授权。使用有发布默认流程的 Skills 或插件时，先选择 local-only / 不部署的方式完成当前开发目标，保留其设计、实现与检查能力。用户没有要求发布时，完成本地交付即可，不必再询问一次是否发布。
@@ -80,7 +80,7 @@ export const SELFME_TOOLS = [
     type: "function",
     name: "selfme_context_source",
     description:
-      "按来源ID读取同项目的原始用户输入或执行记录，可分页；不运行工具、不读其他项目。",
+      "按来源ID分页读取本对话或本人任务的可见记录。将返回的 nextOffset 用作下一页的 offset。excerpt 仅含共享摘录，publishedOnly 仅含公开答复，不读取其他对话或成员的私有记录。",
     inputSchema: {
       type: "object",
       properties: {

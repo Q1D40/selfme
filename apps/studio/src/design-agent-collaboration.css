@@ -27,7 +27,10 @@
 }
 .native-collaboration-body {
   min-width: 0;
-  padding: 8px 0 4px 16px;
+  margin: 6px 0 4px 5px;
+  padding: 0 0 0 12px;
+  border-left: 1px solid var(--color-line);
+  container: native-list / inline-size;
 }
 .native-task {
   position: relative;
@@ -43,49 +46,82 @@
   pointer-events: none;
 }
 .native-task-disclosure > summary {
+  display: grid;
+  grid-template-columns: 12px 12px minmax(0, 1fr) auto;
   width: 100%;
-  min-height: 34px;
-  padding: 5px 7px 5px 0;
-  gap: 7px;
+  min-height: 35px;
+  gap: 1px 7px;
+  padding: 5px 8px 5px 4px;
   border-radius: 7px;
 }
 .native-task-disclosure > summary:hover {
   background: var(--color-hover);
-}
-.native-task-disclosure > summary > .ui-icon,
-.native-task-disclosure > summary > .ui-spinner {
-  flex: 0 0 12px;
 }
 .native-task-disclosure > summary .activity-summary-label {
   color: var(--color-text);
   font-size: 12px;
   line-height: 1.8;
 }
-.native-task[data-status="completed"]
-  .native-task-disclosure
-  > summary
-  > .ui-icon:nth-child(2) {
-  color: var(--color-accent);
+.native-task-disclosure > summary .activity-summary-meta {
+  margin: 0;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
-.native-task[data-status="failed"] .activity-summary-meta {
-  color: var(--color-danger);
+.native-task-disclosure > summary .activity-summary-meta > span + span {
+  color: var(--color-subtle);
+}
+.native-task[data-status="completed"] {
+  --native-icon-color: var(--color-accent);
+}
+.native-task[data-status="failed"] {
+  --native-icon-color: var(--color-danger);
+}
+.native-task:is([data-status="unconfirmed"], [data-status="unknown"]) {
+  --native-icon-color: var(--color-warning);
+}
+.native-task .native-task-disclosure > summary > .ui-icon:nth-child(2) {
+  color: var(--native-icon-color, inherit);
+}
+.native-task:is(
+    [data-status="failed"],
+    [data-status="unconfirmed"],
+    [data-status="unknown"]
+  )
+  .activity-summary-meta {
+  color: var(--native-icon-color);
 }
 .native-task-body {
   min-width: 0;
-  padding: 1px 7px 9px 38px;
+  padding: 0 8px 10px 42px;
 }
+.native-task-path {
+  display: block;
+  margin: 0 0 6px;
+  color: var(--color-subtle);
+  font: 11px/1.6 var(--font-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.native-task-follow-up,
 .native-task-prompt,
 .native-task-result,
 .native-task-empty {
-  margin: 4px 0 8px;
-  font-size: 11px;
-  line-height: 1.8;
+  margin: 6px 0;
+  font-size: 12px;
+  line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .native-task-prompt,
-.native-task-empty {
+.native-task-follow-up {
+  color: var(--color-muted);
+}
+.native-task-empty,
+.native-task-follow-up span {
   color: var(--color-subtle);
+}
+.native-task-follow-up span {
+  margin-right: 8px;
 }
 .native-task-result {
   color: var(--color-text);
@@ -94,104 +130,378 @@
   min-width: 0;
 }
 .native-coordination {
-  margin-top: 5px;
+  margin: 4px 0 0 4px;
 }
-@media (max-width: 700px) {
-  .native-collaboration-body {
-    padding-left: 6px;
-  }
+@container native-list (max-width: 340px) {
   .native-task-disclosure > summary {
-    flex-wrap: wrap;
+    grid-template-columns: 12px 12px minmax(0, 1fr);
   }
-  .native-task-disclosure .activity-summary-meta {
-    margin-left: 38px;
+  .native-task-disclosure > summary .activity-summary-meta {
+    grid-column: 3;
   }
 }
-.agent-task-list {
+/* A compact branch of the conversation, with one shared alignment for title,
+   decision, sources and controls. Split lines never carry state on their own. */
+.collaboration-review {
+  container: review / inline-size;
+}
+.collaboration-review .agent-collaboration-disclosure > summary {
+  font-size: 12px;
+}
+.collaboration-review
+  .agent-collaboration-disclosure
+  > summary
+  > .activity-origin {
+  font-size: inherit;
+}
+.collaboration-review[data-review="true"]
+  .agent-collaboration-disclosure
+  > summary
+  .activity-summary-label,
+.collaboration-review .review-warn,
+.collaboration-review .review-absent,
+.collaboration-review .agent-task[data-warning="true"] .agent-task-status,
+.collaboration-review
+  .agent-task[data-warning="true"]
+  .agent-task-heading
+  > .ui-icon {
+  color: var(--color-warning);
+}
+.collaboration-review .agent-task-list {
+  --rail: 22px;
+  padding: 9px 0 3px 10px;
   display: grid;
-  gap: 18px;
-  padding: 12px 0 8px 16px;
+  grid-template-columns: minmax(0, 1fr);
 }
-.agent-task {
+.collaboration-review .agent-task {
   min-width: 0;
+  position: relative;
+  padding: 0 0 12px;
 }
-.agent-task-heading {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
+.collaboration-review .agent-task:last-child {
+  padding-bottom: 0;
 }
-.agent-task-heading > .ui-icon,
-.agent-task-heading > .ui-spinner {
+.collaboration-review .agent-task:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 6.5px;
+  top: 26px;
+  bottom: -2px;
+  border-inline-start: 1px solid var(--color-line);
+  pointer-events: none;
+}
+.collaboration-review .agent-task-heading {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto auto;
+  gap: 0 8px;
+  align-items: start;
+  min-height: 24px;
+}
+.collaboration-review .agent-task-heading:has(> .agent-task-status:last-child) {
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+}
+.collaboration-review .agent-task-heading > .ui-icon,
+.collaboration-review .agent-task-heading > .ui-spinner {
   width: 14px;
   height: 14px;
-  flex: 0 0 14px;
   color: var(--color-muted);
+  margin-top: 5px;
 }
-.agent-task[data-state="completed"] .agent-task-heading > .ui-icon {
-  color: var(--color-accent);
+.collaboration-review .review-task-heading {
+  display: flex;
+  align-items: center;
+  gap: 0 13px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
-.agent-task-title {
+.collaboration-review .agent-task-title {
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--color-text);
-  font-size: 12px;
-  line-height: 1.7;
+  font-size: 12.5px;
+  font-weight: 530;
+  line-height: 24px;
 }
-.agent-task-role {
-  display: flex;
+.collaboration-review .agent-task-role {
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: 3px 9px;
+  overflow-wrap: anywhere;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 22px;
+  min-width: 0;
+}
+.collaboration-review .agent-task-role > span:first-child {
+  font-weight: 400;
+  color: inherit;
+}
+.collaboration-review .expert-tool-identity {
+  display: inline-flex;
+  color: inherit;
+  gap: 4px;
+  align-items: center;
+  max-width: 100%;
+}
+.collaboration-review .expert-tool-identity img {
+  width: 12px;
+  height: 12px;
+}
+.collaboration-review .expert-tool-identity span {
+  font-size: inherit;
+  line-height: inherit;
+}
+.collaboration-review .agent-task-status {
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 24px;
+  margin: 0;
+  white-space: normal;
+  text-align: end;
+}
+.collaboration-review .agent-task-controls {
+  display: inline-flex;
+  gap: 2px;
+}
+.collaboration-review .agent-task-controls .icon-button {
+  width: 24px;
+  height: 24px;
+}
+.collaboration-review .agent-task-result,
+.collaboration-review .agent-task-context,
+.collaboration-review .review-alert,
+.collaboration-review .agent-task-receipt {
+  line-height: 1.7;
+  font-size: 12px;
+  margin: 2px 0 0 var(--rail);
   overflow-wrap: anywhere;
 }
-.agent-task-role span:first-child,
-.agent-peer-message strong {
-  color: var(--color-text);
-  font-weight: 500;
+.collaboration-review .agent-task-result {
+  color: var(--color-muted);
+  white-space: pre-wrap;
 }
-.agent-peer-message {
-  display: grid;
-  gap: 2px;
+.collaboration-review .agent-task-instruction {
+  margin: 4px 0 10px;
+}
+.collaboration-review .review-absent {
+  font-size: 12px;
+  margin: 4px 0 10px;
+}
+.collaboration-review .review-alert {
+  color: var(--color-text);
+}
+.review-alert > span {
+  margin-right: 8px;
+  color: var(--color-warning);
+}
+.collaboration-review .review-process {
+  margin: 1px 0 0 var(--rail);
+  min-width: 0;
+}
+.collaboration-review .review-process > summary {
+  min-height: 23px;
+  gap: 4px;
+  line-height: 1.6;
+}
+.collaboration-review .review-process > summary .activity-summary-meta {
+  font-size: inherit;
+  gap: 0;
+  color: inherit;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+.review-process > summary .activity-summary-meta > span::before {
+  content: "·";
+  margin: 0 6px 0 2px;
+}
+.collaboration-review .agent-task-execution {
+  padding: 6px 0 8px 16px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.review-detail-line,
+.review-note,
+.review-exchange,
+.review-evidence {
+  margin: 0 0 10px;
+  line-height: 1.65;
+  font-size: 12px;
+}
+.review-detail-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 9px;
+}
+.review-detail-line span,
+.review-note,
+.review-message-meta {
+  color: var(--color-muted);
+}
+.review-detail-line code {
+  display: block;
+  font-size: 11px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.agent-result-source {
-  margin-inline-start: 8px;
+.review-exchange {
+  padding: 1px 0 1px 12px;
+  border-left: 2px solid var(--color-field-line);
 }
-.agent-task-status {
-  margin-left: auto;
-  white-space: nowrap;
+.review-message + .review-message {
+  margin-top: 10px;
+}
+.review-message-meta {
+  display: flex;
+  align-items: center;
+  gap: 2px 7px;
+  flex-wrap: wrap;
+  font-size: 11px;
+}
+.review-message-meta strong {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.review-message p {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+}
+.review-message blockquote {
+  margin: 4px 0;
   color: var(--color-muted);
-  font-size: 10px;
 }
-.agent-task-controls {
-  display: inline-flex;
+.review-receipt {
+  color: var(--color-subtle);
+  margin-inline-start: auto;
+}
+.review-good {
+  color: var(--color-success);
+}
+.review-evidence {
+  display: grid;
+  gap: 3px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.review-source {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  color: var(--color-text);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 0 0 0 -6px;
+  padding: 4px 6px;
+  text-align: start;
+}
+button.review-source {
+  cursor: pointer;
+}
+button.review-source:is(:hover, :focus-visible) {
+  background-color: var(--color-group);
+}
+.review-source .ui-icon {
+  width: 13px;
+  height: 13px;
+  color: var(--color-muted);
+}
+.review-source > span:first-of-type {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.review-source .review-locate {
+  color: var(--color-accent);
+  font-size: 11px;
+}
+@container review (max-width:490px) {
+  .collaboration-review .agent-task-list {
+    padding-left: 2px;
+  }
+  .collaboration-review .review-task-heading {
+    display: grid;
+    gap: 0;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .collaboration-review .agent-task-title {
+    line-height: 1.6;
+    padding: 2px 0;
+  }
+  .collaboration-review .agent-task-role {
+    line-height: 1.65;
+  }
+  .collaboration-review .agent-task-status {
+    max-width: 90px;
+    line-height: 1.6;
+    padding-top: 3px;
+  }
+  .collaboration-review .agent-task-execution {
+    padding-left: 4px;
+  }
+  .collaboration-review .review-process > summary {
+    flex-wrap: wrap;
+  }
+}
+.collaboration-review .agent-result-source {
+  margin-inline-start: 8px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--color-accent);
+  font: inherit;
+  cursor: pointer;
+}
+.collaboration-review .agent-result-source:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.collaboration-review .agent-task[data-subtask] {
+  margin-left: var(--rail);
+}
+.collaboration-review .agent-task[data-subtask]::after {
+  content: "";
+  position: absolute;
+  width: 12px;
+  height: 13px;
+  left: -15px;
+  top: 0;
+  border-bottom: 1px solid var(--color-line);
+  border-left: 1px solid var(--color-line);
+  border-bottom-left-radius: 6px;
+}
+.collaboration-review
+  .review-process
+  > summary:has(.activity-summary-meta:empty)
+  .activity-summary-meta {
+  display: none;
+}
+.collaboration-review .review-process > summary .activity-summary-meta {
+  white-space: normal;
+}
+.collaboration-review .review-process .activity-summary-label {
   flex: none;
-  gap: 2px;
 }
-.agent-task-controls .icon-button {
-  width: 26px;
-  height: 26px;
+.collaboration-review .agent-task-role .expert-tool-identity img {
+  flex-shrink: 0;
+}
+
+.agent-task[data-state="completed"] .agent-task-heading > .ui-icon {
+  color: var(--color-accent);
 }
 .agent-task-controls .ui-icon {
   width: 13px;
   height: 13px;
 }
 .agent-task-context,
-.agent-task-result,
-.agent-task-receipt {
-  margin: 5px 0 0 22px;
-  font-size: 11px;
-  line-height: 1.8;
-  overflow-wrap: anywhere;
-}
-.agent-task-context,
 .agent-task-receipt {
   color: var(--color-muted);
-}
-.agent-task-result {
-  color: var(--color-text);
 }
 .agent-task-receipt {
   display: flex;
@@ -201,12 +511,6 @@
 .agent-task-receipt .ui-icon {
   width: 11px;
   height: 11px;
-}
-.agent-task > .activity-disclosure {
-  margin-left: 22px;
-}
-.agent-task-execution {
-  padding: 6px 0 4px;
 }
 .agent-task-execution .conversation-activity-message {
   margin-top: 2px;
@@ -284,28 +588,6 @@
   font-size: 12px;
   line-height: 1.8;
 }
-@media (max-width: 700px) {
-  .agent-task-heading {
-    flex-wrap: wrap;
-    gap: 5px 7px;
-  }
-  .agent-task-title {
-    flex: 1 1 50%;
-  }
-  .agent-task-status {
-    margin-left: 22px;
-  }
-  .agent-task-controls {
-    margin-left: auto;
-  }
-  .agent-task-list {
-    padding-left: 6px;
-  }
-}
-
-.agent-task-instruction {
-  margin: 4px 0 12px;
-}
 .agent-task-instruction > span {
   font-size: 10px;
   color: var(--color-muted);
@@ -315,4 +597,27 @@
   margin: 4px 0 0;
   color: var(--color-text);
   line-height: 1.8;
+}
+
+.collaboration-review .review-file-source {
+  display: block;
+  max-width: 100%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+/* A deep handoff keeps the task label legible even in a narrow split view. */
+@container review (min-width: 490px) {
+  .collaboration-review .agent-task[data-subtask]:not([data-subtask="1"]) {
+    margin-left: calc(2 * var(--rail));
+  }
+}
+.collaboration-review
+  .agent-task:has(.review-process:not([open]))
+  .review-result-text:only-child {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
 }

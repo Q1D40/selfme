@@ -150,6 +150,13 @@ async function prompt(s, p) {
   s.lastPrompt = text;
   s.promptCount = (s.promptCount || 0) + 1;
   await writeFile(path.join(root, s.id + ".json"), JSON.stringify(s));
+  if (currentText.startsWith("[DIAGNOSTIC]")) {
+    notify(s, {
+      sessionUpdate: "agent_message_chunk",
+      content: { type: "text", text: currentText.slice("[DIAGNOSTIC]".length) },
+    });
+    return { stopReason: "end_turn" };
+  }
   notify(s, {
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text: "先读取当前项目。" },

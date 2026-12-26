@@ -179,6 +179,120 @@ test("explicitly addressed wait state can update a known task without manufactur
   assert.equal(view.coordination.length, 1);
 });
 
+test("stale task and wait receipts cannot replace a restart or a later failure", () => {
+  const restart = item("restart", "subAgentActivity", {
+    kind: "started",
+    agentThreadId: "child-0",
+    startedAtMs: 25000,
+  });
+  const failure = item("failure", "subAgentActivity", {
+    kind: "failed",
+    agentThreadId: "child-0",
+    completedAtMs: 27000,
+    error: { message: "Second attempt failed" },
+  });
+  const stale = (status: string) =>
+    item("wait-" + status, "collabAgentToolCall", {
+      tool: "wait",
+      receiverThreadIds: ["child-0"],
+      agentsStates: { "child-0": { status, message: "Old snapshot" } },
+      completedAtMs: 22000,
+    });
+  const old = [end(0), stale("completed"), stale("running")];
+  for (const events of [
+    [start(0), ...old, restart],
+    [start(0), restart, ...old],
+    [restart, ...old, start(0)],
+  ]) {
+    const view = nativeCollaboration(events, "running");
+    assert.equal(view.tasks.length, 1);
+    assert.equal(view.coordination.length, 2);
+    assert.equal(view.tasks[0].events.length, 3);
+    assert.equal(view.tasks[0].status, "inProgress");
+    assert.equal(view.tasks[0].result, "");
+    assert.equal(view.tasks[0].durationMs, null);
+  }
+  for (const events of [
+    [start(0), ...old, restart, failure],
+    [start(0), failure, restart, ...old],
+    [failure, ...old, start(0), restart],
+  ]) {
+    const [task] = nativeCollaboration(events, "completed").tasks;
+    assert.equal(task.status, "failed");
+    assert.equal(task.result, "Second attempt failed");
+    assert.equal(task.durationMs, 2000);
+  }
+  const [task] = nativeCollaboration([start(0), failure, end(0)]).tasks;
+  assert.equal(task.status, "failed");
+  assert.equal(task.durationMs, 26000);
+});
+
+test("an early addressed result joins a known task, never an unobserved peer", () => {
+  const early = item("early", "collabAgentToolCall", {
+    tool: "wait",
+    receiverThreadIds: ["child-0", "other"],
+    agentsStates: {
+      "child-0": { status: "failed", message: "No match" },
+      other: { status: "completed", message: "Different task" },
+    },
+    completedAtMs: 24000,
+  });
+  for (const events of [
+    [early, end(0), start(0)],
+    [start(0), end(0), early],
+  ]) {
+    const view = nativeCollaboration(events, "completed");
+    assert.equal(view.tasks.length, 1);
+    assert.equal(view.tasks[0].status, "failed");
+    assert.equal(view.tasks[0].result, "No match");
+    assert.equal(view.tasks[0].durationMs, 23000);
+    assert.deepEqual(view.coordination, [early]);
+  }
+});
+
+test("a later wait confirming the same state preserves the actual result and end time", () => {
+  const done = { ...end(0), text: "Original report" };
+  const snapshot = item("wait-again", "collabAgentToolCall", {
+    tool: "wait",
+    receiverThreadIds: ["child-0"],
+    agentsStates: { "child-0": { status: "completed" } },
+    completedAtMs: 30000,
+  });
+  const [task] = nativeCollaboration([start(0), done, snapshot]).tasks;
+  assert.equal(task.status, "completed");
+  assert.equal(task.result, done.text);
+  assert.equal(task.durationMs, 20000);
+});
+
+test("linked tool callbacks retain the newest terminal result and duration", () => {
+  const call = (id: string, status: string, result: string, end?: number) =>
+    item(
+      id,
+      "dynamicToolCall",
+      {
+        tool: "Agent",
+        native: { tool_use_id: "job" },
+        startedAtMs: 500,
+        completedAtMs: end,
+        result,
+      },
+      { status },
+    );
+  const failure = call("failure", "failed", "Unavailable", 9800);
+  const obsolete = call("old", "completed", "Earlier result", 6500);
+  const progress = call("progress", "inProgress", "Earlier progress");
+  for (const events of [
+    [failure, obsolete, progress],
+    [progress, obsolete, failure],
+  ]) {
+    const [task] = nativeCollaboration(events, "completed").tasks;
+    assert.equal(task.status, "failed");
+    assert.equal(task.result, "Unavailable");
+    assert.equal(task.durationMs, 9300);
+    assert.deepEqual(task.events, events);
+  }
+});
+
 test("Qwen ACP updates are one call per task with nested source text and no fabricated duration", () => {
   const raw = {
     server: "Qwen Code",
@@ -202,6 +316,10 @@ test("Qwen ACP updates are one call per task with nested source text and no fabr
   assert.equal(view.tasks[0].label, "核对搜索");
   assert.equal(view.tasks[0].result, "中文检索已核对");
   assert.equal(view.tasks[0].durationMs, null);
+  const late = nativeCollaboration([done, running], "completed");
+  assert.equal(late.tasks[0].status, "completed");
+  assert.equal(late.tasks[0].result, "中文检索已核对");
+  assert.deepEqual(late.tasks[0].events, [done]);
   assert.ok(
     !isNativeCollaboration(
       item("foreign", "mcpToolCall", {
@@ -210,6 +328,37 @@ test("Qwen ACP updates are one call per task with nested source text and no fabr
       }),
     ),
   );
+});
+
+test("updates to a single receipt respect explicit time and permit a real restart", () => {
+  const call = (status: string, startedAtMs: number, completedAtMs?: number) =>
+    item(
+      "single",
+      "dynamicToolCall",
+      {
+        tool: "Task",
+        startedAtMs,
+        completedAtMs,
+        result: status,
+      },
+      { status },
+    );
+  const old = call("completed", 1000, 2100);
+  const failed = call("failed", 3100, 4200);
+  const restart = call("inProgress", 5000);
+  for (const events of [
+    [old, failed],
+    [failed, old],
+  ]) {
+    const [task] = nativeCollaboration(events).tasks;
+    assert.equal(task.status, "failed");
+    assert.deepEqual(task.events, [failed]);
+    assert.equal(task.durationMs, 1100);
+  }
+  const [task] = nativeCollaboration([failed, restart, old]).tasks;
+  assert.equal(task.status, "inProgress");
+  assert.equal(task.durationMs, null);
+  assert.deepEqual(task.events, [restart]);
 });
 
 test("Claude task callbacks join the original Agent call only through explicit native links", () => {
@@ -277,7 +426,9 @@ test("native render retains all source anchors, reveals requested task, and has 
     }),
   );
   assert.match(html, /Codex/);
-  assert.match(html, /协作结果 · 1\/1 项完成/);
+  assert.match(html, /子智能体 · 1 项已完成/);
+  assert.match(html, /1 次等待/);
+  assert.match(html, /class="native-task-path">\/root\/task_0/);
   assert.match(html, /原生记录未附结果正文/);
   for (const i of items.filter((i) => i.type === "subAgentActivity"))
     assert.ok(
@@ -307,5 +458,98 @@ test("native render retains all source anchors, reveals requested task, and has 
     waitHtml.includes(
       sourceAnchor({ runId: "run", type: "item", id: "wait-0" }),
     ),
+  );
+});
+
+test("addressed follow-ups stay with their turn and are not additional tasks or evidence of acceptance", () => {
+  const send = item("send", "collabAgentToolCall", {
+    tool: "sendInput",
+    receiverThreadIds: ["child-0", "child-0", "child-1", "missing"],
+    prompt: "Check both versions.",
+  });
+  const view = nativeCollaboration(
+    [
+      send,
+      { ...send, status: "completed" },
+      { ...send, id: "failed", status: "failed" },
+      item("rejected", "collabAgentToolCall", {
+        tool: "send_input",
+        receiverThreadIds: ["child-0"],
+        prompt: "Rejected",
+        error: { message: "unavailable" },
+      }),
+      start(0),
+      start(1),
+      { ...start(0), turnId: "different" },
+      { ...start(1), runId: "other" },
+      wait(0),
+    ],
+    "completed",
+  );
+  assert.equal(view.sends, 1);
+  assert.equal(view.waits, 1);
+  assert.equal(view.coordination.length, 4);
+  assert.deepEqual(
+    view.tasks.map((t) => t.followUps),
+    [
+      [{ id: "send", prompt: "Check both versions." }],
+      [{ id: "send", prompt: "Check both versions." }],
+      [],
+      [],
+    ],
+  );
+  assert.deepEqual(
+    view.tasks.map((t) => t.status),
+    Array(4).fill("unconfirmed"),
+  );
+});
+
+test("native disclosures distinguish missing terminal receipts and render only explicit metadata as text", () => {
+  const items = [
+    start(0),
+    end(0),
+    item("absent", "subAgentActivity", {
+      kind: "started",
+      agentThreadId: "child-no-end",
+      title: "No path",
+    }),
+    item("failed", "subAgentActivity", {
+      kind: "failed",
+      agentThreadId: "child-fail",
+      error: { message: "failed" },
+    }),
+    item("follow", "collabAgentToolCall", {
+      tool: "send_input",
+      receiverThreadIds: ["child-no-end"],
+      prompt: "<button>input</button>",
+    }),
+    wait(0),
+    wait(1),
+  ];
+  const html = renderToStaticMarkup(
+    createElement(ConversationActivity, {
+      conversationId: "native-mixed",
+      groupId: "native-mixed-group",
+      items,
+      native: true,
+      origin: "Codex",
+      status: "completed",
+      sourceTarget: {
+        conversationId: "native-mixed",
+        runId: "run",
+        type: "item",
+        id: "absent",
+        requestId: 2,
+      },
+    }),
+  );
+  assert.match(html, /子智能体 · 1 项已完成 · 1 项失败 · 1 项状态待确认/);
+  assert.match(html, /尚未收到子任务的结束状态。/);
+  assert.match(html, /1 次补充 · 2 次等待/);
+  assert.match(html, /补充要求/);
+  assert.match(html, /&lt;button&gt;input&lt;\/button&gt;/);
+  assert.doesNotMatch(
+    html,
+    /class="native-task-path"|<button>input|已采纳|已读/,
   );
 });

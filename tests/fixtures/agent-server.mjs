@@ -537,6 +537,14 @@ async function work(s, t) {
         ? "failed"
         : "succeeded",
     summary: `已核对 ${a.key}${c.phase === "reconcile" ? "，只读确认已有结果" : ""}`,
+    assessments: c.criteria.map(({ agentId }) => ({
+      agentId,
+      verdict:
+        goal.includes("partial") && a.key === "inspect-ui" ? "unmet" : "met",
+      evidenceIds: [evidence.id],
+      finding: evidence.quote,
+      limitations: "仅覆盖当前工作区的样例文件。",
+    })),
     evidence: [evidence],
   });
   await appendFile(

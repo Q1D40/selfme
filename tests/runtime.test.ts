@@ -89,6 +89,137 @@ test("重复提交只受理一次，重用标识提交不同内容会拒绝", as
   }
 });
 
+test("native end_turn needs a public reply or an actual result in the same turn", async () => {
+  for (const [item, expected] of [
+    [null, "recoverable"],
+    [{ type: "fileChange", status: "completed", changes: [] }, "recoverable"],
+    [
+      {
+        type: "mcpToolCall",
+        status: "completed",
+        result: { content: [{ type: "text", text: "  " }] },
+      },
+      "recoverable",
+    ],
+    [
+      {
+        type: "mcpToolCall",
+        status: "completed",
+        result: { isError: true, content: [{ type: "text", text: "Failure" }] },
+      },
+      "recoverable",
+    ],
+    [
+      {
+        type: "mcpToolCall",
+        status: "completed",
+        result: { content: [{ type: "text", text: "Result" }] },
+      },
+      "completed",
+    ],
+    [
+      {
+        type: "mcpToolCall",
+        status: "completed",
+        result: {
+          content: [
+            { type: "content", content: { type: "text", text: "ACP result" } },
+          ],
+        },
+      },
+      "completed",
+    ],
+    [
+      {
+        type: "dynamicToolCall",
+        tool: "Read",
+        status: "completed",
+        result: { file: { content: "Claude Read result" } },
+      },
+      "completed",
+    ],
+    [
+      {
+        type: "mcpToolCall",
+        status: "completed",
+        result: {
+          content: [{ type: "text", text: "\n\t" }],
+          structuredContent: {},
+        },
+      },
+      "recoverable",
+    ],
+    [
+      {
+        type: "mcpToolCall",
+        status: "completed",
+        result: { content: [], structuredContent: { count: 0 } },
+      },
+      "completed",
+    ],
+    [
+      { type: "mcpToolCall", status: "completed", result: { content: [] } },
+      "recoverable",
+    ],
+    [
+      { type: "commandExecution", status: "failed", exitCode: 2 },
+      "recoverable",
+    ],
+    [
+      {
+        type: "fileChange",
+        status: "completed",
+        changes: [{ path: "result.txt", kind: { type: "add" }, diff: "+done" }],
+      },
+      "completed",
+    ],
+    [
+      { type: "commandExecution", status: "completed", exitCode: 0 },
+      "completed",
+    ],
+  ] as const) {
+    const rpc = client();
+    const env = await setup("hold", rpc);
+    try {
+      const run = await until(env.runtime, env.id, (r) => !!r.turnId);
+      env.runtime.store.putItem(
+        env.id,
+        "older",
+        {
+          id: "older-result",
+          type: "fileChange",
+          status: "completed",
+          changes: [{ path: "previous.md" }],
+        },
+        true,
+      );
+      if (item)
+        rpc.emit("notification", {
+          method: "item/completed",
+          params: {
+            threadId: run.threadId,
+            turnId: run.turnId,
+            item: { ...item, id: "activity" },
+          },
+        });
+      rpc.emit("notification", {
+        method: "turn/completed",
+        params: {
+          threadId: run.threadId,
+          turn: { id: run.turnId, status: "completed", items: [] },
+        },
+      });
+      const ended = await until(env.runtime, env.id, (r) =>
+        ["completed", "recoverable", "failed"].includes(r.status),
+      );
+      assert.equal(ended.status, expected, JSON.stringify(item));
+      if (expected === "recoverable")
+        assert.match(ended.error!, /未返回可用答复/);
+    } finally {
+      await env.close();
+    }
+  }
+});
 test("a native turn that ends with only tool protocol text leaves its activity available for recovery", async () => {
   const rpc = client();
   const env = await setup("hold", rpc);

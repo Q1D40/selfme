@@ -68,7 +68,7 @@ const configOptions = (s) => [
   },
 ];
 async function tool(s, name, args) {
-  const server = s.mcp.find((m) => m.name === "selfme");
+  const server = s.mcp.find((m) => /^selfme_[a-f0-9]{16}$/.test(m.name));
   if (!server) throw new Error("SelfMe MCP missing");
   const response = await fetch(server.url, {
     method: "POST",
@@ -126,6 +126,95 @@ async function prompt(s, p) {
         method: "session/update",
         params: { sessionId: "child-native", update },
       });
+  }
+  if (currentText.includes("[BRIDGE_APPROVAL]")) {
+    const server = s.mcp.find((m) => /^selfme_[a-f0-9]{16}$/.test(m.name));
+    const name = server.name + "__selfme_agents_delegate";
+    const result = [];
+    for (const scenario of [
+      "internal",
+      "duplicate",
+      "wrong-source",
+      "payload",
+      "unobserved",
+      "unregistered",
+      "closed",
+      "external",
+      "persistent",
+      "other-tool",
+      "ambiguous-option",
+    ]) {
+      const target =
+        scenario === "external"
+          ? "selfme__selfme_agents_delegate"
+          : scenario === "unregistered"
+            ? server.name + "__selfme_agent_result"
+            : name;
+      const toolCallId = scenario === "duplicate" ? "internal" : scenario;
+      const rawInput = { tool_name: target, tool_input: { tasks: [] } };
+      const _meta = { "x.ai/tool": { name: "use_tool", kind: "use_tool" } };
+      const call = {
+        toolCallId,
+        kind: "other",
+        title: target,
+        rawInput: { ...rawInput, variant: "MCPTool" },
+        _meta,
+      };
+      if (!["duplicate", "unobserved"].includes(scenario)) {
+        notify(s, {
+          sessionUpdate: "tool_call",
+          toolCallId,
+          title: "use_tool",
+          rawInput,
+          _meta,
+        });
+        notify(s, { sessionUpdate: "tool_call_update", ...call });
+      }
+      if (scenario === "closed")
+        notify(s, {
+          sessionUpdate: "tool_call_update",
+          ...call,
+          status: "completed",
+        });
+      if (scenario === "payload") call.rawInput.tool_input = { tasks: [1] };
+      if (scenario === "other-tool") call.rawInput.variant = "Bash";
+      const response = await ask("session/request_permission", {
+        sessionId: s.id,
+        toolCall: {
+          ...call,
+          _meta: {
+            ..._meta,
+            "x.ai/requestingSessionId":
+              scenario === "wrong-source" ? "another" : s.id,
+          },
+        },
+        options: [
+          {
+            optionId: "always-allow",
+            kind: "allow_always",
+            name: "Always allow",
+          },
+          ...(scenario === "ambiguous-option"
+            ? [{ optionId: "allow-once", kind: "allow_always" }]
+            : []),
+          ...(scenario === "persistent"
+            ? []
+            : [
+                {
+                  optionId: "allow-once",
+                  kind: "allow_once",
+                  name: "Only once",
+                },
+              ]),
+          { optionId: "reject-once", kind: "reject_once", name: "Decline" },
+        ],
+      });
+      result.push([scenario, response.outcome?.optionId]);
+    }
+    await writeFile(
+      path.join(root, "bridge-decisions.json"),
+      JSON.stringify(result),
+    );
   }
   if (currentText.includes("[NATIVE_QUESTION]")) {
     const result = await ask("_x.ai/ask_user_question", {
@@ -297,7 +386,7 @@ async function prompt(s, p) {
           { type: "content", content: { type: "text", text: "File written" } },
         ],
       });
-      if (s.mcp.some((m) => m.name === "selfme"))
+      if (s.mcp.some((m) => /^selfme_[a-f0-9]{16}$/.test(m.name)))
         await tool(s, "selfme_present", {
           items: [
             { title: "课程源码", path: filename, kind: "file", url: null },
@@ -377,7 +466,9 @@ async function handle(method, p) {
       promptCount: previous.promptCount || 0,
     };
     sessions.set(id, s);
-    for (const server of s.mcp.filter((m) => m.name === "selfme")) {
+    for (const server of s.mcp.filter((m) =>
+      /^selfme_[a-f0-9]{16}$/.test(m.name),
+    )) {
       const headers = {
         "Content-Type": "application/json",
         ...Object.fromEntries(server.headers.map((h) => [h.name, h.value])),

@@ -102,12 +102,14 @@ try {
     const [code] = await once(child, "exit");
     clearTimeout(timer);
     assert.equal(code, 0, errors);
-    assert.match(
-      output,
+    const marker =
       phase === "exercise"
         ? /"collaborationUI":true/
-        : /"collaborationReopen":true/,
-      errors,
+        : /"collaborationReopen":true/;
+    assert.match(
+      output,
+      marker,
+      errors || "Missing completion record for " + phase,
     );
   }
 } finally {

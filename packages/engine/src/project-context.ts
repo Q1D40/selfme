@@ -23,11 +23,14 @@ import { Store } from "./store.ts";
 import { contextTerms, contextRelevance } from "./context-engineering.ts";
 import {
   latestMemories,
+  dreamSource,
   memoryBoundary,
+  memoryEvidenceTypes as evidenceTypes,
   memorySource,
   memorySourcePolicy,
   memoryStatuses,
   memoryText,
+  readableMemoryHistory,
 } from "./project-memory.ts";
 
 const now = () => new Date().toISOString();
@@ -40,16 +43,6 @@ const emptyResult = (revision: number): ContextApplyResult => ({
   records: [],
   decision: null,
 });
-const evidenceTypes = new Set([
-  "commandExecution",
-  "fileChange",
-  "mcpToolCall",
-  "dynamicToolCall",
-  "webSearch",
-  "imageView",
-  "imageGeneration",
-  "localImageView",
-]);
 
 /** Scope/version checks are deterministic. Exact quotes establish provenance, not semantic truth or authorization. */
 export class ProjectContextService {
@@ -100,6 +93,30 @@ export class ProjectContextService {
       });
   }
 
+  private history(
+    state: ProjectContextState,
+    conversationId: string,
+    statuses: ReturnType<typeof memoryStatuses>,
+    allVersions: boolean,
+  ) {
+    const latest = new Map(latestMemories(state).map((r) => [r.id, r]));
+    const rows = allVersions ? state.records : [...latest.values()];
+    return rows.flatMap((r) => {
+      if (r.scope !== "project" && r.conversationId !== conversationId)
+        return [];
+      const memoryStatus =
+        r.version === latest.get(r.id)?.version
+          ? statuses.get(r.id)!
+          : ("superseded" as const);
+      if (
+        memoryStatus !== "current" &&
+        !readableMemoryHistory(this.store, state, r)
+      )
+        return [];
+      return [{ ...r, memoryStatus }];
+    });
+  }
+
   read(
     runId: string,
     request: ContextReadRequest = { ids: null, offset: 0, limit: 40 },
@@ -108,22 +125,9 @@ export class ProjectContextService {
       run = this.run(runId),
       state = this.store.projectContext(run.projectId);
     const statuses = memoryStatuses(this.store, state);
-    const latest = new Map(latestMemories(state).map((r) => [r.id, r]));
     let records = parsed.history
-      ? state.records
-          .filter(
-            (r) =>
-              r.scope === "project" || r.conversationId === run.conversationId,
-          )
-          .map((r) => ({
-            ...r,
-            memoryStatus:
-              r.version !== latest.get(r.id)?.version
-                ? ("superseded" as const)
-                : statuses.get(r.id)!,
-          }))
-          .reverse()
-      : this.current(state, run.conversationId);
+      ? this.history(state, run.conversationId, statuses, true).reverse()
+      : this.current(state, run.conversationId, undefined, statuses);
     if (parsed.query) {
       const terms = contextTerms(parsed.query);
       const relevance = new Map(
@@ -233,8 +237,10 @@ export class ProjectContextService {
       )
         throw new Error("来源摘录与实际执行记录不符。");
     }
-    if (!memorySource(this.store, source))
-      throw new Error("记忆不能引用自身维护工具作为证据。");
+    if (!memorySource(this.store, source)?.text.includes(source.quote))
+      throw new Error(
+        "协作意见、引用材料和内部维护工具不能作为用户确认或实际执行证据。",
+      );
   }
 
   private validateUpdate(
@@ -261,6 +267,11 @@ export class ProjectContextService {
         );
       if (update.kind === "decision" && parent.kind !== "decision")
         throw new Error("已确认决定不能以推测或工具发现作为确认依据。");
+      if (
+        (update.kind === "experience" || update.kind === "finding") &&
+        parent.state !== "active"
+      )
+        throw new Error("未经确认的建议或问题不能作为发现或经验的前提。");
     }
     const source = memorySource(this.store, update.source)!;
     const policy = memorySourcePolicy(
@@ -368,6 +379,8 @@ export class ProjectContextService {
           .update(JSON.stringify({ proposal, turnId: nativeTurnId }))
           .digest("hex"),
         existing = this.store.contextProposal(runId, hash);
+      if (run.agent)
+        throw new Error("受托工作只能向上级交回结果，不能直接修改项目记忆。");
       if (!["running", "starting"].includes(run.status))
         throw new Error("当前工作没有正在接收提案的执行回合。");
       const accepted = (
@@ -659,7 +672,8 @@ export class ProjectContextService {
         owner = { projectId, conversationId: actorId };
       if (state.revision !== expectedRevision)
         throw Error("项目记忆已变化，这次候选需要重新整理。");
-      const current = this.current(state, actorId),
+      const statuses = memoryStatuses(this.store, state),
+        current = this.current(state, actorId, undefined, statuses),
         affected = new Set<string>();
       const topics = new Set<string>(),
         changing = new Set(
@@ -669,15 +683,8 @@ export class ProjectContextService {
           ].filter((id): id is string => !!id),
         );
       const checkSource = (source: ContextSource) => {
-        const actual = memorySource(this.store, source),
-          origin = this.store.run(source.runId);
-        if (
-          origin.projectId !== projectId ||
-          !actual?.complete ||
-          !actual.text.includes(source.quote) ||
-          memorySourcePolicy(this.store, state, source, actorId).use !==
-            "available"
-        )
+        const actual = dreamSource(this.store, state, source, statuses);
+        if (!actual?.complete || !actual.text.includes(source.quote))
           throw Error("整理出处已经变化或超出范围。");
         return actual;
       };
@@ -728,7 +735,10 @@ export class ProjectContextService {
         for (const ref of update.basedOn ?? [])
           if (
             !current.some(
-              (r) => r.id === ref.id && r.version === ref.version,
+              (r) =>
+                r.id === ref.id &&
+                r.version === ref.version &&
+                r.state === "active",
             ) ||
             ref.id === update.targetId
           )
@@ -809,6 +819,7 @@ export class ProjectContextService {
         state = this.store.projectContext(run.projectId);
       if (!pending) return emptyResult(state.revision);
       if (
+        run.agent ||
         pending.conversationId !== run.conversationId ||
         pending.projectId !== run.projectId ||
         expectedRunRevision !== run.revision ||
@@ -1206,12 +1217,7 @@ export class ProjectContextService {
             isSourceDeleted,
             statuses,
           );
-        const history = latestMemories(state)
-          .filter(
-            (r) =>
-              r.scope === "project" || r.conversationId === conversation.id,
-          )
-          .map((r) => ({ ...r, memoryStatus: statuses.get(r.id)! }));
+        const history = this.history(state, conversation.id, statuses, false);
         const delivered = bundles.findLast(
           (bundle) =>
             bundle.state === "delivered" &&

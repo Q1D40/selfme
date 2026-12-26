@@ -1,4 +1,4 @@
-import { isSelfMeExecutionActivity } from "../../contracts/src/tool-identity.ts";
+import { isInternalActivity } from "../../contracts/src/tool-identity.ts";
 import { randomUUID } from "node:crypto";
 import {
   actionProposalSchema,
@@ -46,6 +46,12 @@ function evidenceTexts(item: {
   const texts = [item.text, item.command ?? "", item.details];
   try {
     const details = JSON.parse(item.details);
+    if (details.type === "fileChange" && Array.isArray(details.changes)) {
+      for (const change of details.changes) {
+        if (typeof change?.path === "string") texts.push(change.path);
+        if (typeof change?.diff === "string") texts.push(change.diff);
+      }
+    }
     const pending: { value: unknown; depth: number }[] = [
       { value: details.result, depth: 0 },
     ];
@@ -60,6 +66,53 @@ function evidenceTexts(item: {
     /* Legacy records may have plain-text details. */
   }
   return texts;
+}
+
+/** Prefer visible tool text. Do not send the serialized request, tool
+ * arguments, hidden reasoning, or raw metadata to the model as a quote. */
+export function evidenceExcerpt(item: {
+  type: string;
+  text: string;
+  command: string | null;
+  details: string;
+}) {
+  if (item.text.trim()) return item.text.trim();
+  try {
+    const record = JSON.parse(item.details);
+    if (item.type === "fileChange" && Array.isArray(record.changes)) {
+      for (const change of record.changes) {
+        if (typeof change?.diff === "string" && change.diff.trim())
+          return change.diff.trim();
+        if (typeof change?.path === "string" && change.path.trim())
+          return change.path.trim();
+      }
+    }
+    if (item.type === "mcpToolCall" || item.type === "dynamicToolCall") {
+      const content = record.result?.content;
+      for (const field of [
+        record.result,
+        content,
+        record.result?.file?.content,
+        record.result?.text,
+      ]) {
+        if (typeof field === "string" && field.trim()) return field.trim();
+      }
+      if (Array.isArray(content))
+        for (const entry of content) {
+          for (const body of [entry, entry?.content]) {
+            if (
+              ["text", "inputText"].includes(body?.type) &&
+              typeof body.text === "string" &&
+              body.text.trim()
+            )
+              return body.text.trim();
+          }
+        }
+    }
+  } catch {
+    /* No verified excerpt. */
+  }
+  return item.command?.trim() ?? "";
 }
 
 export function actionEvidence(
@@ -100,39 +153,7 @@ export function actionEvidence(
     } catch {
       /* validated as evidence below */
     }
-    const detail =
-      native.native && typeof native.native === "object"
-        ? (native.native as Record<string, unknown>)
-        : {};
-    const meta =
-      detail._meta && typeof detail._meta === "object"
-        ? (detail._meta as Record<string, unknown>)
-        : {};
-    const names = [
-      native.tool,
-      detail.name,
-      detail.title,
-      ...[meta.qwen, meta["qwen-code"]].map((v) =>
-        v && typeof v === "object"
-          ? (v as Record<string, unknown>).toolName
-          : "",
-      ),
-    ];
-    const managed =
-      item.type === "dynamicToolCall"
-        ? !native.namespace &&
-          names.some(
-            (name) => typeof name === "string" && name.startsWith("selfme_"),
-          )
-        : names.some(
-            (name) =>
-              typeof name === "string" &&
-              (/^mcp__selfme__selfme_/.test(name) ||
-                (/^selfme_/.test(name) &&
-                  (native.server === "selfme" ||
-                    /\(selfme MCP Server\)$/.test(name)))),
-          );
-    if (managed && !isSelfMeExecutionActivity(native))
+    if (isInternalActivity(native))
       throw Error("内核报告或方法读取不是产物检查证据。");
   }
   return {

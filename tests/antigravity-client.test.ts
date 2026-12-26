@@ -6,6 +6,7 @@ import {
   realpath,
   rm,
   readFile,
+  readdir,
   access,
   writeFile,
   chmod,
@@ -17,6 +18,7 @@ import os from "node:os";
 import { AntigravityClient } from "../packages/engine/src/antigravity/client.ts";
 import { AntigravityConnection } from "../packages/engine/src/antigravity/connection.ts";
 import { Store } from "../packages/engine/src/store.ts";
+import { ToolSettingsService } from "../packages/engine/src/tool-settings.ts";
 import { Runtime } from "../packages/engine/src/runtime.ts";
 import {
   permissionView,
@@ -108,6 +110,65 @@ test("Antigravity uses native authentication and surfaces a login requirement wi
     }
   } finally {
     await Promise.all([ready.close(), unauthenticated.close()]);
+  }
+});
+test("one settings refresh reads both native defaults and choices from a single fresh session", async () => {
+  const f = await setup();
+  try {
+    const settings = new ToolSettingsService(f.store, () => {}, "antigravity");
+    const count = async () =>
+      (await readdir(path.join(f.root, "native"))).filter((x) =>
+        x.endsWith(".json"),
+      ).length;
+    const initial = await count();
+    await Promise.all([settings.refresh(f.client), settings.refresh(f.client)]);
+    assert.equal(await count(), initial + 1);
+    await settings.refresh(f.client);
+    assert.equal(await count(), initial + 2);
+    assert.ok(settings.snapshot().antigravity.models.length);
+  } finally {
+    await f.close();
+  }
+});
+test("Antigravity surfaces standalone billing diagnostics without misclassifying quoted warnings", async () => {
+  const f = await setup();
+  try {
+    const { thread } = await f.client.request<{ thread: { id: string } }>(
+      "thread/start",
+      { cwd: f.root },
+    );
+    for (const [text, expected] of [
+      ["\n⚠ 账户余额不足以支付本次请求，请充值后重试\n", "failed"],
+      ["⚠️ Insufficient credits for this request.", "failed"],
+      ["⚠️ 余额不足时，请展示充值按钮。", "completed"],
+      ["⚠️ Payment required before admission.", "completed"],
+      [
+        "⚠️ Insufficient credits for this request. Show the top-up button.",
+        "completed",
+      ],
+      ["以下是示例\n⚠ 账户余额不足以支付本次请求，请充值后重试", "completed"],
+      ["> ⚠ Insufficient credits for this request.", "completed"],
+      ["⚠ Please check the balance in your report.", "completed"],
+    ] as const) {
+      const offset = f.notifications.length;
+      await f.client.request("turn/start", {
+        threadId: thread.id,
+        input: [{ type: "text", text: "[DIAGNOSTIC]" + text }],
+      });
+      const outcome = () =>
+        f.notifications.slice(offset).find((e) => e.method === "turn/completed")
+          ?.params.turn as
+          { status: string; error?: { message: string } } | undefined;
+      await until(() => !!outcome());
+      assert.equal(outcome()?.status, expected, text);
+      if (expected === "failed")
+        assert.equal(
+          outcome()?.error?.message,
+          text.trim().replace(/^⚠️? /, ""),
+        );
+    }
+  } finally {
+    await f.close();
   }
 });
 test("Antigravity executor failures cannot become successful work when ACP returns end_turn", async () => {

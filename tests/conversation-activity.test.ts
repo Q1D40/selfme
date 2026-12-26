@@ -541,6 +541,18 @@ test("ACP tool identity describes Qwen reads and web work while preserving unfam
   );
 });
 
+test("per-store Grok and Kimi bridges preserve collaboration activity attribution", () => {
+  for (const [server, tool] of [
+    ["Grok Build", "selfme_5a1c3344cdef8901__selfme_agents_state"],
+    ["Kimi Code", "mcp__selfme_5a1c3344cdef8901__selfme_agents_state"],
+  ]) {
+    const action = activityAction(
+      item("mcpToolCall", { server, tool, arguments: {} }),
+    );
+    assert.equal(action.label, "查看协作进展");
+  }
+});
+
 test("an external service cannot acquire SelfMe semantics just by borrowing an internal tool name", () => {
   const action = activityAction(
     item("mcpToolCall", {

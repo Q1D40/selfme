@@ -1,5 +1,6 @@
 import {
   ownedToolName,
+  wrappedSelfMeTool,
   nativeToolInput,
 } from "../../../packages/contracts/src/tool-identity.ts";
 export const activityObject = (value: unknown): Record<string, unknown> =>
@@ -33,7 +34,7 @@ export function activityToolSource(raw: Record<string, unknown>) {
     : activityObject(native.rawInput);
   const args = activityObject(nativeToolInput(input, name));
   const managedServer =
-    /^(?:mcp__selfme__|selfme__)/.test(declared || displayed) ||
+    wrappedSelfMeTool(declared || displayed) ||
     /\(selfme(?: MCP Server)?\)$/.test(displayed) ||
     raw.server === "selfme";
   return { name, args, native, kind: text(native.kind), managedServer };

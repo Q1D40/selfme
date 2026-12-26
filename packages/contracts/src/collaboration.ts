@@ -18,7 +18,25 @@ export const agentTaskSchema = z
     title: z.string().trim().min(1).max(160),
     task: z.string().trim().min(1).max(12000),
     verification: z.string().trim().min(1).max(6000),
+    check: z
+      .object({
+        command: z.string().trim().min(1).max(4000),
+        outputIncludes: z.string().trim().min(1).max(2000).optional(),
+      })
+      .strict()
+      .optional()
+      .describe(
+        "仅在已知准确的原生命令和检查要求时提供。核对该命令的成功记录和可选的输出原文，SelfMe 不代为执行。其他情况使用 verification。",
+      ),
     access: z.enum(["read", "write"]),
+    outputFiles: z
+      .array(z.string().min(1).max(500))
+      .min(1)
+      .max(64)
+      .optional()
+      .describe(
+        "独立文件交付时声明全部输出的相对路径，使用 / 分隔。只允许新增或修改这些文件。依赖同一文件的工作请用 dependsOn 排序。",
+      ),
     resultKind: z
       .enum(["reply", "discussion", "verified"])
       .optional()
@@ -50,6 +68,23 @@ export const agentReportSchema = z
     attemptId: z.string().uuid(),
     outcome: z.enum(["succeeded", "failed", "blocked", "unknown"]),
     summary: z.string().trim().min(1).max(6000),
+    assessments: z
+      .array(
+        z
+          .object({
+            agentId: z.string().uuid(),
+            verdict: z.enum(["met", "unmet", "unknown"]),
+            evidenceIds: z.array(z.string().min(1).max(500)).max(20),
+            finding: z.string().trim().min(1).max(1200),
+            limitations: z.string().trim().min(1).max(800),
+          })
+          .strict(),
+      )
+      .max(80)
+      .optional()
+      .describe(
+        "执行任务报告成功时，对 collaboration.criteria 的每个 agentId 逐项填写。evidenceIds 引用 evidence 中支持结论的工具记录 id，finding 简述观察到的结果，limitations 说明反例或适用范围。无法核实时不要报成功。",
+      ),
     evidence: z
       .array(contextSourceSchema)
       .max(20)
@@ -59,12 +94,54 @@ export const agentReportSchema = z
   })
   .strict();
 export type AgentReport = z.infer<typeof agentReportSchema>;
+export const agentStateSchema = z
+  .object({
+    agentId: z.string().uuid().optional(),
+    messageId: z.string().min(1).max(300).optional(),
+    beforeMessageId: z.string().min(1).max(300).optional(),
+    beforeResponseId: z.string().uuid().optional(),
+    section: z.enum(["result", "source", "evidence"]).optional(),
+    index: z.number().int().nonnegative().optional(),
+    offset: z.number().int().nonnegative().optional(),
+  })
+  .strict()
+  .refine(
+    (query) =>
+      [query.agentId, query.messageId, query.beforeMessageId].filter(Boolean)
+        .length <= 1 &&
+      (!query.beforeResponseId || !!query.messageId) &&
+      (!query.section || !!query.agentId) &&
+      (query.offset === undefined || !!query.section) &&
+      (query.section === "source" || query.section === "evidence"
+        ? query.index !== undefined
+        : query.index === undefined),
+    "请选择一项查询。读取原文须指定 agentId 与 section，材料和证据另填 index。向前翻阅回应须同时填 messageId 和 beforeResponseId。",
+  );
+export type AgentStateQuery = z.infer<typeof agentStateSchema>;
 export const agentMessageSchema = z
   .object({
     key,
     to: z.string().uuid(),
     kind: z.enum(["finding", "question", "instruction", "feedback"]),
     text: z.string().trim().min(1).max(6000),
+    responseTo: z
+      .object({
+        agentId: z.string().uuid(),
+        messageId: z.string().uuid().optional(),
+        quote: z.string().trim().min(1).max(600),
+        decision: z.enum(["changed", "maintained", "unresolved"]),
+        adoption: z
+          .enum(["adopted", "declined", "deferred"])
+          .optional()
+          .describe(
+            "仅本人对直接收到的 messageId 所引意见明确作出取舍时填写。采纳、拒绝、暂缓都须在 text 写明理由，不代表已经实施。",
+          ),
+      })
+      .strict()
+      .optional()
+      .describe(
+        "回应具体意见时填写。agentId 是原作者任务 ID。引用消息须填 messageId，quote 摘录该消息原文；引用已完成的结果则摘录结果原文。decision 说明判断变化，text 写明理由。",
+      ),
     publicUpdate: z
       .string()
       .trim()
@@ -95,6 +172,10 @@ export interface AgentAttempt {
   basis: ActionBasis;
   revision: number;
   state: "dispatching" | "running" | "completed" | "unknown" | "cancelled";
+  /** Local preparation only. Removed durably before requesting a native turn. */
+  prepared?: true;
+  /** Input revisions of intermediate owners. The root is already in basis. */
+  ancestorRevisions?: Record<string, number>;
   threadId: string | null;
   turnId: string | null;
   startedAt: string;
@@ -113,8 +194,31 @@ export interface HarnessAgent {
   title: string;
   task: string;
   verification: string;
+  check?: AgentTask["check"];
   access: "read" | "write";
   resultKind?: AgentTask["resultKind"];
+  outputFiles?: string[];
+  /** Private execution receipt. Never include the base or journal in a model frame. */
+  workspace?: {
+    root: string;
+    rootIdentity: string;
+    directoryIdentity: string;
+    workingIdentity: string;
+    directory: string;
+    fingerprint: string;
+    omitted: number;
+    priorDeliveries: string[];
+    hashes?: Record<string, { before: string | null; after: string }>;
+    status:
+      | "working"
+      | "applying"
+      | "merged"
+      | "conflict"
+      | "rolledBack"
+      | "recoveryRequired";
+    changed?: string[];
+    reason?: string;
+  };
   completesTurnWithReply?: true;
   relation: "root" | "delegate" | "peer" | "handoff";
   dependsOn: string[];
@@ -132,6 +236,9 @@ export interface HarnessAgent {
       | "title"
       | "role"
       | "verification"
+      | "check"
+      | "resultKind"
+      | "outputFiles"
       | "basis"
       | "sources"
       | "parentRevision"
@@ -144,6 +251,7 @@ export interface HarnessAgent {
   attempts: AgentAttempt[];
   result?: AgentReport;
   replyItemId?: string;
+  replyHash?: string;
   completionRetry?: string;
   reason?: string;
   revision: number;
@@ -156,14 +264,26 @@ export interface AgentMessage {
   key: string;
   from: string;
   to: string;
+  sourceRunId?: string;
+  /** A closed task did not receive this message. The coordinator is the actual addressee. */
+  intendedRecipientId?: string;
+  responseTo?: z.infer<typeof agentMessageSchema>["responseTo"];
   kind: "finding" | "question" | "instruction" | "feedback";
   text: string;
   publicUpdate?: string;
   publicAt?: string;
   basisRevision: number;
-  state: "proposed" | "queued" | "delivered" | "acknowledged" | "cancelled";
+  /** A recorded coordinator reply is retained for audit after the author left. */
+  state:
+    | "proposed"
+    | "queued"
+    | "delivered"
+    | "acknowledged"
+    | "recorded"
+    | "cancelled";
   proposalTurnId?: string;
   deliveredTurnId?: string;
+  acknowledgedTurnId?: string;
   createdAt: string;
 }
 export interface CollaborationView {

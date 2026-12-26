@@ -4,6 +4,12 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
+## [0.1.13](https://github.com/Q1D40/selfme/releases/tag/v0.1.13)
+
+- **专家协作**　展开摘要，查看每项工作由谁负责、用了什么工具、还在等什么。点名请专家分别回答时，摘要显示已收到的答复数。工具自行发起的子任务单独统计。
+- **补充与接续**　给专家追加要求后，可以看到还有几条等待送达。任务结束时会标出未送达的补充。断线后若执行结果不明，接续时会先核对已有操作。
+- **核对结果**　在「查看过程」中追溯结论依据，区分意见已读、已采纳和文件已合入。发生冲突时，如有「定位副本改动」或文件链接，可以点开核对差异。
+
 ## [0.1.12](https://github.com/Q1D40/selfme/releases/tag/v0.1.12)
 
 - **模型与参数**　在「设置 → AI 工具」分别设置 SelfMe 和专家使用的工具与模型。也可以只为一位专家或当前对话的某位成员调整推理强度、思考模式或速度。可选项取决于工具和模型。
@@ -97,6 +103,12 @@
 ## English
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### [0.1.13](https://github.com/Q1D40/selfme/releases/tag/v0.1.13)
+
+- **Expert collaboration**　Expand the summary to see who’s handling each task, which tool they’re using and what they’re waiting for. When you ask experts to reply separately, the summary counts replies received. Subtasks started by a tool are counted separately.
+- **Follow-ups and recovery**　See how many instructions are awaiting delivery and which tasks ended with undelivered instructions. If a connection drops and the outcome is unclear, SelfMe checks what happened when you resume.
+- **Reviewing results**　Open **View activity** to trace a finding to its source. Check whether feedback was read or adopted and whether file changes were merged. If an expert’s working copy conflicts with your project, use **Locate proposed change** or a linked filename, when available, to compare the files.
 
 ### [0.1.12](https://github.com/Q1D40/selfme/releases/tag/v0.1.12)
 

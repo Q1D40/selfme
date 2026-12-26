@@ -50,6 +50,7 @@ SelfMe 管理的浏览器操作使用独立浏览资料，应用内网页预览�
 正式版默认在 macOS 的 `~/Library/Application Support/SelfMe` 或 Windows 的 `%APPDATA%\SelfMe` 下保存数据。源码启动的应用和标有 DEV 的开发包共用同级的 `SelfMe-dev` 目录。设置 `SELFME_DATA_DIR` 后，以指定目录为准。两个版本仍可访问同一台电脑上的外部项目文件和 AI 工具自身的配置。
 
 - 本地数据库、界面存储和文件目录中可能有对话、草稿、任务记录、命令输出、项目记忆、能力配置、附件、独立对话工作目录和浏览资料。部分工具输出可能包含原始内容。
+- SelfMe 可能在本机数据目录中为专家创建项目文件的独立工作副本。改动成功合入项目后，SelfMe 会尝试清理副本。未合入时，副本可能留在本机。
 - SelfMe 通过 [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) 保护自己保存的连接器凭据和觉醒 API 密钥。这项保护只覆盖凭据存储。对话、附件、备份和你手动粘贴的内容不因此加密。
 - CLI 自己的账号、历史和配置由对应工具管理。外部项目目录仍由你管理。在 SelfMe 中结束任务不会撤销已经完成的文件写入或外部操作。
 
@@ -64,6 +65,8 @@ SelfMe 管理的浏览器操作使用独立浏览资料，应用内网页预览�
 删除对话会将它从列表移除。当前版本在数据库中保留删除标记和相关记录，已确认的项目约定、本地文件和其他服务中的副本也可能继续存在。归档、删除对话和卸载应用都不能作为安全擦除手段。
 
 **导出的备份未加密，请把它当作私人资料保管。** 备份包含数据库快照、草稿、偏好、应用保存的附件、独立对话工作目录和自定义能力文件。数据库可能包括已从列表删除的记录。外部项目目录需要单独迁移，备份里仍可能有路径、引用片段和任务结果。
+
+专家的独立工作副本不随备份导出。迁移前，请另存想保留的未合入改动。
 
 备份会排除 SelfMe 管理的连接器凭据文件、觉醒 API 密钥文件、独立浏览器资料和本机安装的 CLI，并清理设备相关的授权引用。写进对话、附件、工具输出或工作目录的密钥仍可能随内容导出。恢复前请核对备份来源，恢复时应用会在本机保留原数据以便回退。
 
@@ -123,6 +126,7 @@ Personal memory is off by default. When enabled, relevant preferences can travel
 The release app stores data in `~/Library/Application Support/SelfMe` on macOS or `%APPDATA%\SelfMe` on Windows by default. Source runs and builds marked DEV share the sibling `SelfMe-dev` directory. Setting `SELFME_DATA_DIR` overrides the default location. Both editions can still access the same external project files and AI tools’ own configuration on the computer.
 
 - The database, interface storage and local folders may contain conversations, drafts, task records, command output, project memory, capability settings, attachments, working directories for standalone conversations and browser data. Some tool results include raw content.
+- SelfMe may create a separate working copy of project files for an expert in its local data folder. After a successful merge, SelfMe tries to remove the copy. If changes remain unmerged, the copy may stay on disk.
 - SelfMe uses [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) for the connector credentials and Awaken API key it stores. This protection covers those credentials only. It does not encrypt conversations, attachments, backups or anything you paste into a message.
 - Each CLI manages its own account, history and configuration. You manage external project folders. Stopping a task leaves completed file writes and external actions in place.
 
@@ -137,6 +141,8 @@ The release app stores data in `~/Library/Application Support/SelfMe` on macOS o
 Deleting a conversation removes it from the list. This version keeps a deletion marker and related records in the database. Confirmed project decisions, local files and copies held by other services may remain. Archiving, deleting a conversation or uninstalling the app does not securely erase this data.
 
 **Exported backups are unencrypted. Keep them private.** They include a database snapshot, drafts, preferences, app-managed attachments, standalone conversation working directories and custom capability files. The database may contain records removed from the conversation list. Move external project folders separately. Their paths, excerpts and task results may still be in the backup.
+
+The backup does not include experts’ separate working copies. Before moving to another computer, save a separate copy of any unmerged changes you want to keep.
 
 Backups exclude SelfMe-managed connector credential files, the Awaken API key file, separate browser profiles and locally installed CLIs. SelfMe also clears device-specific authorization references from the export. Secrets in messages, attachments, tool output or working files can still be included. Check the source of a backup before restoring it. SelfMe keeps the previous data locally so you can roll back.
 

@@ -29,6 +29,7 @@ const savedSchema = z.object({
 });
 type Saved = z.infer<typeof savedSchema>;
 type RPC = Pick<CodexRPC, "request">;
+type CatalogPage = { data?: unknown[]; nextCursor?: string | null };
 const string = (v: unknown) =>
   typeof v === "string" &&
   v.length <= 500 &&
@@ -220,7 +221,7 @@ export class ToolSettingsService {
   }
   private async fetch(client: RPC, generation: number) {
     try {
-      const effective = await this.readConfig(client);
+      const { effective, firstPage } = await this.readConfig(client);
       if (generation !== this.generation) return;
       const models: ToolModelChoice[] = [];
       const deadline = Date.now() + 20000;
@@ -229,14 +230,20 @@ export class ToolSettingsService {
       for (let page = 0; page < 20; page++) {
         if (Date.now() >= deadline)
           throw new Error("模型列表获取超时，请稍后刷新。");
-        const response = await client.request<{
-          data?: unknown[];
-          nextCursor?: string | null;
-        }>(
-          "model/list",
-          { limit: 100, includeHidden: false, ...(cursor ? { cursor } : {}) },
-          Math.min(12000, deadline - Date.now()),
-        );
+        // Some native protocols return the catalog and defaults atomically.
+        // Only reuse that response within this refresh, never across workspaces.
+        const response: CatalogPage =
+          page === 0 && firstPage
+            ? firstPage
+            : await client.request<CatalogPage>(
+                "model/list",
+                {
+                  limit: 100,
+                  includeHidden: false,
+                  ...(cursor ? { cursor } : {}),
+                },
+                Math.min(12000, deadline - Date.now()),
+              );
         if (!Array.isArray(response?.data))
           throw new Error("CLI 没有返回模型列表，可以选择自动。");
         for (const raw of response.data) {
@@ -310,7 +317,10 @@ export class ToolSettingsService {
     }
   }
   private async readConfig(client: RPC, cwd?: string, model?: string) {
-    const result = await client.request<{ config?: Record<string, unknown> }>(
+    const result = await client.request<{
+      config?: Record<string, unknown>;
+      modelCatalog?: CatalogPage;
+    }>(
       "config/read",
       {
         includeLayers: false,
@@ -323,10 +333,13 @@ export class ToolSettingsService {
     );
     const c = result?.config ?? {};
     return {
-      model: string(c.model),
-      provider: string(c.model_provider),
-      effort: string(c.model_reasoning_effort) ?? null,
-      speed: string(c.service_tier) ?? null,
+      firstPage: result?.modelCatalog,
+      effective: {
+        model: string(c.model),
+        provider: string(c.model_provider),
+        effort: string(c.model_reasoning_effort) ?? null,
+        speed: string(c.service_tier) ?? null,
+      },
     };
   }
   hasCatalog() {
@@ -420,7 +433,11 @@ export class ToolSettingsService {
       }
       return result;
     };
-    const config = await this.readConfig(client, cwd, intent.model);
+    const { effective: config } = await this.readConfig(
+      client,
+      cwd,
+      intent.model,
+    );
     let requested = reconcile(config.model);
     const changedCodexModel =
       this.id === "codex" &&

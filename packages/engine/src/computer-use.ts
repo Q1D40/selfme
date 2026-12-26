@@ -27,6 +27,7 @@ import {
   type NativeComputerWindow,
 } from "./computer-driver.ts";
 import { ApplicationService, type ApplicationRun } from "./applications.ts";
+import { InteractiveDisplay } from "./interactive-display.ts";
 
 export interface ComputerOwner {
   runId: string;
@@ -95,6 +96,7 @@ class HoverStopped extends ComputerDriverError {
 }
 
 interface Session {
+  releaseDisplay: () => void;
   view: ComputerSessionView;
   owner: ComputerOwner;
   applicationQuery: string;
@@ -136,6 +138,7 @@ interface PausedWindow {
 
 export class ComputerUseService {
   private displayOwner?: string;
+  private releaseExternal?: () => void;
   // The desktop shell holds this lease while another surface owns input.
   // This interface accepts no screenshots, window ids, actions or callbacks.
   reserveDisplay(id: string) {
@@ -146,14 +149,22 @@ export class ComputerUseService {
       this.asking ||
       this.nativeActions.size ||
       this.displayOwner ||
+      this.display.busy ||
       this.driver.relinquishDisplay?.() === false
     )
       return { ok: false, error: "busy" } as const;
+    const release = this.display.acquire("external:" + id);
+    if (!release) return { ok: false, error: "busy" } as const;
     this.displayOwner = id;
+    this.releaseExternal = release;
     return { ok: true } as const;
   }
   releaseDisplay(id: string) {
-    if (this.displayOwner === id) this.displayOwner = undefined;
+    if (this.displayOwner === id) {
+      this.displayOwner = undefined;
+      this.releaseExternal?.();
+      this.releaseExternal = undefined;
+    }
     return { ok: true } as const;
   }
   private permissions: ComputerUseView["permissions"] = {
@@ -183,6 +194,7 @@ export class ComputerUseService {
   constructor(
     private readonly driver: ComputerDriver,
     private readonly publish: () => void,
+    private readonly display = new InteractiveDisplay(),
   ) {
     this.applications = new ApplicationService(driver);
   }
@@ -332,6 +344,11 @@ export class ComputerUseService {
   }
 
   private async ask(permission: ComputerPermission, session?: Session) {
+    const release = this.display.acquire(
+      "desktop:" + (this.session?.view.id ?? randomUUID()),
+    );
+    if (!release)
+      throw new ComputerDriverError("busy", "桌面正在使用中。请稍后再试。");
     const revision = this.lockRevision;
     const checking = this.checking;
     clearTimeout(this.recheck);
@@ -373,6 +390,7 @@ export class ComputerUseService {
     } finally {
       this.systemPrompt = false;
       this.asking = undefined;
+      release();
       this.publish();
     }
     const refresh = !session || granted || this.refreshAfterPrompt;
@@ -526,7 +544,7 @@ export class ComputerUseService {
 
   async call(owner: ComputerOwner, raw: unknown): Promise<ComputerResult> {
     this.reconcile();
-    if (!owner.alive()) throw Error("这次工作已结束。");
+    if (this.closed || !owner.alive()) throw Error("这次工作已结束。");
     const parsed = computerUseCallSchema.safeParse(raw);
     if (!parsed.success)
       throw new ComputerDriverError(
@@ -535,7 +553,7 @@ export class ComputerUseService {
       );
     const call = parsed.data;
     if (
-      this.displayOwner &&
+      (this.displayOwner || (!this.session && this.display.busy)) &&
       call.operation !== "find" &&
       call.operation !== "applicationStatus"
     )
@@ -824,6 +842,7 @@ export class ComputerUseService {
       const session = this.session;
       if (
         session.owner.runId === owner.runId &&
+        session.owner.scopeKey === owner.scopeKey &&
         session.view.applicationAction === action &&
         session.applicationQuery === query &&
         session.applicationRun?.id === record?.id
@@ -922,14 +941,23 @@ export class ComputerUseService {
       browserAlternative?: boolean;
     },
   ) {
+    // Lookup and process checks above can yield. Recheck ownership at the
+    // actual admission point, including native input still draining after stop.
+    if (this.closed || !owner.alive()) throw Error("这次工作已结束。");
+    this.requireUnlocked();
+    const id = randomUUID();
+    const releaseDisplay = this.display.acquire("desktop:" + id);
+    if (!releaseDisplay)
+      throw new ComputerDriverError("busy", "桌面正在使用中。请稍后再试。");
     let accept!: Session["accept"], reject!: Session["reject"];
     const admission = new Promise<ComputerResult>((resolve, fail) => {
       accept = resolve;
       reject = fail;
     });
     const session: Session = {
+      releaseDisplay,
       view: {
-        id: randomUUID(),
+        id,
         revision: 0,
         runId: owner.runId,
         application: options.app?.name ?? query,
@@ -1343,15 +1371,17 @@ export class ComputerUseService {
 
   private trackNativeAction<T>(session: Session, action: Promise<T>) {
     const runId = session.owner.runId;
-    const settled = action
-      .then(
-        () => {},
-        () => {},
-      )
-      .finally(() => {
-        if (this.nativeActions.get(runId) === settled)
-          this.nativeActions.delete(runId);
-      });
+    const previous = this.nativeActions.get(runId);
+    const completed = action.then(
+      () => {},
+      () => {},
+    );
+    const settled = (
+      previous ? Promise.all([previous, completed]).then(() => {}) : completed
+    ).finally(() => {
+      if (this.nativeActions.get(runId) === settled)
+        this.nativeActions.delete(runId);
+    });
     this.nativeActions.set(runId, settled);
     return action;
   }
@@ -1370,7 +1400,7 @@ export class ComputerUseService {
   ): Promise<ComputerResult> {
     this.requireUnlocked();
     session.observation = undefined;
-    const result = await this.driver.call<NativeComputerObservation>({
+    const result = await this.nativeAction<NativeComputerObservation>(session, {
       operation: "observe",
       window: session.window!,
       screenshot,
@@ -1950,6 +1980,9 @@ export class ComputerUseService {
   private end(session: Session, reason: string | Error) {
     if (this.session !== session) return;
     this.session = undefined;
+    const draining = this.pendingAction(session.owner.runId);
+    if (draining) void draining.then(session.releaseDisplay);
+    else session.releaseDisplay();
     session.repeating?.abort();
     session.hovering?.abort();
     delete session.view.hoverUntil;
@@ -1964,6 +1997,7 @@ export class ComputerUseService {
 
   close() {
     this.closed = true;
+    if (this.displayOwner) this.releaseDisplay(this.displayOwner);
     clearTimeout(this.recheck);
     if (this.session) this.end(this.session, "应用正在退出。");
     this.driver.close();

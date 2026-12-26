@@ -53,6 +53,7 @@ export class AntigravityWorkspaceAuthority {
   constructor(
     private managedRoot?: string,
     approved?: Map<string, string>,
+    private workspaceOrigin?: (cwd: string) => string | undefined,
   ) {
     this.approved = approved ?? new Map();
   }
@@ -64,7 +65,21 @@ export class AntigravityWorkspaceAuthority {
           (await isManagedAntigravityWorkspace(this.managedRoot, item.path)),
       ),
     );
-    return results.every(Boolean);
+    if (results.every(Boolean)) return true;
+    // A private snapshot is usable only while its one original is already trusted.
+    // Do not persist a grant, extend it to siblings or trust other project roots.
+    if (scope.identities.length !== 1 || !this.workspaceOrigin) return false;
+    const origin = this.workspaceOrigin(scope.cwd);
+    if (!origin) return false;
+    const source = await antigravityWorkspaceScope(origin);
+    const allowed =
+      this.approved.get(source.cwd) === source.identities[0].identity ||
+      (await isManagedAntigravityWorkspace(this.managedRoot, source.cwd));
+    return (
+      allowed &&
+      this.workspaceOrigin(scope.cwd) === origin &&
+      (await antigravityWorkspaceScope(scope.cwd)).key === scope.key
+    );
   }
   challenge(scope: AntigravityWorkspaceScope) {
     const id = randomUUID();

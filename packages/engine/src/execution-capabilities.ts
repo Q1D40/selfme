@@ -14,6 +14,8 @@ export interface ExecutionCapabilities {
       "native-sandbox" | "native-plan" | "tool-allowlist" | "unavailable";
     limitation?: string;
   };
+  // An external workspace mode is not evidence of native write confinement.
+  workspaceWriteReceipt?: boolean;
   toolOnlySession: boolean;
 }
 const common = {
@@ -64,6 +66,7 @@ export const READONLY_SELFME_TOOLS = new Set([
 export const executionCapabilities = {
   codex: {
     ...common,
+    workspaceWriteReceipt: true,
     readOnly: { mechanism: "native-sandbox" },
     toolOnlySession: true,
   },
@@ -103,6 +106,7 @@ export const executionCapabilities = {
   },
   dsh: {
     ...common,
+    workspaceWriteReceipt: true,
     readOnly: { mechanism: "native-sandbox" },
     toolOnlySession: false,
   },

@@ -1,9 +1,16 @@
 /** Normalize known SelfMe MCP wrappers for presentation/correlation; this never grants permission. */
 export function ownedToolName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  return /^(?:mcp__selfme(?:_[a-f0-9]{16})?__|mcp_selfme_|selfme__)?(selfme_[a-z][a-z0-9_]*)(?:\s+\(selfme(?: MCP Server)?\))?$/.exec(
+  return /^(?:(?:mcp__)?selfme(?:_[a-f0-9]{16})?__|mcp_selfme_)?(selfme_[a-z][a-z0-9_]*)(?:\s+\(selfme(?: MCP Server)?\))?$/.exec(
     value.trim(),
   )?.[1];
+}
+
+/** Bare names can also belong to external MCP servers. Only use qualified
+ * names for attribution when the caller does not own the server identity. */
+export function wrappedSelfMeTool(value: unknown): boolean {
+  const tool = ownedToolName(value);
+  return !!tool && typeof value === "string" && tool !== value.trim();
 }
 
 /** Exclude duplicate code envelopes from memory, without hiding mixed or external work. */
@@ -18,11 +25,55 @@ export function isSelfMeBridge(tool: unknown, code: unknown) {
   return (
     calls.length > 0 &&
     calls.every((call) =>
-      /^selfme_(?:creation|capability_read|context_\w+|personal_memory|discussions)$/.test(
+      /^selfme_(?:creation|capability_read|context_\w+|agents?_\w+|personal_memory|discussions)$/.test(
         ownedToolName(call[1]) ?? "",
       ),
     ) &&
     !/\btools\s*\[|\b(?:fetch|require|import)\s*\(/.test(code)
+  );
+}
+
+function fields(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+/** Public execution evidence excludes bookkeeping and ACP child replies
+ * rendered as MCP events. Inspect protocol identities, never output text. */
+export function isInternalActivity(details: Record<string, unknown>): boolean {
+  const native = fields(details.native);
+  const input = fields(details.arguments);
+  const meta = fields(native._meta);
+  if (
+    typeof native.parentSessionId === "string" &&
+    typeof native.sessionId === "string" &&
+    typeof native.text === "string"
+  )
+    return true;
+  if (isSelfMeBridge(details.tool, input.code)) return true;
+  if (isSelfMeExecutionActivity(details)) return false;
+  const ownedServer =
+    !details.namespace &&
+    (!details.server ||
+      (typeof details.server === "string" &&
+        /^selfme(?:_[a-f0-9]{16})?$/.test(details.server)));
+  const names = [
+    details.tool,
+    native.toolName,
+    native.name,
+    native.title,
+    input.tool_name,
+    fields(native.rawInput).tool_name,
+    fields(meta.qwen).toolName,
+    fields(meta["qwen-code"]).toolName,
+    fields(meta["kimi-code"]).toolName,
+    fields(meta.grok).toolName,
+    fields(meta.minimax).toolName,
+    fields(meta.antigravity).toolName,
+  ];
+  return names.some(
+    (name) => wrappedSelfMeTool(name) || (ownedServer && !!ownedToolName(name)),
   );
 }
 

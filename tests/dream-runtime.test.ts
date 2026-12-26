@@ -473,7 +473,13 @@ test("sending a real foreground message yields the background task; a late compl
     f.client.finish(old.threadId!, old.turnId!);
     assert.equal(f.store.projectContext(f.projectId).revision, 0);
     const foreground = f.client.turns.find((t) => !t.dream)!;
-    f.client.finish(foreground.threadId, foreground.turnId);
+    f.client.finish(foreground.threadId, foreground.turnId, "completed", [
+      {
+        id: randomUUID(),
+        type: "agentMessage",
+        text: "Foreground task completed.",
+      },
+    ]);
     await until(() => f.store.run(main.runId!).status === "completed");
     f.client.hold = false;
     await f.runtime.command({
@@ -547,7 +553,13 @@ for (const tool of AGENT_TOOL_IDS.filter((id) => id !== "codex")) {
       f.client.finish(oldTurn.threadId, oldTurn.turnId);
       assert.equal(f.store.projectContext(f.projectId).revision, 0);
       const foreground = f.client.turns.find((turn) => !turn.dream)!;
-      f.client.finish(foreground.threadId, foreground.turnId);
+      f.client.finish(foreground.threadId, foreground.turnId, "completed", [
+        {
+          id: randomUUID(),
+          type: "agentMessage",
+          text: "Foreground task completed.",
+        },
+      ]);
       await until(() => f.store.run(front.runId!).status === "completed");
 
       f.client.hold = false;

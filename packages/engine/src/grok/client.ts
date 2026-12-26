@@ -4,6 +4,11 @@ import { mcpToolResult } from "../tool-content.ts";
 import { EventEmitter } from "node:events";
 import { approvalPresentation } from "../../../contracts/src/approval.ts";
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import {
+  registeredCollaborationTools,
+  SessionCollaborationCalls,
+} from "../acp/collaboration.ts";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
@@ -53,10 +58,29 @@ const nativeId = (id: string) => {
     throw new Error("Grok Build 会话标识无效。");
   return id.slice("grok:".length);
 };
+// Grok wraps deferred MCP calls in use_tool. The display title changes
+// between notifications; only the structured target identifies the tool.
+function wrappedCollaborationName(call: Value) {
+  const raw = object(call.rawInput);
+  const meta = object(object(call._meta)["x.ai/tool"]);
+  if (
+    meta.name !== "use_tool" ||
+    meta.kind !== "use_tool" ||
+    (call.kind !== undefined && call.kind !== "other") ||
+    (raw.variant !== undefined && raw.variant !== "MCPTool") ||
+    !Object.hasOwn(raw, "tool_input") ||
+    !raw.tool_input ||
+    typeof raw.tool_input !== "object" ||
+    Array.isArray(raw.tool_input)
+  )
+    return "";
+  return text(raw.tool_name);
+}
 interface Turn {
   id: string;
   status: string;
   items: Map<string, NativeItem>;
+  collaborationCalls: SessionCollaborationCalls;
 }
 interface Session {
   id: string;
@@ -73,6 +97,7 @@ interface Session {
   messageText: string;
   calls: Map<string, Value>;
   bridge: SessionMcp | null;
+  collaborationTools: Set<string>;
   loading: boolean;
   controller: AbortController;
 }
@@ -109,11 +134,20 @@ export class GrokClient extends EventEmitter implements AgentClient {
   private opening = new Set<Session>();
   private scratch = "";
   private closing = false;
+  private readonly bridgeName: string;
   constructor(
     private executable: string,
     private options: GrokClientOptions,
   ) {
     super();
+    const key = "grok.bridgeName";
+    const saved = options.store.preference(key);
+    this.bridgeName =
+      typeof saved === "string" && /^selfme_[a-f0-9]{16}$/.test(saved)
+        ? saved
+        : "selfme_" + randomUUID().replaceAll("-", "").slice(0, 16);
+    if (saved !== this.bridgeName)
+      options.store.putPreference(key, this.bridgeName);
   }
   async connect() {
     this.closing = false;
@@ -324,6 +358,7 @@ export class GrokClient extends EventEmitter implements AgentClient {
       messageText: "",
       calls: new Map(),
       bridge: null,
+      collaborationTools: new Set(),
       loading: true,
       controller: new AbortController(),
     };
@@ -384,13 +419,19 @@ export class GrokClient extends EventEmitter implements AgentClient {
         await s.bridge.start();
         if (this.closing || s.closed)
           throw new Error("Grok Build 连接已关闭。");
-        mcp.push(s.bridge.descriptor());
+        s.collaborationTools = registeredCollaborationTools(
+          list(params.dynamicTools),
+          this.bridgeName + "__",
+        );
+        mcp.push(s.bridge.descriptor(this.bridgeName));
       }
       for (const [key, raw] of Object.entries(object(params.config)))
         if (key.startsWith("mcp_servers.")) {
           const c = object(raw);
           if (c.enabled === false) continue;
           const name = key.slice(12);
+          if (s.bridge && name === this.bridgeName)
+            throw new Error("外部 MCP 与本次 SelfMe 工具连接重名。");
           if (typeof c.url === "string")
             mcp.push({ name, type: "http", url: c.url, headers: [] });
           else if (typeof c.command === "string")
@@ -648,6 +689,33 @@ export class GrokClient extends EventEmitter implements AgentClient {
         .filter(
           (o) => typeof o.optionId === "string" && typeof o.name === "string",
         );
+      const id = text(call.toolCallId);
+      const name = wrappedCollaborationName(call);
+      const prior = s.calls.get(id);
+      const once = list(params.options)
+        .map(object)
+        .filter((o) => o.optionId === "allow-once");
+      // Only the registered bridge call itself can proceed. The host still
+      // validates task lineage, evidence and permissions on every operation.
+      if (
+        s.turn.collaborationCalls.consume(id, name) &&
+        s.bridge &&
+        this.sessions.get(s.id) === s &&
+        !s.controller.signal.aborted &&
+        params.sessionId === s.nativeId &&
+        object(call._meta)["x.ai/requestingSessionId"] === s.nativeId &&
+        prior &&
+        wrappedCollaborationName(prior) === name &&
+        object(call.rawInput).variant === "MCPTool" &&
+        isDeepStrictEqual(prior.rawInput, call.rawInput) &&
+        call.title === name &&
+        call.kind === "other" &&
+        once.length === 1 &&
+        once[0].kind === "allow_once" &&
+        typeof once[0].name === "string"
+      ) {
+        return { outcome: { outcome: "selected", optionId: once[0].optionId } };
+      }
       const availableDecisions = options.map((o) => ({
         nativeApproval: {
           id: o.optionId,
@@ -917,6 +985,15 @@ export class GrokClient extends EventEmitter implements AgentClient {
       .map(object)
       .filter((v) => v.type === "diff");
     if (diffs.length) call.selfmeDiffs = diffs;
+    s.turn.collaborationCalls.observe(
+      id,
+      wrappedCollaborationName(call),
+      update.sessionUpdate === "tool_call" &&
+        !object(call._meta).selfmeNativeSessionId,
+      call.status === "completed" ||
+        call.status === "failed" ||
+        call.status === "cancelled",
+    );
     s.calls.set(id, call);
     const { item, completed } = acpActivity(call, s.cwd, "grok", "Grok Build");
     this.emitItem(s, item, completed);
@@ -1102,7 +1179,12 @@ export class GrokClient extends EventEmitter implements AgentClient {
         ...sessionDefaultsForModel(s.params, p.model),
         ...p,
       });
-      s.turn = { id: randomUUID(), status: "inProgress", items: new Map() };
+      s.turn = {
+        id: randomUUID(),
+        status: "inProgress",
+        items: new Map(),
+        collaborationCalls: new SessionCollaborationCalls(s.collaborationTools),
+      };
       s.calls.clear();
       s.controller = new AbortController();
       this.save(s);

@@ -162,12 +162,20 @@ class ApprovalFixture extends CodexRPC {
       },
     });
   }
-  finish(threadId: string, status = "interrupted") {
+  finish(threadId: string, status = "interrupted", answer?: string) {
     const turn = this.turns.get(threadId)!;
     turn.status = status;
     this.emit("notification", {
       method: "turn/completed",
-      params: { threadId, turn },
+      params: {
+        threadId,
+        turn: answer
+          ? {
+              ...turn,
+              items: [{ id: randomUUID(), type: "agentMessage", text: answer }],
+            }
+          : turn,
+      },
     });
   }
 }
@@ -1307,7 +1315,11 @@ test("a first desktop request while locked pauses only its own conversation", as
     await until(() => desktop().status === "paused");
     assert.equal(desktop().computerPause, COMPUTER_PAUSED_BY_LOCK);
     assert.equal(ordinary().status, "running");
-    client.finish(ordinary().threadId!, "completed");
+    client.finish(
+      ordinary().threadId!,
+      "completed",
+      "Background work finished.",
+    );
     await until(() => ordinary().status === "completed");
     assert.equal(runtime.computerUse?.screenLocked, true);
     await runtime.computerUse!.setScreenLocked(false);
@@ -1392,7 +1404,7 @@ for (const tool of AGENT_TOOL_IDS) {
           current().turnId !== firstTurn,
       );
       assert.equal(current().pausedForScreenLock, undefined);
-      client.finish(current().threadId!, "completed");
+      client.finish(current().threadId!, "completed", "Resumed task finished.");
       await until(() => current().status === "completed");
       await until(() =>
         runtime
@@ -1407,3 +1419,247 @@ for (const tool of AGENT_TOOL_IDS) {
     }
   });
 }
+
+for (const outcome of ["completion", "interrupt", "disconnect"] as const)
+  test(`native desktop permissions reserve shared input until ${outcome}`, async (t) => {
+    const root = await realpath(
+      await mkdtemp(path.join(os.tmpdir(), "selfme-native-reservation-")),
+    );
+    const tool = outcome === "disconnect" ? "codex" : "dsh";
+    const client = new ApprovalFixture(tool, true);
+    const toolInfo = { path: process.execPath, version: "fixture" };
+    const runtime = new Runtime(new Store(":memory:"), {
+      workspaceRoot: path.join(root, "workspaces"),
+      ...(tool === "codex"
+        ? { client, toolInfo }
+        : { dshClient: client, dshToolInfo: toolInfo }),
+      browser: { openExternal: async () => {} },
+      computer: {
+        platform: "darwin",
+        close() {},
+        async call<T>(request: NativeComputerRequest) {
+          assert.equal(request.operation, "permissions");
+          return { screen: true, input: true } as T;
+        },
+      },
+    });
+    t.after(async () => {
+      await runtime.close();
+      await rm(root, { recursive: true, force: true });
+    });
+    const start = async () => {
+      const { projectId } = await runtime.command({
+        type: "project.add",
+        path: await mkdtemp(path.join(root, "project-")),
+      });
+      const { runId } = await runtime.command({
+        type: "conversation.start",
+        toolId: tool,
+        projectId,
+        text: "Inspect the fixture.",
+        commandId: randomUUID(),
+      });
+      const current = () =>
+        runtime.snapshot().runs.find((run) => run.id === runId)!;
+      await until(() => current()?.status === "running" && !!current().turnId);
+      const { threadId, turnId } = current();
+      return {
+        current,
+        request: (
+          id: string,
+          field = "cua-app-access",
+          serverName = "cua_repl",
+        ) => {
+          client.emit("request", {
+            id,
+            method: "mcpServer/elicitation/request",
+            params: {
+              threadId,
+              turnId,
+              mode: "form",
+              message: "Allow desktop access?",
+              requestedSchema: {
+                type: "object",
+                required: [field],
+                properties: {
+                  [field]: {
+                    type: "string",
+                    oneOf: [{ title: "OK", const: "OK" }],
+                  },
+                },
+              },
+              ...(tool === "codex"
+                ? { serverName }
+                : {
+                    serverName: "DeepSeek Harness",
+                    selfmeAgentSource: "dsh",
+                    computerConsent: {
+                      field,
+                      target: "Fixture",
+                      choices: [
+                        {
+                          label: "OK",
+                          value: "OK",
+                          allows: field !== "cua-first-use",
+                        },
+                      ],
+                    },
+                  }),
+            },
+          });
+        },
+        accept: (field = "cua-app-access") =>
+          runtime.command({
+            type: "prompt.answer",
+            runId,
+            promptId: current().prompts[0].id,
+            decision: "accept",
+            content: { [field]: "OK" },
+            commandId: randomUUID(),
+          }),
+      };
+    };
+    const first = await start(),
+      second = await start();
+    const desktop = runtime.computerUse!;
+    if (tool === "dsh") {
+      first.request("intro", "cua-first-use");
+      await until(() => first.current().prompts.length === 1);
+      await first.accept("cua-first-use");
+    }
+    first.request("controller");
+    await until(() => first.current().prompts.length === 1);
+    assert.equal(desktop.reserveDisplay("fixture").ok, true);
+    await assert.rejects(first.accept(), /桌面正在使用/);
+    assert.equal(client.responses.has("controller"), false);
+    desktop.releaseDisplay("fixture");
+    await first.accept();
+    assert.equal(client.responses.get("controller").action, "accept");
+    assert.equal(desktop.reserveDisplay("fixture").ok, false);
+    first.request("another", "cua-system-input");
+    await until(() => first.current().prompts.length === 1);
+    await first.accept("cua-system-input");
+    second.request("conflicting", "cua-app-access", "computer_use");
+    await until(() => client.responses.has("conflicting"));
+    assert.deepEqual(client.responses.get("conflicting"), {
+      action: "decline",
+      content: null,
+    });
+    assert.equal(second.current().prompts.length, 0);
+    const browserScope = {
+      runId: second.current().id,
+      conversationId: second.current().id,
+      executionEpoch: 0,
+      active: () => true,
+    };
+    const open = {
+      operation: "open_external",
+      url: "https://example.invalid/fixture",
+    };
+    await assert.rejects(runtime.browser.call(browserScope, "blocked", open), {
+      code: "display_busy",
+    });
+    assert.deepEqual(
+      (
+        await runtime.browser.call(browserScope, "pages", {
+          operation: "pages",
+        })
+      ).value.pages,
+      [],
+    );
+    if (outcome === "disconnect") {
+      client.emit("disconnected", Error("fixture disconnected"));
+      await until(() => first.current().status === "recoverable");
+    } else {
+      if (outcome === "interrupt") {
+        await runtime.command({
+          type: "run.pause",
+          runId: first.current().id,
+          commandId: randomUUID(),
+        });
+        assert.equal(first.current().status, "pausing");
+        assert.equal(desktop.reserveDisplay("fixture").ok, false);
+      }
+      client.finish(
+        first.current().threadId!,
+        outcome === "interrupt" ? "interrupted" : "completed",
+        outcome === "completion" ? "Released the desktop." : undefined,
+      );
+      await until(
+        () =>
+          first.current().status ===
+          (outcome === "interrupt" ? "paused" : "completed"),
+      );
+    }
+    assert.equal(desktop.reserveDisplay("fixture").ok, true);
+    desktop.releaseDisplay("fixture");
+  });
+
+test("a pause waits for an external browser request and the native call identity cannot be replayed", async (t) => {
+  const root = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "selfme-external-browser-")),
+  );
+  const client = new ApprovalFixture("codex", true);
+  const requested: string[] = [];
+  const dispatched = Promise.withResolvers<void>();
+  const runtime = new Runtime(new Store(":memory:"), {
+    client,
+    toolInfo: { path: process.execPath, version: "fixture" },
+    workspaceRoot: path.join(root, "workspaces"),
+    browser: {
+      openExternal: async (url) => {
+        requested.push(url);
+        await dispatched.promise;
+      },
+    },
+  });
+  t.after(async () => {
+    dispatched.resolve();
+    await runtime.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const { projectId } = await runtime.command({
+    type: "project.add",
+    path: root,
+  });
+  const { runId } = await runtime.command({
+    type: "conversation.start",
+    projectId,
+    text: "Open the fixture link.",
+    commandId: randomUUID(),
+  });
+  const current = () =>
+    runtime.snapshot().runs.find((run) => run.id === runId)!;
+  await until(() => current()?.status === "running" && !!current().turnId);
+  const { threadId, turnId } = current();
+  const url = "https://example.invalid/fixture";
+  const request = (id: string) =>
+    client.emit("request", {
+      id,
+      method: "item/tool/call",
+      params: {
+        threadId,
+        turnId,
+        itemId: "one-action",
+        tool: "selfme_browser",
+        arguments: { operation: "open_external", url },
+      },
+    });
+  request("first");
+  await until(() => requested.length === 1);
+  request("duplicate");
+  await until(() => client.responses.has("duplicate"));
+  assert.equal(client.responses.get("duplicate").success, false);
+  await runtime.command({ type: "run.pause", runId, commandId: randomUUID() });
+  client.finish(threadId!);
+  assert.equal(current().status, "pausing");
+  request("late");
+  await until(() => client.responses.has("late"));
+  assert.ok(client.responses.get("late").error);
+  assert.equal(current().status, "pausing");
+  dispatched.resolve();
+  await until(
+    () => current().status === "paused" && client.responses.has("first"),
+  );
+  assert.deepEqual(requested, [url]);
+});
