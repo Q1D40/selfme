@@ -160,7 +160,7 @@ test("all devices require the same complete set and a matching SHA256SUMS", () =
   }
 });
 
-test("official clients use only the static site and validate the release before offering the browser download", async (t) => {
+test("development checks the official site only on demand and validates browser downloads", async (t) => {
   const official = "https://github.com/Q1D40/selfme";
   const update = JSON.parse(
     JSON.stringify(published).replaceAll(repository, official),
@@ -173,6 +173,7 @@ test("official clients use only the static site and validate the release before 
   };
   const opens: string[] = [];
   let ok = false;
+  let checks = 0;
   const driver = new DirectUpdateDriver(
     official,
     "0.9.9",
@@ -181,6 +182,7 @@ test("official clients use only the static site and validate the release before 
       opens.push(url);
     },
     async (url, init) => {
+      checks++;
       assert.equal(url, "https://selfme.ai/release-state.json");
       assert.equal(init?.redirect, "error");
       return Response.json(receipt);
@@ -198,8 +200,16 @@ test("official clients use only the static site and validate the release before 
     },
   });
   t.after(() => service.close());
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   await service.start();
+  await service.command({ type: "read" });
+  t.mock.timers.tick(24 * 60 * 60_000);
   await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(checks, 0);
+  assert.equal(service.read().status, "idle");
+  await service.command({ type: "action", action: "check" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(checks, 1);
   assert.equal(service.read().status, "available");
   assert.equal(service.read().version, receipt.version);
   assert.equal(service.read().notes, published.body);
@@ -285,9 +295,11 @@ test("the manual channel never auto-downloads, mutates preferences, installs or 
       await new Promise((r) => setTimeout(r, 5));
   };
   await service.start();
-  await settle();
   assert.equal(service.read().manual, true);
   assert.equal(service.read().autoDownload, false);
+  assert.equal(service.read().status, "idle");
+  await service.command({ type: "action", action: "check" });
+  await settle();
   assert.equal(service.read().status, "available");
   assert.equal(
     (

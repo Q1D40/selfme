@@ -4,6 +4,12 @@
 
 这里记录用户能感知的变化。已发布的版本、安装包与系统要求以 GitHub Releases 为准。
 
+## [0.1.14](https://github.com/Q1D40/selfme/releases/tag/v0.1.14)
+
+- **启动体验**　工作区准备好就直接打开。加载较慢时，先显示与当前外观一致的 SelfMe 标志，再为仍在读取的内容显示占位。等待过久时可以重新加载。
+- **更新提示**　修复了更新绿点跑到窗口右上角的问题。现在它显示在左下角的「设置」图标上。
+- **开发版**　只在手动点击「检查更新」时查询正式版。正式版仍会在启动后自动检查更新。
+
 ## [0.1.13](https://github.com/Q1D40/selfme/releases/tag/v0.1.13)
 
 - **专家协作**　展开摘要，查看每项工作由谁负责、用了什么工具、还在等什么。点名请专家分别回答时，摘要显示已收到的答复数。工具自行发起的子任务单独统计。
@@ -103,6 +109,12 @@
 ## English
 
 This log covers user-visible changes. See [GitHub Releases](https://github.com/Q1D40/selfme/releases) for published versions, downloads, and system requirements.
+
+### [0.1.14](https://github.com/Q1D40/selfme/releases/tag/v0.1.14)
+
+- **Startup**　The workspace opens as soon as it’s ready. On slower launches, SelfMe shows its logo in your theme, then placeholders for content still loading. If startup takes unusually long, you can reload.
+- **Update indicator**　The green dot now appears on the Settings icon at the bottom left. Fixed a positioning issue that placed it in the top-right corner of the window.
+- **Development builds**　SelfMe Dev checks for stable releases only when you select **Check for updates**. Stable builds still check automatically after startup.
 
 ### [0.1.13](https://github.com/Q1D40/selfme/releases/tag/v0.1.13)
 

@@ -15,7 +15,7 @@ import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { extractFile, listPackage } from "@electron/asar";
+import { extractFile, listPackage, uncache } from "@electron/asar";
 import { updateKey as validateKey } from "../apps/desktop/src/update-proof.ts";
 import { desktopIdentity } from "../apps/desktop/src/desktop-identity.ts";
 import {
@@ -28,6 +28,7 @@ import {
   versionParts,
 } from "../packages/contracts/src/desktop-release.ts";
 import { appRoot, sourceDigest } from "./ui-source.mjs";
+import { developmentFolder } from "./development-package-paths.ts";
 import { buildAwaken } from "./build-awaken.mjs";
 import { buildComputerUse } from "./build-computer-use.mjs";
 import { prepareVoiceInput } from "./prepare-voice-input.mjs";
@@ -39,6 +40,11 @@ const { repository, minimumSystem, updateKey } = await json(
 );
 const { version } = metadata;
 versionParts(version);
+const lock = await json(path.join(appRoot, "package-lock.json"));
+if (lock.version !== version || lock.packages?.[""]?.version !== version)
+  throw Error(
+    "Set the same version in package.json and package-lock.json before packaging.",
+  );
 if (repository !== null) repositorySlug(repository);
 const directory = path.join(appRoot, "release", "candidates", version);
 const work = path.join(appRoot, ".cache", "release-build", version);
@@ -164,6 +170,7 @@ export async function inspectPayload(
   folder,
   { platform, arch },
   channel = "direct",
+  developmentSource,
 ) {
   const mac = platform === "darwin";
   const identity = desktopIdentity(true, channel);
@@ -181,6 +188,9 @@ export async function inspectPayload(
     pkg.version !== version ||
     pkg.selfmeDistribution?.channel !== channel ||
     pkg.selfmeDistribution.repository !== repository ||
+    (channel === "development" &&
+      developmentSource &&
+      pkg.selfmeDistribution.source !== developmentSource) ||
     (channel === "direct" && pkg.selfmeDistribution.updateKey !== updateKey) ||
     (await readdir(resources)).includes("app-update.yml") ||
     (await readdir(resources)).includes("dev.png") !==
@@ -486,6 +496,61 @@ export async function assemble(
   return output;
 }
 
+// A clean release checkout needs no local builds. If this checkout also hosts
+// daily builds, read the installed archives, never a sidecar or the build cache.
+export async function verifyLocalDevelopment(root, expectedSource) {
+  const stale = [];
+  const platforms = new Set();
+  const dev = desktopIdentity(true, "development");
+  for (const { platform, arch } of desktopTargets) {
+    const name = developmentFolder(platform, arch);
+    const folder = path.join(root, name);
+    try {
+      if (!(await lstat(folder)).isDirectory())
+        throw Error("Expected a directory: " + folder);
+    } catch (error) {
+      if (error.code === "ENOENT") continue;
+      throw error;
+    }
+    const archive = path.join(
+      folder,
+      platform === "darwin"
+        ? dev.name + ".app/Contents/Resources/app.asar"
+        : "resources/app.asar",
+    );
+    try {
+      const pkg = JSON.parse(extractFile(archive, "package.json").toString());
+      if (
+        pkg.name === metadata.name &&
+        pkg.productName === dev.name &&
+        pkg.version === version &&
+        pkg.selfmeDistribution?.channel === "development" &&
+        pkg.selfmeDistribution.source === expectedSource
+      )
+        continue;
+    } catch {
+      // Missing or unreadable payloads need the same rebuild as stale versions.
+    } finally {
+      uncache(archive);
+    }
+    stale.push(name);
+    platforms.add(platform);
+  }
+  if (stale.length) {
+    const which =
+      platforms.size > 1 ? "all" : platforms.has("darwin") ? "mac" : "win";
+    throw Error(
+      "Stale or incomplete SelfMe Dev builds for " +
+        version +
+        ": " +
+        stale.join(", ") +
+        ". Quit SelfMe Dev, run npm run package:" +
+        which +
+        ", then rerun npm run release:preflight.",
+    );
+  }
+}
+
 export function checkSystemRequirements(minimum) {
   // The Mac helper targets macOS 14. Windows 11 is the desktop support
   // policy, independent of the Windows SDK version used by the helper.
@@ -518,9 +583,13 @@ if (
     await rm(path.join(directory, "release-index.json"), { force: true });
   for (const platform of desktopPlatforms)
     if (what === "all" || what === platform) await buildPlatform(platform);
-  if (["all", "stage", "check"].includes(what))
+  if (["all", "stage", "check"].includes(what)) {
+    const expected = source();
+    if (preflight)
+      await verifyLocalDevelopment(path.join(appRoot, "release"), expected);
     console.log(
       "Verified all four installers in",
-      await assemble(work, source(), what === "check", directory),
+      await assemble(work, expected, what === "check", directory),
     );
+  }
 }

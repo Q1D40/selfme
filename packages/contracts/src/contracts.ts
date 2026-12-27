@@ -1545,6 +1545,7 @@ export interface DesktopAPI {
   awaken?: import("./awaken.ts").AwakenHost;
   platform: string;
   setCompletionView?(conversationId: string | null): void;
+  reportStartup?(stage: "shell" | "ready"): void;
   setTheme(theme: WindowTheme): Promise<Reply<null>>;
   chooseProject(): Promise<Reply<CommandResult> | null>;
   chooseDirectories(): Promise<string[] | null>;

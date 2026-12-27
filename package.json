@@ -1,7 +1,7 @@
 {
   "name": "selfme",
   "productName": "SelfMe",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "author": "Q1D40",
   "license": "MIT",
   "private": true,
@@ -26,6 +26,7 @@
     "package:mac": "npm run build && node scripts/build-development.mjs darwin",
     "package:win": "npm run build && node scripts/build-development.mjs win32",
     "package:all": "npm run build && node scripts/build-development.mjs all",
+    "release:prepare": "npm run package:all && node scripts/build-release.mjs all && npm run release:preflight",
     "release:mac": "npm run build && node scripts/build-release.mjs darwin",
     "release:win": "npm run build && node scripts/build-release.mjs win32",
     "release:all": "npm run build && node scripts/build-release.mjs all",

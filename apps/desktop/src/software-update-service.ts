@@ -23,8 +23,8 @@ export interface UpdateProgress {
   transferred: number;
   total: number;
 }
-/** Only development builds and legacy browser channels require manual installation. */
 export interface UpdateDriver extends EventEmitter {
+  /** Browser-only channels require an explicit check and never install in app. */
   readonly manual?: boolean;
   readonly automaticByDefault?: boolean;
   check(): Promise<void>;
@@ -142,10 +142,7 @@ export class SoftwareUpdateService {
     });
   }
   async start() {
-    if (this.driver?.manual) {
-      if (!this.closed) this.beginCheck("startup");
-      return;
-    }
+    if (this.driver?.manual) return;
     try {
       const saved = JSON.parse(
         await readFile(this.options.preferences, "utf8"),

@@ -1,5 +1,6 @@
 .rail-update-dot {
   position: absolute;
+  pointer-events: none;
   width: 6px;
   height: 6px;
   right: 5px;

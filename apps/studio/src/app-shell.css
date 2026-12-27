@@ -200,6 +200,7 @@
   background: var(--color-line);
 }
 .rail-item {
+  position: relative;
   width: var(--size-rail-button);
   height: var(--size-rail-button);
   border-radius: var(--radius-nav);
@@ -216,9 +217,6 @@
 .rail-item > .rail-brand-icon {
   fill: currentColor;
   stroke: none;
-}
-.rail-home {
-  position: relative;
 }
 .rail-attention {
   position: absolute;

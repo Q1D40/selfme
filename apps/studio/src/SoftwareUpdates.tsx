@@ -183,7 +183,7 @@ export function SoftwareUpdates({
     }
   }
   const title =
-    view.status === "unpublished"
+    view.status === "unpublished" || (view.manual && view.status === "current")
       ? "暂无可用更新"
       : view.status === "installing"
         ? "正在准备重启"
@@ -307,12 +307,14 @@ export function SoftwareUpdates({
                         : view.status === "installing"
                           ? tr("正在保存当前记录并准备安装。")
                           : view.status === "current"
-                            ? tr("当前已安装最新版本。")
+                            ? view.manual
+                              ? tr("未找到版本号更高的正式版。")
+                              : tr("当前已安装最新版本。")
                             : view.status === "ready"
                               ? tr("安装将在你选择重启后开始。")
                               : view.manual
                                 ? tr(
-                                    "安装包将通过浏览器下载。请在工作结束后退出 SelfMe，再安装新版。",
+                                    "浏览器会下载正式版安装包，开发版保持不变。",
                                   )
                                 : summary ||
                                   tr("下载完成后，可在方便时重启更新。")}
@@ -414,7 +416,7 @@ export function SoftwareUpdates({
         <p className="ui-hint update-policy">
           {tr(
             view.manual
-              ? "SelfMe 启动时会检查更新，由你决定何时下载安装。"
+              ? "开发版仅在你点击「检查更新」时查询正式版。"
               : "每次启动时检查新版本。安装与重启由你选择，不会自动中断正在进行的任务。",
           )}
         </p>

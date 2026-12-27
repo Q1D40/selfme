@@ -581,6 +581,67 @@ test("development directories and candidate installers never overlap", async () 
   assert.throws(() => developmentPath("darwin", "../candidates"));
 });
 
+test("release preflight checks installed Dev archives without requiring or replacing local builds", async (t) => {
+  const { verifyLocalDevelopment } = await import("./build-release.mjs");
+  const { developmentIdentity: dev } =
+    await import("../apps/desktop/src/desktop-identity.ts");
+  const { version } = JSON.parse(
+    await readFile(new URL("../package.json", import.meta.url)),
+  );
+  const root = await mkdtemp(path.join(os.tmpdir(), "selfme-dev-preflight-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const fixture = path.join(root, "src");
+  const source = "current";
+  async function writeArchive(name, pkgVersion, stamp) {
+    const resources = path.join(
+      root,
+      name,
+      name.startsWith("mac-")
+        ? dev.name + ".app/Contents/Resources"
+        : "resources",
+    );
+    await mkdir(resources, { recursive: true });
+    await writeFile(
+      path.join(fixture, "package.json"),
+      JSON.stringify({
+        name: "selfme",
+        productName: dev.name,
+        version: pkgVersion,
+        selfmeDistribution: { channel: "development", source: stamp },
+      }),
+    );
+    const writing = await createPackage(
+      fixture,
+      path.join(resources, "app.asar"),
+    );
+    if (writing && typeof writing.on === "function") await finished(writing);
+  }
+  await verifyLocalDevelopment(root, source);
+  assert.deepEqual(await readdir(root), []);
+  await mkdir(fixture);
+  await writeArchive("mac-arm64", version, source);
+  await verifyLocalDevelopment(root, source);
+  await writeArchive("mac-x64", "previous", source);
+  await assert.rejects(
+    verifyLocalDevelopment(root, source),
+    /mac-x64.*package:mac/,
+  );
+  await writeArchive("win-arm64", version, "older-source");
+  await writeArchive("win-x64", version);
+  await assert.rejects(
+    verifyLocalDevelopment(root, source),
+    /mac-x64, win-arm64, win-x64.*package:all/,
+  );
+  await writeArchive("mac-x64", version, source);
+  await assert.rejects(
+    verifyLocalDevelopment(root, source),
+    /win-arm64, win-x64.*package:win/,
+  );
+  await writeArchive("win-arm64", version, source);
+  await writeArchive("win-x64", version, source);
+  await verifyLocalDevelopment(root, source);
+});
+
 test("a failed replacement restores earlier development packages and keeps unrelated folders", async (t) => {
   const { installDevelopment } = await import("./build-development.mjs");
   const temp = await mkdtemp(path.join(os.tmpdir(), "selfme-dev-rollback-"));

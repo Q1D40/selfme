@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
+import { installStudioStartup } from "./studio-startup.ts";
 import {
   clipboardFileTooLarge,
   maxClipboardFileBytes,
@@ -54,6 +55,12 @@ ipcRenderer.on("selfme:snapshot", (_event, snapshot: Snapshot) =>
   settings.accept(snapshot),
 );
 const api: DesktopAPI = {
+  reportStartup: installStudioStartup({
+    theme: (value) =>
+      void ipcRenderer.invoke("selfme:set-theme", value).catch(() => {}),
+    painted: (ready) => ipcRenderer.send("selfme:painted", ready),
+    locale: () => preferences.service.read().locale,
+  }),
   preferences: preferences.service,
   awaken:
     process.platform === "darwin" || process.platform === "win32"

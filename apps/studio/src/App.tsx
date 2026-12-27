@@ -1767,16 +1767,22 @@ function Application() {
       setBridgeBroken(true);
       setConnectionError(message);
     });
-    void api.send({ type: "snapshot" }).then((reply) => {
-      if (reply.ok) accept(reply.value.snapshot);
-      else setConnectionError(reply.error);
-    });
+    void api.send({ type: "snapshot" }).then(
+      (reply) => {
+        if (reply.ok) accept(reply.value.snapshot);
+        else setConnectionError(reply.error);
+      },
+      (cause) =>
+        setConnectionError(
+          cause instanceof Error ? cause.message : String(cause),
+        ),
+    );
     return () => {
       remove();
       removeError();
     };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const system = matchMedia("(prefers-color-scheme: dark)");
     const apply = () => {
       document.documentElement.dataset.theme =
@@ -1790,6 +1796,14 @@ function Application() {
     void api?.setTheme?.(theme)?.catch(() => {});
     return () => system.removeEventListener("change", apply);
   }, [theme]);
+  const opening =
+    !!api?.reportStartup &&
+    snapshot.sequence < 0 &&
+    !connectionError &&
+    !bridgeBroken;
+  useLayoutEffect(() => {
+    api?.reportStartup?.(opening ? "shell" : "ready");
+  }, [api, opening]);
   useEffect(() => {
     remember("selfme-app-preview-width", previewWidth);
   }, [previewWidth]);
@@ -5577,7 +5591,12 @@ function Application() {
       value={{ snapshot, open: openCatalogUse, confirm }}
     >
       <div
-        className="desktop"
+        className={
+          opening && !newConversation && selectedConversationId
+            ? "desktop startup-history"
+            : "desktop"
+        }
+        data-opening={opening || undefined}
         data-sidebar={sidebar}
         data-sidebar-peek={peek.peekView ? "open" : "closed"}
         data-view={view}

@@ -1,5 +1,12 @@
 import path from "node:path";
 import { developmentIdentity } from "../apps/desktop/src/desktop-identity.ts";
+import { desktopTargets } from "../packages/contracts/src/desktop-release.ts";
+
+export function developmentFolder(platform: string, arch: string) {
+  if (!desktopTargets.some((t) => t.platform === platform && t.arch === arch))
+    throw Error("Unknown desktop target");
+  return (platform === "darwin" ? "mac-" : "win-") + arch;
+}
 
 // Repository-relative defaults for the macOS smoke tests. A caller may
 // explicitly supply a staged distribution instead of the local build.

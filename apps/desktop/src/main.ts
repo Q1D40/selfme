@@ -22,6 +22,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { acknowledgeLaunch } from "./update-download.ts";
 import { startInstaller } from "./update-install.ts";
 import { DirectUpdateDriver } from "./direct-update-driver.ts";
+import release from "../../../release.json" with { type: "json" };
+import { waitForStudio } from "./window-startup.ts";
 import { desktopIdentity, developmentIdentity } from "./desktop-identity.ts";
 import { fileURLToPath } from "node:url";
 import { CoreHost } from "./core-host.ts";
@@ -93,7 +95,7 @@ const distribution = app.isPackaged
   ? JSON.parse(
       readFileSync(path.join(app.getAppPath(), "package.json"), "utf8"),
     ).selfmeDistribution
-  : undefined;
+  : { channel: "development", repository: release.repository };
 const identity = desktopIdentity(app.isPackaged, distribution?.channel);
 app.setName(identity.name);
 if (process.platform === "win32") app.setAppUserModelId(identity.id);
@@ -115,6 +117,7 @@ const dataDirectory =
 app.setPath("userData", dataDirectory);
 app.setPath("sessionData", dataDirectory);
 let window: BrowserWindow | null = null;
+let firstFramePainted = false;
 let tray: Tray | null = null;
 let core: CoreHost;
 let quitting = false;
@@ -276,7 +279,7 @@ function bindCore(host: CoreHost) {
 }
 const windows = new WindowActions({
   getWindow: () => window,
-  canShow: () => !quitting && !restarting && !screenLocked,
+  canShow: () => firstFramePainted && !quitting && !restarting && !screenLocked,
   showApplication: () => {
     if (process.platform === "darwin") app.show();
   },
@@ -328,7 +331,7 @@ function isTrustedURL(url: string): boolean {
   try {
     const parsed = new URL(url);
     return developmentURL
-      ? parsed.origin === developmentURL
+      ? parsed.origin === new URL(developmentURL).origin
       : parsed.protocol === "file:" &&
           fileURLToPath(parsed) === path.join(rendererDirectory, "index.html");
   } catch {
@@ -393,12 +396,9 @@ else {
       }
       const backupRecovery = await initializeBackupRecovery(dataDirectory);
       await startPreferences();
+      if (quitting) return;
       core = createCoreHost();
       bindCore(core);
-      await core.ready;
-      if (quitting) return;
-      syncWorkAwake();
-      syncCompletionAlerts();
       window = new BrowserWindow({
         title: identity.name,
         width: 1360,
@@ -1215,10 +1215,8 @@ else {
           window?.hide();
         }
       });
-      window.once("ready-to-show", () => window?.show());
-      if (developmentURL) await window.loadURL(developmentURL);
-      else await window.loadFile(path.join(rendererDirectory, "index.html"));
-      if (quitting) return;
+      // Close hides the window even on the loading screen. Make sure there
+      // is a native way to reopen it before rendering the very first frame.
       const trayImage = nativeImage.createFromPath(
         process.platform === "darwin"
           ? path.join(resources, "trayTemplate.png")
@@ -1235,6 +1233,26 @@ else {
       tray.setToolTip(identity.name);
       refreshNativeMenus();
       bindTrayActions(tray, () => trayMenu!, menuActions, process.platform);
+      const studioReady = waitForStudio(createdWindow, ipcMain, trusted, () => {
+        if (quitting || createdWindow.isDestroyed()) return;
+        firstFramePainted = true;
+        if (screenLocked) restoreAfterUnlock = true;
+        else createdWindow.show();
+      });
+      // CoreHost.send queues initial requests behind ready; neither tool
+      // probes nor a slow core should hold up the renderer's first paint.
+      await Promise.all([
+        studioReady,
+        core.ready.then(() => {
+          if (quitting) return;
+          syncWorkAwake();
+          syncCompletionAlerts();
+        }),
+        developmentURL
+          ? window.loadURL(developmentURL)
+          : window.loadFile(path.join(rendererDirectory, "index.html")),
+      ]);
+      if (quitting) return;
       if (inAppUpdates)
         await acknowledgeLaunch(
           path.join(dataDirectory, "installer-cache"),

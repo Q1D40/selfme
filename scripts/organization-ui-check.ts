@@ -208,8 +208,13 @@ export async function verifyOrganizationUI({
     await click(".developer-tool-back");
   }
   await textClick("软件更新");
-  await check(
-    `document.querySelector('.app-settings-page').textContent.includes('0.1.0')`,
+  await waitFor(
+    `(() => {
+      const {currentVersion, manual} = window.selfme.updates.read();
+      return !!currentVersion &&
+        document.querySelector('.update-app code')?.textContent.trim() === currentVersion &&
+        !!document.getElementById('app-update-auto-label') === !manual;
+    })()`,
     "更新设置应显示当前真实版本。",
   );
   // Startup can already have checked the feed. Never click a download or
@@ -226,14 +231,15 @@ export async function verifyOrganizationUI({
   await waitFor(
     `(() => {
       const card = document.querySelector('.update-card');
+      const {status, manual} = window.selfme.updates.read();
       const expected = {
         unpublished: ['暂无可用更新', '检查更新'],
-        current: ['已是最新版本', '检查更新'],
-        available: ['发现新版本', '下载更新'],
-        ready: ['更新已准备就绪', '重启更新'],
-        'check-error': ['未能检查更新', '检查更新']
-      }[card?.dataset.state];
-      return !!expected &&
+        current: [manual ? '暂无可用更新' : '已是最新版本', '检查更新'],
+        available: ['发现新版本', manual ? '在浏览器下载' : '下载更新'],
+        ready: manual ? null : ['更新已准备就绪', '重启更新'],
+        'check-error': ['未能检查更新', '重试']
+      }[status];
+      return !!expected && card?.dataset.state === status &&
         card.querySelector('.update-status h3')?.textContent === expected[0] &&
         card.querySelector('.update-action:not(:disabled)')?.textContent.trim() === expected[1] &&
         !!card.querySelector('.update-status .ui-hint')?.textContent.trim();

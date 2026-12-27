@@ -15,7 +15,8 @@ import { appRoot } from "./ui-source.mjs";
 import { buildAwaken } from "./build-awaken.mjs";
 import { buildComputerUse } from "./build-computer-use.mjs";
 import { prepareVoiceInput } from "./prepare-voice-input.mjs";
-import { inspectPayload } from "./build-release.mjs";
+import { inspectPayload, source as buildSource } from "./build-release.mjs";
+import { developmentFolder } from "./development-package-paths.ts";
 
 const release = path.join(appRoot, "release");
 const exists = async (dir) => {
@@ -30,12 +31,7 @@ const exists = async (dir) => {
 };
 
 export function developmentPath(platform, arch) {
-  if (
-    !desktopPlatforms.includes(platform) ||
-    !desktopArchitectures.includes(arch)
-  )
-    throw Error("Unknown desktop target");
-  return path.join(release, (platform === "darwin" ? "mac-" : "win-") + arch);
+  return path.join(release, developmentFolder(platform, arch));
 }
 
 // A signed daily build keeps its identity across rebuilds. Do not silently
@@ -132,6 +128,7 @@ async function buildDevelopment(what) {
     throw Error("macOS development builds require a Mac.");
   const { default: config } = await import("../electron-builder.config.mjs");
   const { default: builder } = await import("electron-builder");
+  const before = buildSource();
   await mkdir(release, { recursive: true });
   if (!(await exists(release))) throw Error("No release directory");
   const scratch = await mkdtemp(path.join(release, ".development-"));
@@ -149,7 +146,17 @@ async function buildDevelopment(what) {
       await builder.build({
         projectDir: appRoot,
         publish: "never",
-        config: { ...config, directories: { ...config.directories, output } },
+        config: {
+          ...config,
+          directories: { ...config.directories, output },
+          extraMetadata: {
+            ...config.extraMetadata,
+            selfmeDistribution: {
+              ...config.extraMetadata.selfmeDistribution,
+              source: before,
+            },
+          },
+        },
         targets: (mac
           ? builder.Platform.MAC
           : builder.Platform.WINDOWS
@@ -164,7 +171,7 @@ async function buildDevelopment(what) {
           output,
           mac ? "mac" + suffix : "win" + suffix + "-unpacked",
         );
-        await inspectPayload(source, { platform, arch }, "development");
+        await inspectPayload(source, { platform, arch }, "development", before);
         const destination = developmentPath(platform, arch);
         if (mac) {
           await mkdir(destination, { recursive: true });
@@ -181,6 +188,8 @@ async function buildDevelopment(what) {
         });
       }
     }
+    if (before !== buildSource())
+      throw Error("Source changed during packaging. Previous builds retained.");
     const backup = await mkdtemp(path.join(release, ".previous-"));
     try {
       await installDevelopment(items, backup);
